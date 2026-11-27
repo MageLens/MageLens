@@ -1,0 +1,126 @@
+// Copyright (c)  MageLens
+// SPDX-License-Identifier: Elastic-2.0
+// License: see LICENSE in the repository root.
+
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {DatabaseSync} = require('node:sqlite');
+const {spawn} = require('node:child_process');
+const {projectFile} = require('./project-path.cjs');
+const {createMeasurer} = require(projectFile('bin/measure.cjs'));
+
+// A prepared run directory and a measurer whose monotonic clock advances 250 ms per reading.
+function measured(t, {pins = '', environment = {}} = {}) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-measure-'));
+    t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+    fs.mkdirSync(path.join(root, 'coverage/raw/php'), {recursive: true});
+    fs.writeFileSync(path.join(root, 'coverage/raw/php/request.pcov'), 'x'.repeat(10));
+    fs.writeFileSync(path.join(root, 'coverage/run.json'), JSON.stringify({id: 'fixture', runner: 'playwright'}));
+    if (pins) fs.writeFileSync(path.join(root, 'dependencies.yaml'), pins);
+    let ticks = 0n;
+    let seconds = 0;
+    const measurer = createMeasurer({directory: path.join(root, 'coverage'), root, environment, now: () => (ticks += 250_000_000n),
+        clock: () => new Date(Date.UTC(2026, 10, 26) + 1000 * seconds++)});
+    const query = sql => {
+        const database = new DatabaseSync(path.join(root, 'coverage/report.sqlite'), {readOnly: true});
+        try {
+            return database.prepare(sql).all().map(row => ({...row}));
+        } finally {
+            database.close();
+        }
+    };
+    return {root, measurer, query, send: events => events.forEach(event => measurer.handle(event))};
+}
+
+test('stages that start before the run is prepared are kept and written on the fly', t => {
+    const run = measured(t);
+    run.send(['start preparation', 'prepared']);
+    assert.deepEqual(run.query('SELECT stage, duration_ms, outcome FROM measurement_stages ORDER BY sequence'), [
+        {stage: 'run', duration_ms: null, outcome: 'running'}, {stage: 'preparation', duration_ms: null, outcome: 'running'}]);
+    assert.deepEqual(run.query('SELECT collector, status FROM manifest'), [{collector: 'measurements', status: 'in_progress'}]);
+    run.send(['end preparation', 'start warm-up']);
+    assert.deepEqual(run.query('SELECT stage, sequence, duration_ms, outcome FROM measurement_stages ORDER BY sequence'), [{stage: 'run', sequence: 0, duration_ms: null, outcome: 'running'},
+        {stage: 'preparation', sequence: 1, duration_ms: 250, outcome: 'passed'}, {stage: 'warm-up', sequence: 2, duration_ms: null, outcome: 'running'}]);
+});
+
+for (const [ending, outcome] of [[['finish 23'], 'failed'], [['finish 130'], 'interrupted'], [['finish 143'], 'interrupted'], [[], 'interrupted']]) {
+    test(`a stage still running at ${ending[0] ?? 'the end of input'} is ${outcome}`, t => {
+        const run = measured(t);
+        run.send(['start preparation', 'prepared', 'end preparation', 'start browser-suite', ...ending]);
+        if (!ending.length) run.measurer.finish();
+        assert.deepEqual(run.query('SELECT stage, duration_ms, outcome FROM measurement_stages ORDER BY sequence'), [{stage: 'run', duration_ms: 1250, outcome},
+            {stage: 'preparation', duration_ms: 250, outcome: 'passed'}, {stage: 'browser-suite', duration_ms: 250, outcome}]);
+        assert.deepEqual(run.query('SELECT collector, status FROM manifest ORDER BY collector'), [
+            {collector: 'js', status: 'not_collected'}, {collector: 'measurements', status: 'collected'}, {collector: 'php', status: 'not_collected'},
+            {collector: 'template', status: 'not_collected'}, {collector: 'test-attribution', status: 'not_collected'}, {collector: 'xml', status: 'not_collected'}]);
+    });
+}
+
+test('a run that ends before it is prepared writes no database', t => {
+    const run = measured(t);
+    run.send(['start preparation', 'finish 1']);
+    assert.equal(fs.existsSync(path.join(run.root, 'coverage/report.sqlite')), false);
+});
+
+test('a database left in the run directory is not reused', t => {
+    const run = measured(t);
+    fs.writeFileSync(path.join(run.root, 'coverage/report.sqlite'), '');
+    assert.throws(() => run.send(['prepared']), /exists before the run wrote its measurements/);
+});
+
+test('the environment holds the selection, container resources and pins, with unknown values as NULL', t => {
+    const run = measured(t, {environment: {MAGELENS_PLATFORM: 'mageos', MAGELENS_THEME: ''},
+        pins: '# Pins\nMAGEOS_VERSION: "4.0.0"\nPCOV_VERSION: "2.1.3"\nMAGERUN_SHA256: "abc"\n'});
+    run.send(['prepared', 'finish 0']);
+    const environment = Object.fromEntries(run.query('SELECT name, value FROM measurement_environment').map(row => [row.name, row.value]));
+    assert.deepEqual(environment, {commit: null, platform: 'mageos', theme: null, runner: 'playwright', 'container-architecture': os.arch(),
+        'container-cpus': String(os.availableParallelism()), 'container-memory-bytes': String(os.totalmem()), MAGEOS_VERSION: '4.0.0', PCOV_VERSION: '2.1.3'});
+});
+
+test('sizes are measured at the end of the run and missing data is NULL, not 0', t => {
+    const run = measured(t);
+    run.send(['prepared', 'finish 0']);
+    const sizes = Object.fromEntries(run.query('SELECT name, bytes FROM measurement_sizes').map(row => [row.name, row.bytes]));
+    assert.equal(sizes['raw-collection'], 10);
+    assert.ok(sizes.coverage > 10);
+    const empty = measured(t);
+    fs.rmSync(path.join(empty.root, 'coverage/raw'), {recursive: true});
+    empty.send(['prepared', 'finish 0']);
+    assert.deepEqual(empty.query("SELECT bytes FROM measurement_sizes WHERE name = 'raw-collection'"), [{bytes: null}]);
+});
+
+test('events out of order are rejected', t => {
+    const run = measured(t);
+    assert.throws(() => run.send(['end preparation']), /not running/);
+    run.send(['start preparation']);
+    assert.throws(() => run.send(['start preparation']), /started twice/);
+    assert.throws(() => run.send(['pause preparation']), /Unknown measurement event/);
+});
+
+test('the run stage passes only with exit code 0 and spans the whole run', t => {
+    const run = measured(t);
+    run.send(['start preparation', 'prepared', 'end preparation', 'finish 0']);
+    assert.deepEqual(run.query("SELECT duration_ms, outcome FROM measurement_stages WHERE stage = 'run'"), [{duration_ms: 750, outcome: 'passed'}]);
+    // A step outside every stage can fail the run while all stages passed.
+    const failed = measured(t);
+    failed.send(['start preparation', 'prepared', 'end preparation', 'finish 1']);
+    assert.deepEqual(failed.query("SELECT stage, outcome FROM measurement_stages ORDER BY sequence"), [{stage: 'run', outcome: 'failed'}, {stage: 'preparation', outcome: 'passed'}]);
+    // The measurements row is dated when it was completed, after the rows of collectors the run did not reach.
+    assert.deepEqual(failed.query("SELECT m.generated_at > p.generated_at AS later FROM manifest m, manifest p WHERE m.collector = 'measurements' AND p.collector = 'php'"), [{later: 1}]);
+});
+
+test('the writer reports ready and exits after finish while its input stays open', async t => {
+    const run = measured(t);
+    const child = spawn(process.execPath, [projectFile('bin/measure.cjs')], {cwd: run.root, stdio: ['pipe', 'pipe', 'inherit']});
+    t.after(() => child.kill());
+    let output = '';
+    child.stdout.on('data', data => output += data);
+    child.stdin.write('start preparation\nprepared\nend preparation\nfinish 0\n');
+    const code = await new Promise(resolve => child.on('exit', resolve));
+    assert.equal(code, 0);
+    assert.equal(output, 'ready\n');
+    assert.deepEqual(run.query("SELECT status FROM manifest WHERE collector = 'measurements'"), [{status: 'collected'}]);
+});

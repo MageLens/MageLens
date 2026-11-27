@@ -8,6 +8,7 @@ start_services=0
 refresh_cache=0
 refresh_assets=0
 restart_php=0
+measure=0
 readme_options=()
 report_options=()
 runner=${MAGELENS_RUNNER:-cypress}
@@ -19,6 +20,7 @@ for option in "$@"; do
         --restart-php) restart_php=1 ;;
         --update-readme) readme_options=(--update-readme) ;;
         --include-machine-report) report_options=(--include-machine-report) ;;
+        --measure) measure=1 ;;
         --runner=cypress) runner=cypress ;;
         --runner=playwright) runner=playwright ;;
         --help|-h)
@@ -33,6 +35,8 @@ Run the selected browser suite and shared CLI tests, then create fresh coverage 
   --restart-php     Restart PHP-FPM before the run
   --update-readme   Mark README badges pending, then update them after the reports are validated
   --include-machine-report Also write the SQLite coverage database (coverage/report.sqlite)
+  --measure         Also record stage durations, the environment and data sizes in that database
+                    (requires --include-machine-report)
   --runner=cypress|playwright Assert the installed runner (defaults to saved selection)
   --help            Show this help
 
@@ -42,6 +46,9 @@ HELP
         *) fail "Unknown option: $option. Use --help for available refresh options." ;;
     esac
 done
+(( !measure || ${#report_options[@]} )) \
+    || fail '--measure requires --include-machine-report: measurements are stored in coverage/report.sqlite.'
+(( measure )) && report_options+=(--measure)
 [[ "$runner" == "${MAGELENS_RUNNER:-cypress}" ]] || fail 'This runner is not installed. Rerun ./install.sh with the required runner selection.'
 preflight
 [[ -f .runtime/installed ]] || fail 'Run ./install.sh first.'
@@ -83,6 +90,51 @@ cleanup_hooks() {
 }
 report_ready=0
 report_url=''
+# With --measure one writer process in the runner records each stage as the run goes on
+# (bin/measure.cjs); events reach it through a FIFO, so a stage costs no extra docker exec.
+measure_pid=''
+start_measuring() {
+    # Measurements must not stop the run: without the FIFOs it goes on unmeasured.
+    if ! measure_directory=$(mktemp -d "${TMPDIR:-/tmp}/magelens-measure.XXXXXX") \
+        || ! mkfifo "$measure_directory/events" "$measure_directory/ready"; then
+        printf 'Measurements are disabled for this run: cannot create the measurement FIFOs.\n' >&2
+        [[ -z "$measure_directory" ]] || rm -rf "$measure_directory"
+        return 0
+    fi
+    dc exec -T -e MAGELENS_PLATFORM="${MAGELENS_PLATFORM:-}" -e MAGELENS_THEME="${MAGELENS_THEME:-}" runner node bin/measure.cjs \
+        < "$measure_directory/events" > "$measure_directory/ready" &
+    measure_pid=$!
+    exec 5>"$measure_directory/events"
+    # Stages start once the writer has loaded, so its start-up is not counted in preparation.
+    local ready=''
+    read -r -t 120 ready < "$measure_directory/ready" || true
+    if [[ "$ready" != ready ]]; then
+        printf 'Measurements are disabled for this run: the measurement writer did not start.\n' >&2
+        exec 5>&-
+        kill "$measure_pid" 2>/dev/null || true
+        wait "$measure_pid" || true
+        rm -rf "$measure_directory"
+        measure_pid=''
+    fi
+}
+measure_event() {
+    [[ -n "$measure_pid" ]] || return 0
+    # A writer that stopped must not stop the run: the write fails with EPIPE instead of SIGPIPE.
+    (trap '' PIPE; printf '%s\n' "$*" >&5) 2>/dev/null || true
+}
+finish_measuring() {
+    [[ -n "$measure_pid" ]] || return 0
+    measure_event finish "$1"
+    exec 5>&-
+}
+# An interrupt also stops the writer's docker exec; the writer records that as an interruption.
+wait_measuring() {
+    [[ -n "$measure_pid" ]] || return 0
+    wait "$measure_pid" || (( $1 == 130 || $1 == 143 )) \
+        || printf 'Measurements are incomplete: the measurement writer failed. See the output above.\n' >&2
+    rm -rf "$measure_directory"
+    measure_pid=''
+}
 publish_report() {
     report_url=$(dc exec -T phpfpm php /application/docker/php/report-url.php) || return 1
     [[ "$report_url" == http://* || "$report_url" == https://* ]] || return 1
@@ -92,11 +144,24 @@ publish_report() {
 }
 cleanup() {
     local result=$?
+    local exit_code=$result
+    # TERM is not trapped, so it does not wait for the running suite; bash then runs this trap with
+    # status 0. Every other early end exits non-zero, so status 0 without a report is a fatal signal.
+    (( exit_code || report_ready )) || exit_code=143
+    # Failed suites do not stop the run, but its outcome is failed.
+    [[ -z "$failed_suites" ]] || (( exit_code )) || exit_code=1
     trap - EXIT
+    # Stages still running end here, so the cleanup below counts only in the run stage.
+    measure_event stop "$exit_code"
     if [[ -f coverage/.active-run ]]; then
         dc exec -T phpfpm php /application/docker/php/collection.php stop || result=1
     fi
     cleanup_hooks || result=1
+    # A failed cleanup fails the run, so the run stage ends only after it.
+    (( exit_code )) || exit_code=$result
+    finish_measuring "$exit_code"
+    # Publication copies coverage/, so the writer must have closed the database first.
+    wait_measuring "$exit_code"
     if (( result == 0 && report_ready )); then
         publish_report || { printf 'Cannot publish the coverage report through pub/media. Local reports remain in coverage/.\n' >&2; result=1; }
     fi
@@ -134,9 +199,12 @@ mkdir -p src/pub/media
 if (( refresh_cache && !refresh_assets )); then
     dc exec -T phpfpm php bin/magento cache:clean
 fi
+(( measure )) && start_measuring
+measure_event start preparation
 say 'Preparing fresh coverage'
 dc exec -T phpfpm php /application/docker/php/theme-scope.php > .runtime/active-themes.json
 dc exec -T -e MAGELENS_RUNNER="$runner" runner node bin/prepare.cjs --theme-roots .runtime/active-themes.json ${readme_options[@]+"${readme_options[@]}"}
+measure_event prepared
 if (( refresh_assets )); then
     dc exec -T phpfpm bash /application/docker/php/refresh-assets.sh
 fi
@@ -144,6 +212,8 @@ touch .runtime/hooks-active
 dc exec -T phpfpm php /application/docker/php/project-hooks.php before
 dc exec -T phpfpm php /application/docker/php/project-hooks.php prepare > coverage/project-fixtures.json
 dc exec -T phpfpm php /application/docker/php/xml-manifest.php
+measure_event end preparation
+measure_event start warm-up
 say 'Warming the storefront and fixture pages in a separate browser (up to 10 minutes)'
 browser_script=bin/run-browser.cjs
 [[ "$runner" == playwright ]] && browser_script=bin/run-playwright.cjs
@@ -157,23 +227,44 @@ else
     printf 'Warm-up failed. Inspect coverage/warmup-results.json, coverage/warmup-diagnostics.json and coverage/warmup-screenshots/.\n' >&2
     exit "$result"
 fi
+measure_event end warm-up
 dc exec -T phpfpm php /application/docker/php/manifest.php
 dc exec -T phpfpm php /application/docker/php/collection.php start
 say "Running the full $runner suite (preparation: ${SECONDS}s)"
 # A failed suite does not stop the remaining tests or the reports; the run still exits non-zero.
 browser_status=0
+measure_event start browser-suite
 dc exec -T runner node "$browser_script" || browser_status=$?
+measure_event end browser-suite "$browser_status"
 (( browser_status == 0 )) || record_failure "$browser_status" "$runner suite"
 say 'Running shared Magento CLI tests'
 cli_status=0
+measure_event start cli-suite
 "$ROOT/bin/cli-relay" || cli_status=$?
+measure_event end cli-suite "$cli_status"
 (( cli_status == 0 )) || record_failure "$cli_status" 'CLI suite'
 # Finalization checks each suite's published test outcome against its exit status.
 run_id=$(dc exec -T runner node -p "require('./coverage/run.json').id") || run_id=''
 [[ "$run_id" =~ ^[0-9a-f]{32}$ ]] || fail 'Cannot read the current run ID from coverage/run.json.'
 printf '{"run":"%s","%s":%d,"cli":%d}\n' "$run_id" "$runner" "$browser_status" "$cli_status" > coverage/suite-status.json
 say 'Generating coverage reports'
+measure_event start php-report
 dc exec -T phpfpm php /application/docker/php/report.php
+measure_event end php-report
+measure_event start xml-check
 dc exec -T phpfpm php /application/docker/php/xml-manifest.php check
-dc exec -T runner sh -c 'node bin/report-browser.cjs && node bin/report-xml.cjs && node bin/report-attribution.cjs && node bin/finalize.cjs "$@"' sh ${readme_options[@]+"${readme_options[@]}"} ${report_options[@]+"${report_options[@]}"}
+measure_event end xml-check
+if (( measure )); then
+    # Separate runner commands give each report step its own stage.
+    for step in browser-report:report-browser xml-report:report-xml attribution-report:report-attribution; do
+        measure_event start "${step%%:*}"
+        dc exec -T runner node "bin/${step#*:}.cjs"
+        measure_event end "${step%%:*}"
+    done
+    measure_event start finalize
+    dc exec -T runner node bin/finalize.cjs ${readme_options[@]+"${readme_options[@]}"} "${report_options[@]}"
+    measure_event end finalize
+else
+    dc exec -T runner sh -c 'node bin/report-browser.cjs && node bin/report-xml.cjs && node bin/report-attribution.cjs && node bin/finalize.cjs "$@"' sh ${readme_options[@]+"${readme_options[@]}"} ${report_options[@]+"${report_options[@]}"}
+fi
 report_ready=1

@@ -70,7 +70,7 @@ const generatedAt = new Date().toISOString();
 const htmlValidation = writeHtmlValidationReport(run);
 const limitations = templateLimitations(templates);
 // The coverage database is opt-in: it costs generation time and disk space on every run.
-if (includeMachineReport) writeDatabase({run, generatedAt, php, js, templates, templateLimitations: limitations, xml});
+if (includeMachineReport) writeDatabase({run, generatedAt, php, js, templates, templateLimitations: limitations, xml, measured: process.argv.includes('--measure')});
 fs.writeFileSync('coverage/summary.json', JSON.stringify({run: run.id, generatedAt, tests: outcomes, metrics, htmlValidation,
     templateLimitations: limitations}, null, 2));
 writeIndex({run, generatedAt, metrics, php, js, templates, xml, outcomes, htmlValidation});

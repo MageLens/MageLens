@@ -15,6 +15,7 @@ License: see LICENSE in the repository root.
 - Update MagentoTemplateCoverage to 2.1.5 to decode interrupted HTML attribute references consistently with parse5.
 - Update HTML-validate to 11.23.0, including the fix for catastrophic backtracking when auditing HTML with validation directives.
 - Add `./bin/run-coverage --include-machine-report`, which writes `coverage/report.sqlite`, a versioned SQLite database of every eligible PHP, JavaScript, template and XML unit with its observations, the test attempts that reached each unit when per-test attribution was collected, views for run, module and file totals and uncovered units, the formal `coverage/schema.sql`, and a coverage-database skill for coding agents. Existing exports are unchanged, and runs without the flag write no database. ([#68](https://github.com/MageLens/MageLens/issues/68))
+- Add `--measure` to `./bin/run-coverage --include-machine-report`, which records the duration and outcome of each run stage, the runner environment and the size of the collected data in `coverage/report.sqlite` while the run goes on, so failed and interrupted runs keep what was measured. Runs without the flag are unchanged. ([#96](https://github.com/MageLens/MageLens/issues/96))
 
 ## 1.10.0 - 2026-11-24
 

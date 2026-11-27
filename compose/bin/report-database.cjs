@@ -13,6 +13,8 @@ const {discover} = require('./project.cjs');
 
 const schema = fs.readFileSync(path.join(__dirname, 'report-schema.sql'), 'utf8');
 const schemaVersion = Number(schema.match(/^PRAGMA user_version = (\d+);$/m)[1]);
+// Every coverage collector with a manifest row, measured or not.
+const collectors = ['php', 'js', 'template', 'xml', 'test-attribution'];
 const xmlMetrics = {events: 'observers', plugins: 'plugins', preferences: 'preferences',
     'virtual-types': 'virtual-types', arguments: 'arguments', lifecycles: 'lifecycles'};
 
@@ -180,7 +182,28 @@ function writeAttribution(database, directory, run, xml) {
     ]), JSON.stringify(['attribution/index.json', 'attribution/php.json', 'attribution/javascript.json', 'attribution/templates.json', 'attribution/xml.json']));
 }
 
-function writeDatabase({directory = 'coverage', root = '.', run, generatedAt, php, js, templates, templateLimitations, xml}) {
+const coverageTables = ['manifest', 'records', 'hits', 'attempts', 'attempt_hits', 'unattributed_hits'];
+
+function mergeInto(target, source) {
+    const database = new DatabaseSync(target);
+    try {
+        database.exec('PRAGMA busy_timeout = 10000');
+        database.prepare('ATTACH DATABASE ? AS coverage').run(source);
+        database.exec('BEGIN IMMEDIATE');
+        // A writer that lost its input marks the collectors not_collected; the coverage rows replace them.
+        for (const table of coverageTables) database.exec(`INSERT ${table === 'manifest' ? 'OR REPLACE ' : ''}INTO main.${table} SELECT * FROM coverage.${table}`);
+        for (const table of coverageTables.filter(table => table !== 'manifest')) {
+            const [stored, built] = ['main', 'coverage'].map(schema => database.prepare(`SELECT COUNT(*) AS rows FROM ${schema}.${table}`).get().rows);
+            assert.equal(stored, built, `Coverage database ${table} rows differ after adding them to the measurements`);
+        }
+        database.exec('COMMIT');
+        database.exec('DETACH DATABASE coverage');
+    } finally {
+        if (database.isOpen) database.close();
+    }
+}
+
+function writeDatabase({directory = 'coverage', root = '.', measured = false, run, generatedAt, php, js, templates, templateLimitations, xml}) {
     const read = file => JSON.parse(fs.readFileSync(path.join(directory, file), 'utf8'));
     // Built on local disk and copied once: the coverage directory can be a slow bind mount.
     const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-report-'));
@@ -239,7 +262,11 @@ function writeDatabase({directory = 'coverage', root = '.', run, generatedAt, ph
             if (stored.total) assert.equal(stored.percent, reported, `Coverage database percentage differs from the ${source} ${metric} report`);
         }
         database.close();
-        fs.copyFileSync(temporary, path.join(directory, 'report.sqlite'));
+        const target = path.join(directory, 'report.sqlite');
+        // With --measure the file already holds the measurements and bin/measure.cjs keeps it open:
+        // copying over it would truncate a live database, so the coverage rows are added to it.
+        if (measured && fs.existsSync(target)) mergeInto(target, temporary);
+        else fs.copyFileSync(temporary, target);
     } finally {
         if (database.isOpen) database.close();
         fs.rmSync(workspace, {recursive: true, force: true});
@@ -247,4 +274,4 @@ function writeDatabase({directory = 'coverage', root = '.', run, generatedAt, ph
     fs.copyFileSync(path.join(__dirname, 'report-schema.sql'), path.join(directory, 'schema.sql'));
 }
 
-module.exports = {writeDatabase, moduleName, commitSha, schemaVersion};
+module.exports = {writeDatabase, moduleName, commitSha, schemaVersion, collectors};

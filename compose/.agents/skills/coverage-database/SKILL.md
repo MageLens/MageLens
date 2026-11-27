@@ -33,6 +33,7 @@ SELECT collector, status, limitations FROM manifest;
 - `collected`: the data is complete for the run. A record without a hit is uncovered code.
 - `not_collected`: there are no rows for this collector. Report "not measured", never 0%.
 - `inventory_only`: the records list the eligible units, but nothing was observed. Report "not measured", never 0%.
+- `in_progress`: the run is still writing this collector. Only `measurements` uses it; finished stages are final.
 - `collector` equals `records.source_type`. `limitations` lists what the collector could not measure. Those units have no records, so they are neither covered nor uncovered. The exception is `alpine-late-markers`: those templates keep their records, but an evaluation can be missed. They are the templates with `measurementLimitations` in `templates/coverage-summary.json`; treat their uncovered records as possibly unmeasured.
 - `run_id` and `commit_sha` identify the run. If the sources changed since, rerun coverage before trusting line numbers.
 
@@ -84,4 +85,18 @@ Tests covering a file. First confirm that `test-attribution` is `collected` in `
 SELECT DISTINCT runner, spec, test_name, retry, outcome
 FROM record_attempts
 WHERE file_path = 'app/code/Application/Blog/Model/Posts.php';
+```
+
+## Run measurements
+
+With `./bin/run-coverage --include-machine-report --measure` the database also records how the run went; the `measurements` row in `manifest` is present only then. `NULL` means not measured, never 0. Stage durations, in start order, and the stage that failed or was interrupted. The stage `run` covers the whole run: when it failed but no other stage did, a step between stages failed:
+
+```sql
+SELECT stage, outcome, ROUND(duration_ms / 1000, 1) AS seconds FROM measurement_stages ORDER BY sequence;
+```
+
+The environment the run measured, for comparing runs only on the same machine and pins:
+
+```sql
+SELECT name, value FROM measurement_environment;
 ```

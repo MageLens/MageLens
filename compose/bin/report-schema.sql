@@ -13,14 +13,16 @@ PRAGMA user_version = 1;
 --   inventory_only the eligible units are listed, but nothing was observed (template
 --                  collection without observation records): records have no hits, and
 --                  that is missing data, not uncovered code
+--   in_progress    the run is still writing this collector (measurements are written
+--                  while the run goes on); finished stages are final, others are not
 -- A collected collector without hits means uncovered code, not missing data.
 CREATE TABLE manifest (
-    collector      TEXT PRIMARY KEY,   -- php, js, template, xml (as records.source_type) and test-attribution
+    collector      TEXT PRIMARY KEY,   -- php, js, template, xml (as records.source_type), test-attribution and measurements
     schema_version INTEGER NOT NULL,
     run_id         TEXT NOT NULL,      -- shared by every report of the bundle
     generated_at   TEXT NOT NULL,      -- ISO 8601, UTC
     commit_sha     TEXT,               -- project Git commit, NULL outside a Git checkout
-    status         TEXT NOT NULL CHECK (status IN ('collected', 'not_collected', 'inventory_only')),
+    status         TEXT NOT NULL CHECK (status IN ('collected', 'not_collected', 'inventory_only', 'in_progress')),
     scope          TEXT NOT NULL,      -- what the collector measures
     limitations    TEXT NOT NULL,      -- JSON array of {id, count, description}; [] when none
     export_paths   TEXT NOT NULL       -- JSON array of detailed exports, relative to the database
@@ -124,3 +126,23 @@ CREATE VIEW record_attempts AS
 SELECT r.source_type, r.metric, r.module_name, r.file_path, r.start_line, r.end_line, r.record_type, r.record_key,
        a.attempt_key, a.runner, a.spec, a.test_name, a.retry, a.outcome, ah.hit_count
 FROM attempt_hits ah JOIN records r USING (record_id) JOIN attempts a USING (attempt_id);
+
+-- Measurements of the run itself, written only with --measure while the run goes on
+-- (manifest collector `measurements`). NULL means the value could not be measured, never 0.
+CREATE TABLE measurement_environment (
+    name  TEXT PRIMARY KEY,   -- commit, platform, theme, runner, container-architecture, container-cpus, container-memory-bytes, or a pin from dependencies.yaml
+    value TEXT
+) STRICT;
+
+CREATE TABLE measurement_stages (
+    stage       TEXT PRIMARY KEY,  -- preparation, warm-up, browser-suite, cli-suite, php-report, xml-check, browser-report, xml-report, attribution-report, finalize
+    sequence    INTEGER NOT NULL,  -- order in which the stages started
+    started_at  TEXT NOT NULL,     -- ISO 8601, UTC; for reading only, durations use a monotonic clock
+    duration_ms REAL,              -- NULL while the stage runs
+    outcome     TEXT NOT NULL CHECK (outcome IN ('running', 'passed', 'failed', 'interrupted'))
+) STRICT;
+
+CREATE TABLE measurement_sizes (
+    name  TEXT PRIMARY KEY,   -- raw-collection (coverage/raw), coverage (coverage/ at the end of the run)
+    bytes INTEGER
+) STRICT;

@@ -45,6 +45,7 @@
 !/bin/public-report.cjs
 !/bin/javascript-scope.cjs
 !/bin/report-browser.cjs
+!/bin/measure.cjs
 !/bin/report-database.cjs
 !/bin/report-schema.sql
 !/bin/report-schema.sql.license

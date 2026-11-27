@@ -71,6 +71,7 @@ Add Cypress scenarios in `cypress/e2e/` or module `Test/Cypress/` directories. A
 | `./bin/run-coverage --refresh-assets` | Refresh static assets and caches before collection |
 | `./bin/run-coverage --restart-php` | Restart PHP before collection |
 | `./bin/run-coverage --include-machine-report` | Also write the SQLite coverage database |
+| `./bin/run-coverage --include-machine-report --measure` | Also record stage durations, the environment and data sizes in that database |
 | `./bin/runner COMMAND` | Run Node, npm or a shell in the selected runner container |
 | `bin/magento`, `bin/composer`, `bin/bash` | Work in the application container |
 | `./bin/application-compose logs app phpfpm runner` | Inspect application and browser services |
@@ -98,6 +99,7 @@ Run installation and coverage one at a time. Do not bypass `.runtime/workflow.lo
 - Preserve fixture, collection and compatibility-patch cleanup after failures or interruptions on both platforms.
 - Retain checks for matching run IDs and unchanged source before reports and badges are generated, and for stopped collection and fixture cleanup before the report is published. Failed tests do not block publication: run the remaining suites, report test outcomes separately from coverage, then exit non-zero. Skipped and pending tests are not counted. An interrupted run publishes nothing.
 - Keep every value in the opt-in coverage database equal to what the corresponding report shows: totals, percentages with the report's own rounding, module names as registered in `etc/module.xml`, and collector status. Mark data that was not observed, such as a template inventory without observation records, instead of reporting it as uncovered, and carry measurement warnings into the manifest. Retain the check that compares the database with the reports before publication.
+- Keep machine-readable evidence in that one database. New evidence, such as run measurements, adds tables to `coverage/report.sqlite` instead of a separate file, and its option fails without `--include-machine-report`. Write measurements while the run goes on, so a failed or interrupted run keeps them, and record a value that could not be measured as `NULL`, never 0.
 - Never print or commit Composer auth, `.env`, installed `env.php`, certificates or credential volumes. Do not prune unrelated Docker resources or remove an existing application's volumes.
 - Preserve dependency pins and lockfiles together.
 - Exclude generated runtime files, coverage reports and incidental badge changes from unrelated work. Report which validation actually passed and any checks blocked by unavailable services, images, repositories or credentials.

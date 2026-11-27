@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {spawnSync} = require('node:child_process');
+const {DatabaseSync} = require('node:sqlite');
 
 const runId = '0123456789abcdef0123456789abcdef';
 function workflow(t, args = [], failure = '', interrupted = false, runner = 'cypress', installedVersion = '6', setup = () => {}) {
@@ -32,15 +33,19 @@ preflight() { :; }
 say() { printf '%s\\n' \"$*\"; }
 fail() { echo "$*" >&2; exit 1; }
 lock_workflow() { mkdir .runtime/workflow.lock; trap 'rmdir .runtime/workflow.lock' EXIT; }
+[[ "$TEST_FAILURE" != mkfifo ]] || mkfifo() { return 1; }
 dc() {
     printf '%s\\n' "$*" >> calls
     case "$*" in
         *report-url.php) [[ "$TEST_FAILURE" != url ]] || return 1; echo 'http://custom.test:8080/shop/media/coverage/index.html' ;;
         *public-report.cjs) [[ "$TEST_FAILURE" != staging ]] || return 1; node bin/public-report.cjs ;;
-        *project-hooks.php\\ cleanup) [[ "$TEST_FAILURE" != cleanup ]] || return 1 ;;
+        *project-hooks.php\\ cleanup) [[ "$TEST_FAILURE" != cleanup ]] || return 1; [[ "$TEST_FAILURE" != slow-cleanup ]] || sleep 1 ;;
+        *refresh-assets.sh) [[ "$TEST_FAILURE" != refresh-assets ]] || return 1 ;;
         *prepare.cjs*) rm -rf coverage; mkdir coverage; test ! -L src/pub/media/coverage
             printf '{"runner":"${runner}","sources":{},"id":"%s"}' "$RUN_ID" > coverage/run.json ;;
         exec\\ -T\\ runner\\ node\\ -p\\ *) [[ "$TEST_FAILURE" != run-id ]] || return 1; shift 3; "$@" ;;
+        # Like docker exec, cat forwards the FIFO through a pipe: on macOS Node misses the end of a FIFO read directly.
+        *measure.cjs) [[ "$TEST_FAILURE" != writer ]] || return 1; cat | node "$MEASURE_SCRIPT" ;;
         *report-browser.cjs*) [[ "$TEST_FAILURE" != browser-report && "$TEST_FAILURE" != xml-report && "$TEST_FAILURE" != finalize && "$TEST_FAILURE" != tests+finalize ]] || return 1
             printf '<html>current</html>' > coverage/index.html; echo '{}' > coverage/summary.json ;;
         *theme-scope.php) echo '[]' ;;
@@ -56,7 +61,7 @@ dc() {
             tests|both|tests+finalize|tests+publish) return 23 ;;
             interrupt) return 130 ;;
             terminate) return 143 ;;
-            signal) kill -INT $$; return 1 ;;
+            signal|slow-cleanup) kill -INT $$; return 1 ;;
             term-signal) sh -c 'echo $$ > term-child; sleep 0.2; kill -TERM $PPID; exec sleep 30' </dev/null >/dev/null 2>&1; return 1 ;;
         esac ;;
     esac
@@ -65,7 +70,8 @@ dc() {
     setup(directory);
     const started = Date.now();
     const result = spawnSync('bash', ['bin/run-coverage', ...args], {
-        cwd: directory, encoding: 'utf8', env: {...process.env, TEST_FAILURE: failure, RUN_ID: runId},
+        cwd: directory, encoding: 'utf8', env: {...process.env, TEST_FAILURE: failure, RUN_ID: runId, MAGELENS_PLATFORM: 'mageos', MAGELENS_THEME: 'hyva',
+            MEASURE_SCRIPT: projectFile('bin/measure.cjs')},
     });
     const child = path.join(directory, 'term-child');
     // The suite child outlives a script ended by TERM; stop it.
@@ -101,6 +107,113 @@ test(`${runner}: the coverage database is requested from finalization only with 
     assert.equal(optedIn.status, 0, optedIn.stderr);
     assert.match(optedIn.calls, /finalize\.cjs "\$@".* sh --update-readme --include-machine-report/);
     assert.doesNotMatch(optedIn.calls, /prepare\.cjs.*--include-machine-report/);
+});
+
+const stages = ['run', 'preparation', 'warm-up', 'browser-suite', 'cli-suite', 'php-report', 'xml-check', 'browser-report', 'xml-report', 'attribution-report', 'finalize'];
+function measurements(result) {
+    const database = new DatabaseSync(path.join(result.directory, 'coverage/report.sqlite'), {readOnly: true});
+    try {
+        return {
+            stages: database.prepare('SELECT stage, outcome, duration_ms IS NOT NULL AS timed FROM measurement_stages ORDER BY sequence').all().map(row => ({...row})),
+            manifest: Object.fromEntries(database.prepare('SELECT collector, status FROM manifest').all().map(row => [row.collector, row.status])),
+            environment: Object.fromEntries(database.prepare('SELECT name, value FROM measurement_environment').all().map(row => [row.name, row.value])),
+            sizes: database.prepare('SELECT name, bytes > 0 AS measured FROM measurement_sizes ORDER BY name').all().map(row => ({...row}))
+        };
+    } finally {
+        database.close();
+    }
+}
+
+test(`${runner}: --measure requires the coverage database and changes nothing without it`, t => {
+    const refused = workflow(t, ['--measure'], '', false, runner);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /--measure requires --include-machine-report/);
+    assert.equal(refused.calls, '');
+    const plain = workflow(t, ['--include-machine-report'], '', false, runner);
+    assert.equal(plain.status, 0, plain.stderr);
+    assert.doesNotMatch(plain.calls, /measure/);
+    assert.match(plain.calls, /sh -c node bin\/report-browser\.cjs && node bin\/report-xml\.cjs && node bin\/report-attribution\.cjs && node bin\/finalize\.cjs/);
+    assert.equal(fs.existsSync(path.join(plain.directory, 'coverage/report.sqlite')), false);
+});
+
+test(`${runner}: --measure records every stage of a passing run in order`, t => {
+    const result = workflow(t, ['--include-machine-report', '--measure'], '', false, runner);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.calls, /runner node bin\/finalize\.cjs --include-machine-report --measure\n/);
+    assert.doesNotMatch(result.calls, /sh -c node bin\/report-browser/);
+    const measured = measurements(result);
+    assert.deepEqual(measured.stages, stages.map(stage => ({stage, outcome: 'passed', timed: 1})));
+    // The stub finalization writes no coverage, so every coverage collector is marked as not collected.
+    assert.deepEqual(measured.manifest, {measurements: 'collected', php: 'not_collected', js: 'not_collected', template: 'not_collected',
+        xml: 'not_collected', 'test-attribution': 'not_collected'});
+    assert.equal(measured.environment.platform, 'mageos');
+    assert.equal(measured.environment.theme, 'hyva');
+    assert.equal(measured.environment.runner, runner);
+    assert.equal(measured.environment.commit, null);
+    assert.deepEqual(measured.sizes, [{name: 'coverage', measured: 1}, {name: 'raw-collection', measured: null}]);
+    assert.ok(result.calls.indexOf('measure.cjs') < result.calls.indexOf('prepare.cjs'));
+});
+
+test(`${runner}: --measure keeps the stages of a failed run and marks the failed one`, t => {
+    const result = workflow(t, ['--include-machine-report', '--measure'], 'tests', false, runner);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stdout, /Open the combined coverage report/);
+    assert.deepEqual(measurements(result).stages, stages.map(stage => ({stage,
+        outcome: stage === 'run' || stage === 'browser-suite' ? 'failed' : 'passed', timed: 1})));
+});
+
+// interrupt: the suite exits 130; signal: INT reaches the script; term-signal: an untrapped TERM ends it at once.
+for (const [failure, status] of [['interrupt', 130], ['signal', 130], ['term-signal', 143]]) {
+    test(`${runner}: --measure marks a run ended by ${failure} as interrupted and still cleans up`, t => {
+        const result = workflow(t, ['--include-machine-report', '--measure'], failure, false, runner);
+        assert.ok(result.status === status || (failure === 'term-signal' && result.signal === 'SIGTERM'), `${result.status} ${result.signal} ${result.stderr}`);
+        assert.doesNotMatch(result.stderr, /Measurements are incomplete/);
+        assert.match(result.calls, /collection\.php stop\n(.|\n)*project-hooks\.php cleanup/);
+        assert.deepEqual(measurements(result).stages, [{stage: 'run', outcome: 'interrupted', timed: 1},
+            {stage: 'preparation', outcome: 'passed', timed: 1}, {stage: 'warm-up', outcome: 'passed', timed: 1}, {stage: 'browser-suite', outcome: 'interrupted', timed: 1}]);
+    });
+}
+
+// A failed report step stops the run there; a failed cleanup fails the run after every stage passed.
+for (const [failure, last] of [['php-report', 'php-report'], ['cleanup', 'finalize']]) {
+    test(`${runner}: --measure fails the run stage when ${failure} fails`, t => {
+        const result = workflow(t, ['--include-machine-report', '--measure'], failure, false, runner);
+        assert.equal(result.status, 1, result.stderr);
+        assert.deepEqual(measurements(result).stages, stages.slice(0, stages.indexOf(last) + 1).map(stage => ({stage,
+            outcome: stage === 'run' || (stage === failure) ? 'failed' : 'passed', timed: 1})));
+    });
+}
+
+test(`${runner}: a measurement writer that does not start leaves the coverage run unchanged`, t => {
+    const result = workflow(t, ['--include-machine-report', '--measure'], 'writer', false, runner);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /Measurements are disabled for this run/);
+    assert.match(result.stdout, /Open the combined coverage report/);
+    assert.equal(fs.existsSync(path.join(result.directory, 'coverage/report.sqlite')), false);
+});
+
+test(`${runner}: FIFOs that cannot be created leave the coverage run unchanged`, t => {
+    const result = workflow(t, ['--include-machine-report', '--measure'], 'mkfifo', false, runner);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /Measurements are disabled for this run: cannot create the measurement FIFOs/);
+    assert.match(result.stdout, /Open the combined coverage report/);
+    assert.doesNotMatch(result.calls, /measure\.cjs/);
+});
+
+test(`${runner}: --measure ends an interrupted stage before the cleanup`, t => {
+    const result = workflow(t, ['--include-machine-report', '--measure'], 'slow-cleanup', false, runner);
+    assert.equal(result.status, 130, result.stderr);
+    const database = new DatabaseSync(path.join(result.directory, 'coverage/report.sqlite'), {readOnly: true});
+    t.after(() => database.close());
+    const duration = Object.fromEntries(database.prepare('SELECT stage, duration_ms FROM measurement_stages').all().map(row => [row.stage, row.duration_ms]));
+    assert.ok(duration.run >= 1000, `run ${duration.run}`);
+    assert.ok(duration['browser-suite'] < 1000, `browser-suite ${duration['browser-suite']}`);
+});
+
+test(`${runner}: --measure keeps the measurements of a run whose asset refresh fails`, t => {
+    const result = workflow(t, ['--include-machine-report', '--measure', '--refresh-assets'], 'refresh-assets', false, runner);
+    assert.equal(result.status, 1, result.stderr);
+    assert.deepEqual(measurements(result).stages, [{stage: 'run', outcome: 'failed', timed: 1}, {stage: 'preparation', outcome: 'failed', timed: 1}]);
 });
 
 test(`${runner}: publishes complete reports after cleanup`, t => {
@@ -258,6 +371,7 @@ test('help and invalid options do not touch the environment', t => {
     assert.equal(help.calls, '');
     assert.match(help.stdout, /--update-readme/);
     assert.match(help.stdout, /--include-machine-report/);
+    assert.match(help.stdout, /--measure +Also record stage durations/);
     const result = workflow(t, ['--unknown']);
     assert.equal(result.status, 1);
     assert.equal(result.calls, '');

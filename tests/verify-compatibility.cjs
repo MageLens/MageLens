@@ -91,8 +91,27 @@ console.log('Verified opt-in HTML validation of a valid and an invalid session-p
 const {DatabaseSync} = require('node:sqlite');
 const database = new DatabaseSync('coverage/report.sqlite', {readOnly: true});
 const query = sql => database.prepare(sql).all();
+// The E2E harness runs Luma cases with --measure and Hyvä CSP cases without it.
+const measured = theme === 'luma';
 assert.deepEqual(query('SELECT collector, status FROM manifest ORDER BY collector').map(row => [row.collector, row.status]),
-    [['js', 'collected'], ['php', 'collected'], ['template', 'collected'], ['test-attribution', 'collected'], ['xml', 'collected']]);
+    [['js', 'collected'], ...measured ? [['measurements', 'collected']] : [], ['php', 'collected'], ['template', 'collected'], ['test-attribution', 'collected'], ['xml', 'collected']]);
+const stages = query('SELECT stage, outcome, duration_ms FROM measurement_stages ORDER BY sequence');
+if (measured) {
+    assert.deepEqual(stages.map(row => [row.stage, row.outcome]), ['run', 'preparation', 'warm-up', 'browser-suite', 'cli-suite', 'php-report', 'xml-check',
+        'browser-report', 'xml-report', 'attribution-report', 'finalize'].map(stage => [stage, 'passed']));
+    assert.ok(stages.every(row => row.duration_ms > 0));
+    assert.ok(stages.slice(1).reduce((total, row) => total + row.duration_ms, 0) <= stages[0].duration_ms, 'Stages must fit inside the run');
+    const environment = Object.fromEntries(query('SELECT name, value FROM measurement_environment').map(row => [row.name, row.value]));
+    assert.equal(environment.theme, theme);
+    assert.equal(environment.runner, read('coverage/run.json').runner);
+    assert.ok(['magento', 'mageos'].includes(environment.platform));
+    assert.ok(Number(environment['container-cpus']) > 0 && Number(environment['container-memory-bytes']) > 0 && environment.PCOV_VERSION);
+    const sizes = Object.fromEntries(query('SELECT name, bytes FROM measurement_sizes').map(row => [row.name, row.bytes]));
+    assert.ok(sizes['raw-collection'] > 0 && sizes.coverage > sizes['raw-collection']);
+    console.log(`Verified the run measurements: ${stages.map(row => `${row.stage} ${Math.round(row.duration_ms / 1000)}s`).join(', ')}.`);
+} else {
+    assert.deepEqual(stages, [], 'A run without --measure records no measurements');
+}
 const [phpTotals] = query("SELECT total, covered FROM metric_totals WHERE source_type = 'php' AND metric = 'lines'");
 assert.deepEqual([phpTotals.total, phpTotals.covered], [php.total, php.covered], 'The coverage database and the PHP report must agree');
 const [probe] = query("SELECT total, covered FROM module_totals WHERE module_name = 'MageLens_Compatibility' AND source_type = 'php'");

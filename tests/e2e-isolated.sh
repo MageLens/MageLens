@@ -239,6 +239,8 @@ fi
         # The collected run publishes Admin assets from its instrumented source.
         ./bin/application-compose exec -T phpfpm bash /application/docker/php/refresh-assets.sh
     fi
+    # Luma cases also measure the run, including the Windows case; Hyvä CSP cases keep the unmeasured report steps.
+    [[ "$theme" == luma ]] && coverage_options+=(--measure)
     # The installer selection must drive coverage without an extra runner flag.
     mkdir -p coverage
     printf 'obsolete report content\n' > coverage/obsolete-publication.txt
