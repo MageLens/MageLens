@@ -48,7 +48,8 @@ copy_state() {
 }
 
 # Overlapping directories can merge. Detect different files, modes and link targets.
-if ! conflicts=$(copy_state --recursive --links --checksum --perms --dry-run --existing --itemize-changes | sed '/^\.d/d'); then
+# New paths (only + flags) and time-only updates are no conflict; macOS openrsync lists them despite --existing.
+if ! conflicts=$(copy_state --recursive --links --checksum --perms --dry-run --existing --itemize-changes | sed -E '/^\.d/d; /^..\++ /d; /^\.[fL]\.\.[Tt]\.* /d'); then
     printf '%s\n' "$conflicts" >&2
     fail 'Could not compare the two layouts. Resolve the rsync errors and rerun.'
 fi
