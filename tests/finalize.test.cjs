@@ -69,10 +69,67 @@ for (const covered of [0, 1]) test(`publishes valid ${covered * 100}% coverage w
     const result = fixture.run();
     assert.equal(result.status, 0, result.stderr);
     const overview = fs.readFileSync(`${fixture.root}/coverage/index.html`, 'utf8');
-    assert.match(overview, /<a class="primary" href="combined\/index\.html">By directory<\/a>/);
-    assert.match(overview, new RegExp(`Overall line coverage[^<]*</th>\\s*<td>${covered * 3} / 3</td>`));
+    assert.match(overview, /<details[^>]+id="by-language" open>/);
+    assert.match(overview, /<details[^>]+id="by-directory">\s*<summary>By directory/);
+    assert.match(overview, /<details[^>]+id="by-test">\s*<summary>By test/);
+    assert.match(overview, /No per-test attribution was collected/);
+    assert.match(overview, /href="php\/index\.html">PHP lines/);
+    const directory = JSON.parse(overview.match(/<script type="application\/json" id="coverage-data">([^<]+)/)[1]);
+    assert.equal(directory.schemaVersion, 1);
+    assert.deepEqual(directory.directories[0], {path: '', covered: covered * 3, total: 3, files: 3, partial: 1});
     assert.ok(fs.existsSync(`${fixture.root}/coverage/combined/index.html`));
-    assert.equal(JSON.parse(fs.readFileSync(`${fixture.root}/coverage/summary.json`)).metrics.php.percent, covered * 100);
+    const summary = JSON.parse(fs.readFileSync(`${fixture.root}/coverage/summary.json`));
+    assert.equal(summary.schemaVersion, 1);
+    assert.equal(summary.metrics.php.percent, covered * 100);
+});
+
+test('the test view shows per-attempt file counts, retries and shared units without publishing attribution JSON', t => {
+    const fixture = reports(t, 1);
+    const file = 'app/code/Acme/Shop/Model/Cart.php';
+    const attempts = [
+        {runner: 'cypress', test: ['Cart', 'opens <cart>'], retry: 0, spec: 'cypress/cart.cy.js', outcome: 'failed'},
+        {runner: 'cypress', test: ['Cart', 'opens <cart>'], retry: 1, spec: 'cypress/cart.cy.js', outcome: 'passed'},
+        {runner: 'cli', test: ['reindexes'], retry: 0, spec: 'cli/example.sh', outcome: 'passed'}
+    ];
+    const counts = {php: {[file]: {'12': {0: 1, 1: 1, unattributed: 1}}},
+        javascript: {'app/code/Acme/Shop/view/frontend/web/js/cart.js': {'s:0': {0: 7}}},
+        templates: {'app/code/Acme/Shop/view/frontend/templates/cart.phtml': {'binding:1': {0: 2}}},
+        xml: {'app/code/Acme/Shop/etc/di.xml': {'declaration@frontend': {0: 3, unattributed: 1}}}};
+    fs.mkdirSync(`${fixture.root}/coverage/attribution`);
+    fixture.json('coverage/attribution/index.json', {run: 'fixture', schemaVersion: 1, attempts});
+    for (const [collector, files] of Object.entries(counts)) {
+        fixture.json(`coverage/attribution/${collector}.json`, {run: 'fixture', schemaVersion: 1, files});
+    }
+    const result = fixture.run();
+    assert.equal(result.status, 0, result.stderr);
+    const readHtml = file => fs.readFileSync(path.join(fixture.root, 'coverage', file), 'utf8');
+    const index = readHtml('index.html');
+    assert.match(index, /href="tests\/attempt-1.html">Cart › opens &lt;cart&gt;/);
+    assert.match(index, /href="tests\/attempt-2.html">Cart › opens &lt;cart&gt;.*Attempt 2/);
+    assert.match(index, /href="tests\/unattributed.html">Shared or unattributed activity/);
+    assert.match(index, /href="tests\/attempt-3.html">reindexes/);
+    const first = readHtml('tests/attempt-1.html');
+    assert.match(first, /Outcome: failed/);
+    assert.match(first, /href="..\/combined\/source-1.html">app\/code\/Acme\/Shop\/Model\/Cart.php/);
+    assert.match(first, /cart.js[\s\S]*?<td class="">0<\/td><td class="">1<\/td><td class="">0<\/td><td class="">0<\/td>/);
+    assert.match(readHtml('tests/attempt-3.html'), /No covered units were attributed/);
+    assert.match(readHtml('tests/unattributed.html'), /app\/code\/Acme\/Shop\/etc\/di.xml/);
+    const publicReport = spawnSync(process.execPath, [projectFile('bin/public-report.cjs')], {cwd: fixture.root, encoding: 'utf8'});
+    assert.equal(publicReport.status, 0, publicReport.stderr);
+    assert.equal(readHtml('.site/tests/attempt-1.html'), first);
+    assert.ok(!fs.existsSync(`${fixture.root}/coverage/.site/attribution/index.json`));
+});
+
+test('test attribution from another run blocks overview publication', t => {
+    const fixture = reports(t, 1);
+    fs.mkdirSync(`${fixture.root}/coverage/attribution`);
+    fixture.json('coverage/attribution/index.json', {run: 'old', schemaVersion: 1});
+    const result = fixture.run();
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Test attribution belongs to another run/);
+    for (const target of ['index.html', 'summary.json', 'badges']) {
+        assert.ok(!fs.existsSync(`${fixture.root}/coverage/${target}`), target);
+    }
 });
 
 test('a report from a different run cannot publish passing badges', t => {
@@ -90,7 +147,7 @@ test('the main report uses N/A when XML has no measured lines', t => {
     const result = fixture.run();
     assert.equal(result.status, 0, result.stderr);
     const html = fs.readFileSync(path.join(fixture.root, 'coverage/index.html'), 'utf8');
-    assert.match(html, /href="xml\/index.html"[^>]*>XML configuration lines[\s\S]*?<td><strong>N\/A<\/strong><\/td>/);
+    assert.match(html, /href="xml\/index.html"[^>]*>XML configuration lines[\s\S]*?<td class="percentage" data-level="">N\/A<\/td>/);
     assert.equal(JSON.parse(fs.readFileSync(path.join(fixture.root, 'coverage/summary.json'))).metrics.xml.percent, null);
 });
 
@@ -150,8 +207,8 @@ for (const runner of ['cypress', 'playwright']) {
             cli: {status: 'passed', passed: 0, failed: 0, failedTests: []}});
         assert.equal(summary.metrics.php.percent, 100, 'A failed test does not change coverage');
         const html = fs.readFileSync(`${fixture.root}/coverage/index.html`, 'utf8');
-        assert.match(html, new RegExp(`<span class="status failed">${label} failed · 2/3 tests</span>`));
-        assert.match(html, new RegExp(`Failed ${label} tests:</strong> 1 of 3\\.</p>\\n<ul><li>checks out</li></ul>`));
+        assert.match(html, new RegExp(`<strong>${label} failed</strong> · 2/3 tests`));
+        assert.match(html, /<ul><li>checks out<\/li><\/ul>/);
         assert.doesNotMatch(html, /CLI (passed|failed)/);
         assert.match(fs.readFileSync(`${fixture.root}/coverage/badges/${runner}.svg`, 'utf8'), /66\.67% \(2\/3\) - Failed/);
         assert.match(fs.readFileSync(file, 'utf8'), new RegExp(`\\[!\\[${label}: 2/3 passed\\]\\(coverage/badges/${runner}\\.svg\\)`));
@@ -163,7 +220,7 @@ for (const runner of ['cypress', 'playwright']) {
         assert.equal(result.status, 0, result.stderr);
         assert.doesNotMatch(result.stderr, /Failed/);
         assert.deepEqual(JSON.parse(fs.readFileSync(`${fixture.root}/coverage/summary.json`)).tests[runner], {status: 'passed', passed: 2, failed: 0, failedTests: []});
-        assert.match(fs.readFileSync(`${fixture.root}/coverage/index.html`, 'utf8'), new RegExp(`<span class="status passed">${label} passed · 2/2 tests</span>`));
+        assert.match(fs.readFileSync(`${fixture.root}/coverage/index.html`, 'utf8'), new RegExp(`<strong>${label} passed</strong> · 2/2 tests`));
         assert.match(fs.readFileSync(`${fixture.root}/coverage/badges/${runner}.svg`, 'utf8'), /100% \(2\/2\) - Passed/);
         assert.match(fs.readFileSync(`${fixture.root}/README.md`, 'utf8'), new RegExp(`${label}: 2/2 passed`));
     });
@@ -211,7 +268,7 @@ for (const runner of ['cypress', 'playwright']) {
             const result = fixture.run(updateReadme ? ['--update-readme'] : []);
             assert.equal(result.status, 0, result.stderr);
             const html = fs.readFileSync(`${fixture.root}/coverage/index.html`, 'utf8');
-            assert.match(html, /<strong>N\/A<\/strong><\/td>/);
+            assert.match(html, /href="templates\/index.html"[^>]*>Template executable lines[\s\S]*?<td class="percentage" data-level="">N\/A<\/td>/);
             assert.match(html, /DOM presence: 4\/4 templates \(100%\)/);
             assert.doesNotMatch(html, /N\/A%|width:null|width:N\/A/);
             assert.match(fs.readFileSync(`${fixture.root}/coverage/badges/templates.svg`, 'utf8'), /Template executable lines: N\/A/);
@@ -251,7 +308,7 @@ test('a failed CLI test is reported next to the passing browser suite', t => {
     assert.match(result.stderr, /Failed CLI tests \(1 of 2\):\n  - cleans <cache>/);
     assert.deepEqual(JSON.parse(fs.readFileSync(`${fixture.root}/coverage/summary.json`)).tests.cli, {status: 'failed', passed: 1, failed: 1, failedTests: ['cleans <cache>']});
     const html = fs.readFileSync(`${fixture.root}/coverage/index.html`, 'utf8');
-    assert.match(html, /<span class="status passed">Cypress passed · 1\/1 tests<\/span>\n<span class="status failed">CLI failed · 1\/2 tests<\/span>/);
+    assert.match(html, /<strong>Cypress passed<\/strong> · 1\/1 tests[\s\S]*?<strong>CLI failed<\/strong> · 1\/2 tests/);
     assert.match(html, /<ul><li>cleans &lt;cache&gt;<\/li><\/ul>/);
     assert.match(fs.readFileSync(`${fixture.root}/coverage/badges/cypress.svg`, 'utf8'), /- Passed/);
 });
@@ -261,8 +318,8 @@ test('a run without mageLensValidateHtml invocations is shown as not audited', t
     const result = fixture.run();
     assert.equal(result.status, 0, result.stderr);
     const html = fs.readFileSync(`${fixture.root}/coverage/index.html`, 'utf8');
-    assert.match(html, /<caption>Reports<\/caption>/);
-    assert.match(html, /HTML validation<small>.*<td colspan="2">Not run<small>No test called mageLensValidateHtml, so no page was audited\./s);
+    assert.match(html, /<table class="coverage" aria-label="Reports">/);
+    assert.match(html, /HTML validation<\/th>[\s\S]*?<td class="">Not run<small>No test called mageLensValidateHtml, so no page was audited\./s);
     assert.doesNotMatch(html, /html-validation\/index\.html|0 errors/);
     assert.ok(!fs.existsSync(`${fixture.root}/coverage/html-validation`));
     assert.deepEqual(JSON.parse(fs.readFileSync(`${fixture.root}/coverage/summary.json`)).htmlValidation,
@@ -280,7 +337,7 @@ test('mageLensValidateHtml captures are validated into a separate Reports sectio
     assert.equal(result.status, 0, result.stderr);
     const html = fs.readFileSync(`${fixture.root}/coverage/index.html`, 'utf8');
     assert.match(html, /<a href="html-validation\/index\.html">HTML validation/);
-    assert.match(html, /<td>2 audits<small>2 pages<\/small><\/td>\s*<td>1 errors<small>0 warnings<\/small><\/td>/);
+    assert.match(html, /<td class="">2 audits · 2 pages<\/td><td class="">1 errors · 0 warnings<\/td>/);
     assert.doesNotMatch(html, /Not run|not validated/);
     const report = fs.readFileSync(`${fixture.root}/coverage/html-validation/index.html`, 'utf8');
     assert.match(report, /<code>https:\/\/shop\.test\/clean<\/code>.*No issues found\..*<code>https:\/\/shop\.test\/broken<\/code>.*Duplicate ID &quot;a&quot;.*3:25/s);

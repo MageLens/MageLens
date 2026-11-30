@@ -5,10 +5,13 @@
 const {readXmlJson} = require('./xml-report/json.cjs');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
+const {versionReportData} = require('@magelens/core/shared-coverage/v1');
 const {sourceHashes} = require('./prepare.cjs');
 const {badge, cypressBadge, testOutcome, setBadgeSection, formatPercent} = require('./badges.cjs');
 const {writeIndex, templateLimitations} = require('./report-index.cjs');
 const {writeReport: writeHtmlValidationReport} = require('./html-validation.cjs');
+const {buildCoverage} = require('./combined-report/data.cjs');
+const {writeCombinedReport} = require('./combined-report/index.cjs');
 const {writeDatabase} = require('./report-database.cjs');
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const run = read('coverage/run.json');
@@ -16,7 +19,8 @@ const php = read('coverage/php/coverage-summary.json');
 const js = read('coverage/js/coverage-summary.json');
 const templates = read('coverage/templates/coverage-summary.json');
 const includeMachineReport = process.argv.includes('--include-machine-report');
-const xml = readXmlJson('coverage/xml/coverage.json', {omit: includeMachineReport ? ['requests'] : ['files', 'requests']});
+const mapRecords = includeMachineReport ? {} : {files: ({path, reason, lines}) => ({path, reason, lines})};
+const xml = readXmlJson('coverage/xml/coverage.json', {omit: ['requests'], mapRecords});
 assert.equal(xml.run, run.id);
 assert.equal(xml.complete, true);
 assert.equal(xml.percent, xml.total ? xml.covered / xml.total * 100 : null, 'Invalid XML coverage percentage');
@@ -55,25 +59,30 @@ for (const type of ['php', 'js', 'templates', 'xml']) {
     const html = fs.readFileSync(`coverage/${type}/index.html`, 'utf8');
     assert.ok(/<html/i.test(html), `Missing HTML entry point: ${type}`);
 }
+const scope = read('coverage/javascript-scope.json');
+assert.equal(scope.run, run.id);
+const combined = buildCoverage({run, templates, scope, php: read('coverage/php/line-coverage.json'),
+    javascript: read('coverage/js/coverage-final.json'), xml: xml.files});
+const files = writeCombinedReport(combined);
 const metrics = {
     xml: {label: 'XML configuration lines', percent: xml.percent},
     php: {label: 'PHP lines', percent: php.percent},
     js: {label: 'JavaScript statements', percent: js.total.statements.total ? js.total.statements.pct : 0},
     templates: {label: 'Template executable lines', percent: templates.lines.percent}
 };
-fs.mkdirSync('coverage/badges', {recursive: true});
-fs.writeFileSync(`coverage/badges/${runner}.svg`, cypressBadge(tests, runner));
-for (const [type, metric] of Object.entries(metrics).filter(([type]) => type !== 'xml')) {
-    fs.writeFileSync(`coverage/badges/${type}.svg`, badge(type, metric.percent));
-}
 const generatedAt = new Date().toISOString();
 const htmlValidation = writeHtmlValidationReport(run);
 const limitations = templateLimitations(templates);
 // The coverage database is opt-in: it costs generation time and disk space on every run.
 if (includeMachineReport) writeDatabase({run, generatedAt, php, js, templates, templateLimitations: limitations, xml});
-fs.writeFileSync('coverage/summary.json', JSON.stringify({run: run.id, generatedAt, tests: outcomes, metrics, htmlValidation,
-    templateLimitations: limitations}, null, 2));
-writeIndex({run, generatedAt, metrics, php, js, templates, xml, outcomes, htmlValidation});
+writeIndex({run, generatedAt, metrics, php, js, templates, xml, outcomes, htmlValidation, combined, files});
+fs.writeFileSync('coverage/summary.json', JSON.stringify(versionReportData({run: run.id, generatedAt, tests: outcomes, metrics, htmlValidation,
+    templateLimitations: limitations}), null, 2));
+fs.mkdirSync('coverage/badges', {recursive: true});
+fs.writeFileSync(`coverage/badges/${runner}.svg`, cypressBadge(tests, runner));
+for (const [type, metric] of Object.entries(metrics).filter(([type]) => type !== 'xml')) {
+    fs.writeFileSync(`coverage/badges/${type}.svg`, badge(type, metric.percent));
+}
 const executed = outcomes[runner].passed + outcomes[runner].failed;
 if (process.argv.includes('--update-readme')) setBadgeSection(`[![${label}: ${outcomes[runner].passed}/${executed} passed](coverage/badges/${runner}.svg)](coverage/index.html)\n` + Object.entries(metrics).filter(([type]) => type !== 'xml').map(([type, metric]) =>
     `[![${metric.label}: ${formatPercent(metric.percent)}](coverage/badges/${type}.svg)](coverage/${type}/index.html)`

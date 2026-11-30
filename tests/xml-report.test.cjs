@@ -52,7 +52,7 @@ test('XML HTML preserves nested directories, source anchors, escaping and line c
     const source = fs.readFileSync(path.join(root, manifest.files[0].path + '.html'), 'utf8');
     assert.match(source, /id="L2" class="line partial"/);
     assert.match(source, /aria-label="Breadcrumb".*href="index.html">etc<\/a>/s);
-    assert.match(source, /Original source.*<details><summary>Declaration details/s);
+    assert.match(source, /Original source.*<details class="report-details">\s*<summary>Declaration details/s);
     assert.match(source, /&lt;script&gt;unsafe/);
     assert.doesNotMatch(source, /<script>unsafe/);
 });
@@ -83,6 +83,8 @@ test('XML report keeps its JSON and HTML links when the combined export exceeds 
     assert.deepEqual(readXmlJson(file), expected);
     const {requests, ...summary} = expected;
     assert.deepEqual(readXmlJson(file, {omit: ['requests']}), summary);
+    const paths = readXmlJson(file, {omit: ['requests'], mapRecords: {files: entry => entry.path}});
+    assert.deepEqual(paths.files, summary.files.map(entry => entry.path));
     assert.deepEqual(parse(fs.readFileSync(file, 'utf8')), expected);
     assert.match(fs.readFileSync(path.join(root, 'index.html'), 'utf8'), /href="coverage\.json"/);
     assert.match(fs.readFileSync(path.join(root, 'app/code/Acme/Blog/etc/index.html'), 'utf8'), /href="config\.xml\.html"/);
@@ -204,7 +206,7 @@ test('plugin counts use declaration areas and count each measured source line on
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-xml-plugin-report-'));
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
     writeReport(report, sources, root);
-    assert.match(fs.readFileSync(path.join(root, 'index.html'), 'utf8'), /Plugin registrations by area<\/th><td>1\/2 \(50\.00%\)/);
+    assert.match(fs.readFileSync(path.join(root, 'index.html'), 'utf8'), /Plugin registrations by area<\/th>\s*<td class="">1\/2 \(50\.00%\)/);
     const html = fs.readFileSync(path.join(root, file + '.html'), 'utf8');
     assert.match(html, /#L3.*Acme\\Concrete::save · before · covered/s);
     assert.match(html, /Acme\\Concrete::stream · around · unmeasured · Generator callback bodies execute on iteration/);
@@ -257,10 +259,10 @@ test('preference reports validate effective routes and publish healthy zero-hit 
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-xml-preference-report-'));
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
     writeReport(result, sources, root);
-    assert.match(fs.readFileSync(path.join(root, 'index.html'), 'utf8'), /Preferences by area<\/th><td>1\/2 \(50\.00%\)/);
+    assert.match(fs.readFileSync(path.join(root, 'index.html'), 'utf8'), /Preferences by area<\/th>\s*<td class="">1\/2 \(50\.00%\)/);
     assert.match(fs.readFileSync(path.join(root, file + '.html'), 'utf8'), /id="L3" class="line covered"/);
     writeReport(zero, sources, root);
-    assert.match(fs.readFileSync(path.join(root, 'index.html'), 'utf8'), /Preferences by area<\/th><td>0\/2 \(0\.00%\)/);
+    assert.match(fs.readFileSync(path.join(root, 'index.html'), 'utf8'), /Preferences by area<\/th>\s*<td class="">0\/2 \(0\.00%\)/);
 });
 
 test('virtual and constructor usage require live evidence and preserve independent totals and source highlights', t => {
@@ -309,9 +311,9 @@ test('virtual and constructor usage require live evidence and preserve independe
     t.after(() => fs.rmSync(output, {recursive: true, force: true}));
     writeReport(report, sources, output);
     const index = fs.readFileSync(path.join(output, 'index.html'), 'utf8');
-    assert.match(index, /Virtual type usage by area<\/th><td>1\/1 \(100\.00%\)/);
-    assert.match(index, /Constructor argument usage by area<\/th><td>0\/2 \(0\.00%\)/);
-    assert.match(index, /Object lifetime usage by area<\/th><td>0\/1 \(0\.00%\)/);
+    assert.match(index, /Virtual type usage by area<\/th>\s*<td class="">1\/1 \(100\.00%\)/);
+    assert.match(index, /Constructor argument usage by area<\/th>\s*<td class="">0\/2 \(0\.00%\)/);
+    assert.match(index, /Object lifetime usage by area<\/th>\s*<td class="">0\/1 \(0\.00%\)/);
     const html = fs.readFileSync(path.join(output, file + '.html'), 'utf8');
     assert.match(html, /\$items\[&quot;nested&quot;\]\[&quot;key&quot;\]/);
     assert.match(html, /New instance/);
@@ -390,8 +392,8 @@ test('creation and template selection remain facts without granting rendering cr
     t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
     writeReport(unrendered, sources, directory);
     const html = fs.readFileSync(path.join(directory, file + '.html'), 'utf8');
-    assert.match(html, /uncovered<small>block created · observed fact/);
-    assert.match(html, /uncovered<small>template selected · observed fact/);
+    assert.match(html, /uncovered\s*<small>block created · observed fact/);
+    assert.match(html, /uncovered\s*<small>template selected · observed fact/);
     const replaced = collect([...facts, event('template', 'layout-template-replaced')]);
     assert.equal(replaced.files[1].declarations[1].state, 'unmeasured');
     assert.equal(replaced.files[1].declarations[1].hits, 0);
@@ -1143,9 +1145,9 @@ test('a multiline layout attribute anchors and highlights only its lexical lines
     assert.match(fs.readFileSync(asset, 'utf8'), /\.covered\s*\{/);
     const index = fs.readFileSync(output + '/index.html', 'utf8');
     assert.match(index, /<link rel="stylesheet" href="report.css">/);
-    assert.match(index, /3\/4 \(75\.00%\)<\/td><td>1<\/td><td>2<\/td>/);
+    assert.match(index, /75\.00%<\/td><td class="count" data-level="warning">3 \/ 4<\/td>\s*<td class="">1<\/td><td class="">2<\/td>/);
     const directory = fs.readFileSync(require('node:path').join(output, require('node:path').dirname(path), 'index.html'), 'utf8');
-    assert.match(directory, /range\.xml\.html.*2\/3 \(66\.67%\)<\/td><td>1<\/td><td>1<\/td>/);
+    assert.match(directory, /range\.xml\.html.*?66\.67%<\/td><td class="count" data-level="warning">2 \/ 3<\/td>\s*<td class="">1<\/td><td class="">1<\/td>/s);
     assert.match(html, /Line coverage<\/strong> 2\/3 \(66\.67%\) · 1 uncovered · 1 unmeasured/);
     assert.doesNotMatch(html, /Internal file selection diagnostic|href="#L1">\/layout/);
     assert.match(fs.readFileSync(output + '/coverage.json', 'utf8'), /Internal file selection diagnostic/);

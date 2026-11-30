@@ -1,0 +1,5 @@
+<ul class="suite-outcomes">
+{{#suites}}<li><strong>{{name}} {{status}}</strong> · {{passed}}/{{executed}} tests
+{{#failed}}{{#failedTests}}<ul>{{#titles}}<li>{{.}}</li>{{/titles}}</ul>{{/failedTests}}{{/failed}}
+</li>{{/suites}}
+</ul>

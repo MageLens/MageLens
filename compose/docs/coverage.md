@@ -10,15 +10,15 @@ Run `./bin/run-coverage` from the installed project root, then open the report U
 
 The local report uses the configured default storefront URL, including its protocol, port and base path where routing supports it. Each new run removes the previous report link until collection, report validation and cleanup succeed. Existing installations must rerun installation with their saved platform, theme and runner flags to enable the report mount and web-server configuration.
 
-## Combined coverage report
+## Coverage report views
 
-Open **By directory** from the overview to browse measured files by their Magento project-relative paths (relative to `src/` in a MageLens checkout). Search matches paths beneath the current directory, and sorting applies to the visible rows. Open a file to see its original source, line states and collector metrics. Use **Back to directory** from a file or **Up one level** from a nested directory. Copy the published report bundle to use it offline.
+Open the overview at `coverage/index.html` and choose a view.
 
-The combined percentage is covered lines divided by eligible lines. PHP uses the executable lines in the PHP report. Standalone JavaScript uses the original starting lines of mapped Istanbul statements. Template coverage uses the original starting lines of mapped bindings, expressions and inline script statements. When multiple units start on a line, any hit makes that line covered. Statement, function and branch counts and DOM presence are separate metrics.
+- **By language** opens the PHP, JavaScript, HTML/PHTML template and XML reports, each with its native coverage metrics. The separate **Reports** table lists HTML validation when a test requests it.
+- **By directory** combines measured lines by project-relative path. Search beneath the current directory, sort its rows, or open a file for its original source and collector metrics. A PHTML line measured by PHP and the template collector counts once. XML and template measurement limitations are shown beside the affected files.
+- **By test** shows the distinct covered units attributed to each browser or CLI test attempt, including retries and their outcomes. Open an attempt to see the files it reached. Shared or unattributed activity is listed separately. File links open source coverage for the full run.
 
-A PHTML file can contribute to both the PHP and template rows on the overview. Its overall result takes the union of their eligible physical lines and the union of their covered lines, so an overlapping line is counted once and a hit from either collector covers it. The source view shows the collectors' line states separately. Directory totals sum the covered and eligible counts of distinct descendant files. XML configuration coverage measures runtime effects and has its own report and totals.
-
-Mapped lines in unused files with a collected result retain zero hits. Missing mappings, unsupported constructs and template inventories without observation records are flagged and excluded from the measured denominator. A zero denominator displays **N/A**. Partial totals cover only the available measurements.
+Copy the published report bundle to browse it offline.
 
 ## Coverage scope
 
@@ -244,7 +244,7 @@ The result may include `warmupPaths`, an array of HTML page paths such as `["/ad
 
 ## Reports and artifacts
 
-Detailed HTML reports live in `coverage/php/`, `coverage/js/`, `coverage/templates/`, and `coverage/xml/`. `coverage/summary.json` records the run ID, generation time, and displayed metrics. With `--include-machine-report`, [`coverage/report.sqlite`](#coverage-database) holds the results of all collectors as one queryable database.
+Detailed HTML reports live in `coverage/php/`, `coverage/js/`, `coverage/templates/`, and `coverage/xml/`. `coverage/summary.json` records the schema version, run ID, generation time and displayed metrics. With `--include-machine-report`, [`coverage/report.sqlite`](#coverage-database) holds the results of all collectors as one queryable database.
 
 For collection details, inspect PHP records and their XML observations under `coverage/raw/php/<run-id>/`, browser XML evidence under `coverage/raw/xml-browser/<run-id>/`, template observations under `coverage/raw/templates/`, and JavaScript counters in `.nyc_output/out.json`. Each run creates fresh execution records.
 

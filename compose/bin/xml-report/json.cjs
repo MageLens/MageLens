@@ -64,7 +64,7 @@ function* readLines(fd) {
     if (rest) yield rest;
 }
 
-function readXmlJson(file, {omit = []} = {}) {
+function readXmlJson(file, {omit = [], mapRecords = {}} = {}) {
     const fd = fs.openSync(file, 'r');
     try {
         const start = Buffer.alloc(prefix.length);
@@ -73,6 +73,9 @@ function readXmlJson(file, {omit = []} = {}) {
             // Reports from older versions used one JSON.stringify call.
             const report = JSON.parse(fs.readFileSync(file, 'utf8'));
             for (const key of omit) delete report[key];
+            for (const [key, project] of Object.entries(mapRecords)) {
+                if (Array.isArray(report[key])) report[key] = report[key].map(project);
+            }
             return report;
         }
         const lines = readLines(fd);
@@ -91,6 +94,7 @@ function readXmlJson(file, {omit = []} = {}) {
             hasField = true;
             const key = JSON.parse(property[1]);
             const discard = omit.includes(key);
+            const project = Object.hasOwn(mapRecords, key) ? mapRecords[key] : null;
             if (property[2] === '[') {
                 const records = [];
                 let moreRecords = true;
@@ -106,7 +110,7 @@ function readXmlJson(file, {omit = []} = {}) {
                     hasRecord = true;
                     moreRecords = line.endsWith(',');
                     const record = JSON.parse(moreRecords ? line.slice(0, -1) : line);
-                    if (!discard) records.push(record);
+                    if (!discard) records.push(project ? project(record) : record);
                 }
                 if (!discard) fields.set(key, records);
             } else {

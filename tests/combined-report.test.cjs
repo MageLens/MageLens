@@ -13,6 +13,7 @@ const {execFileSync} = require('node:child_process');
 const {projectFile} = require('./project-path.cjs');
 const {buildCoverage} = require(projectFile('bin/combined-report/data.cjs'));
 const {writeCombinedReport} = require(projectFile('bin/combined-report/index.cjs'));
+const {writeIndex} = require(projectFile('bin/report-index.cjs'));
 
 const modulePath = 'app/code/Acme/Shop';
 const script = modulePath + '/a/item.js';
@@ -53,7 +54,7 @@ function inputs() {
 test('merged lines and descendant totals preserve mixed source, zero hits and missing measurements', () => {
     const input = inputs();
     const report = buildCoverage(input);
-    assert.deepEqual(report.totals, {php: {covered: 7, total: 98}, js: {covered: 1, total: 2}, template: {covered: 2, total: 3}});
+    assert.deepEqual(report.totals, {php: {covered: 7, total: 98}, js: {covered: 1, total: 2}, template: {covered: 2, total: 3}, xml: {covered: 0, total: 0}});
     assert.deepEqual(report.overall, {path: '', covered: 10, total: 101, files: 7, partial: 3});
     assert.deepEqual(report.directories.get(modulePath), {path: modulePath, covered: 10, total: 11, files: 5, partial: 2});
     assert.deepEqual(report.directories.get(modulePath + '/a'), {path: modulePath + '/a', covered: 10, total: 11, files: 2, partial: 0});
@@ -81,6 +82,21 @@ test('merged lines and descendant totals preserve mixed source, zero hits and mi
     assert.match(inventory.files.find(file => file.path === template).warnings[0], /inventory only/);
 });
 
+test('XML directory totals use measured lines and retain unmeasured files', () => {
+    const input = inputs();
+    const xml = modulePath + '/etc/config.xml';
+    input.run.sources['src/' + xml] = createHash('sha256').update(input.source).digest('hex');
+    input.xml = [{path: xml, declarations: [], lines: {1: {state: 'covered', hits: 7},
+        2: {state: 'uncovered', hits: 0}, 3: {state: 'unmeasured', hits: 0}}}];
+    const result = buildCoverage(input);
+    assert.deepEqual(result.totals.xml, {covered: 1, total: 2});
+    assert.equal(result.overall.covered, 11);
+    const file = result.files.find(file => file.path === xml);
+    assert.deepEqual([...file.dimensions.xml.lines], [[1, true], [2, false]]);
+    assert.deepEqual([...file.dimensions.xml.unmeasured], [3]);
+    assert.match(file.warnings[0], /1 XML line is unmeasured/);
+});
+
 test('the overall percentage weights a small covered file and a large zero-hit file by line count', () => {
     const {run, php} = inputs();
     const small = modulePath + '/Small.php';
@@ -105,13 +121,20 @@ if (process.env.MAGELENS_REPORT_CHROME) {
         const oldDirectory = process.cwd();
         try {
             process.chdir(temp);
-            writeCombinedReport(buildCoverage(input));
+            const combined = buildCoverage(input);
+            const files = writeCombinedReport(combined);
+            const counts = {covered: 1, total: 1, percent: 100};
+            const metrics = Object.fromEntries(['js', 'php', 'templates', 'xml'].map(type => [type, {label: type, percent: 100}]));
+            const templates = {...input.templates, lines: counts, summary: {covered: 1, eligible: 1, percent: 100}};
+            writeIndex({run: input.run, generatedAt: new Date().toISOString(), metrics, php: counts, templates, xml: counts,
+                js: {total: {statements: counts}}, outcomes: {}, htmlValidation: {audits: 0}, combined, files});
         } finally {
             process.chdir(oldDirectory);
         }
         const bundle = path.join(temp, 'copied');
         fs.cpSync(path.join(temp, 'coverage/combined'), bundle, {recursive: true});
-        fs.rmSync(path.join(temp, 'coverage'), {recursive: true});
+        const standalone = path.join(temp, 'offline-report');
+        fs.renameSync(path.join(temp, 'coverage'), standalone);
         fs.rmSync(path.join(temp, 'src'), {recursive: true});
         const page = path.join(bundle, 'index.html');
         const html = fs.readFileSync(page, 'utf8');
@@ -133,20 +156,19 @@ if (process.env.MAGELENS_REPORT_CHROME) {
             return (async () => {
                 const trackFor = label => find(label).closest('tr').querySelector('.coverage-track');
                 const emptyFill = trackFor('vendor')?.firstElementChild;
-                check(emptyFill?.style.width === '0%' && getComputedStyle(emptyFill).backgroundColor === 'rgb(224, 93, 68)',
+                check(emptyFill?.style.width === '0%' && emptyFill.closest('td').dataset.level === 'danger',
                     'Zero coverage has an empty red track');
                 const back = document.getElementById('report-back');
                 const overview = document.getElementById('report-overview');
-                check(back.textContent.includes('Back to overview') && back.getAttribute('href') === '../index.html', 'Root returns to overview');
+                check(back.textContent.includes('Back to overview') && back.getAttribute('href') === '../index.html#by-directory', 'Root returns to overview');
                 check(overview.hidden && overview.getClientRects().length === 0, 'Root hides the duplicate overview link');
-                const backHome = back.querySelector('#back-home .home-icon[aria-hidden="true"]');
+                const backHome = back.querySelector('#back-home[aria-hidden="true"]');
                 const backIcon = back.querySelector('#back-icon');
                 check(backHome.getClientRects().length === 1 && backIcon.getClientRects().length === 0, 'Root overview uses a home icon');
                 for (const label of ['app', 'code', 'Acme', 'Shop']) await click(find(label));
-                check(document.querySelector('[aria-current="page"]').textContent === 'Shop', 'Module breadcrumb');
-                check(!overview.hidden && overview.getAttribute('href') === '../index.html', 'Overview shortcut from nested directory');
+                check(document.querySelector('#breadcrumb [aria-current="page"]').textContent === 'Shop', 'Module breadcrumb');
+                check(!overview.hidden && overview.getAttribute('href') === '../index.html#by-directory', 'Overview shortcut from nested directory');
                 check(backIcon.getClientRects().length === 1 && backHome.getClientRects().length === 0, 'Nested back link uses an arrow');
-                check(overview.querySelector('svg.home-icon[aria-hidden="true"]')?.getClientRects().length === 1, 'Overview shows a decorative home icon');
                 const backBounds = back.getBoundingClientRect();
                 const overviewBounds = overview.getBoundingClientRect();
                 check(getComputedStyle(overview).borderTopStyle === 'solid' && overviewBounds.height === backBounds.height
@@ -155,7 +177,7 @@ if (process.env.MAGELENS_REPORT_CHROME) {
                 check(names().join() === 'a,b,Missing.php', 'Name order');
                 const directoryTrack = trackFor('a');
                 check(directoryTrack?.firstElementChild.style.width === '90.91%'
-                    && getComputedStyle(directoryTrack.firstElementChild).backgroundColor === 'rgb(68, 204, 17)', 'Directory track shows high coverage in green');
+                    && directoryTrack.closest('td').dataset.level === 'success', 'Directory track shows high coverage in green');
                 check(!trackFor('Missing.php'), 'N/A has no coverage track');
                 check(find('b').closest('tr').textContent.includes('1 limited file'), 'Singular limited file label');
                 const sort = document.getElementById('sort');
@@ -179,17 +201,17 @@ if (process.env.MAGELENS_REPORT_CHROME) {
                 check(names().join() === 'cart #2.phtml,item.js', 'Descending file coverage');
                 const itemFill = trackFor('item.js')?.firstElementChild;
                 check(trackFor('cart #2.phtml')?.firstElementChild.style.width === '100%'
-                    && itemFill?.style.width === '50%' && getComputedStyle(itemFill).backgroundColor === 'rgb(164, 166, 29)',
+                    && itemFill?.style.width === '50%' && itemFill.closest('td').dataset.level === 'warning',
                     'File tracks reflect coverage and its color after sorting');
                 const source = find('cart #2.phtml');
                 check(source.closest('th').querySelector('.phtml'), 'PHTML icon');
                 document.body.dataset.source = source.getAttribute('href');
                 check(back.textContent.includes('Up one level'), 'Nested back label');
                 await click(back);
-                check(document.querySelector('[aria-current="page"]').textContent === 'Shop', 'Back link up to module');
+                check(document.querySelector('#breadcrumb [aria-current="page"]').textContent === 'Shop', 'Back link up to module');
                 await click(find('a'));
-                await click(document.querySelector('#breadcrumb a[aria-current="page"]').previousElementSibling);
-                check(document.querySelector('[aria-current="page"]').textContent === 'Shop', 'Breadcrumb back to module');
+                await click(document.querySelector('#breadcrumb a[aria-current="page"]').parentElement.previousElementSibling.querySelector('a'));
+                check(document.querySelector('#breadcrumb [aria-current="page"]').textContent === 'Shop', 'Breadcrumb back to module');
                 document.body.dataset.result = 'passed';
             })().catch(error => { document.body.dataset.result = error.message; });
         };
@@ -200,6 +222,31 @@ if (process.env.MAGELENS_REPORT_CHROME) {
             '--no-first-run', `--user-data-dir=${path.join(temp, 'chrome')}`, '--virtual-time-budget=3000',
             '--dump-dom', url.href
         ], {encoding: 'utf8', timeout: 20000});
+        const main = path.join(standalone, 'index.html');
+        const mainUrl = pathToFileURL(main);
+        const browserCheck = function () {
+            const check = (condition, message) => { if (!condition) throw new Error(message); };
+            const openMode = () => [...document.querySelectorAll('details[name="coverage-mode"][open]')].map(section => section.id).join();
+            check(openMode() === 'by-directory', 'Direct link opens the directory mode');
+            check(document.querySelector('#breadcrumb [aria-current="page"]').textContent === 'Shop', 'Direct link opens the requested directory');
+            check(document.querySelector('#entries a[href^="#by-directory/"]'), 'Directory children link into the accordion');
+            document.querySelector('#by-test > summary').click();
+            check(openMode() === 'by-test' && document.querySelector('#by-test').textContent.includes('No per-test attribution'), 'Only By test is open');
+            document.querySelector('#by-language > summary').click();
+            check(openMode() === 'by-language' && document.querySelector('#by-language a[href="php/index.html"]'), 'Only By language is open');
+            document.body.dataset.accordion = 'passed';
+        };
+        fs.writeFileSync(path.join(standalone, 'check-overview.js'), `try { (${browserCheck.toString()})(); } catch (error) { document.body.dataset.accordion = error.message; }`);
+        fs.writeFileSync(main, fs.readFileSync(main, 'utf8').replace('</body>', '<script src="check-overview.js" defer></script></body>'));
+        mainUrl.hash = 'by-directory/' + encodeURIComponent(modulePath);
+        assert.match(open(mainUrl), /<body data-accordion="passed">/);
+        const unsupported = path.join(standalone, 'unsupported.html');
+        fs.writeFileSync(unsupported, fs.readFileSync(main, 'utf8').replace('"schemaVersion":1', '"schemaVersion":2'));
+        const unsupportedUrl = pathToFileURL(unsupported);
+        unsupportedUrl.hash = 'by-directory';
+        const unsupportedDom = open(unsupportedUrl);
+        assert.match(unsupportedDom, /id="summary" role="status">This directory report uses an unsupported data version/);
+        assert.match(unsupportedDom, /<tbody id="entries">\s*<\/tbody>/);
         const treeUrl = pathToFileURL(page);
         const dom = open(treeUrl);
         assert.match(dom, /<body[^>]+data-result="passed"/);
@@ -220,8 +267,8 @@ document.body.dataset.overviewStyled = overviewStyle.backgroundColor === backSty
         assert.match(source, /id="L8"[^]*?state uncovered[^]*?state covered/);
         assert.match(source, /&lt;script&gt;unsafeExample\(\)&lt;\/script&gt;/);
         assert.match(source, /href="index\.html#app%2Fcode%2FAcme%2FShop%2Fa">a<\/a>/);
-        assert.match(source, /id="back-label">Back to directory<\/span>/);
-        assert.match(source, /id="back-icon" aria-hidden="true">←<\/span>/);
+        assert.match(source, /id="report-back"[^>]+>.*Back to directory/);
+        assert.match(source, /<span aria-hidden="true">←<\/span>/);
         const backHref = source.match(/id="report-back"[^>]+href="([^"]+)"/)[1];
         fs.writeFileSync(page, html);
         const returned = open(new URL(backHref, sourceUrl));

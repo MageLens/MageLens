@@ -5,6 +5,11 @@
 'use strict';
 
 const data = JSON.parse(document.getElementById('coverage-data').textContent);
+if (data.schemaVersion !== 1) {
+    const message = 'This directory report uses an unsupported data version.';
+    document.getElementById('summary').textContent = message;
+    throw new Error(message);
+}
 const directories = new Map(data.directories.map(entry => [entry.path, entry]));
 const children = new Map(data.directories.map(entry => [entry.path, []]));
 const allEntries = [...data.directories.filter(entry => entry.path), ...data.files];
@@ -16,7 +21,7 @@ const backIcon = document.getElementById('back-icon');
 const backHome = document.getElementById('back-home');
 const backLabel = document.getElementById('back-label');
 const overview = document.getElementById('report-overview');
-const icons = {php: 'PHP', js: 'JS', html: 'HTML', phtml: 'PHTML'};
+const icons = {php: 'PHP', js: 'JS', html: 'HTML', phtml: 'PHTML', xml: 'XML'};
 
 for (const entry of allEntries) {
     const directory = entry.path.slice(0, Math.max(0, entry.path.lastIndexOf('/')));
@@ -49,8 +54,13 @@ function link(label, href) {
     return node;
 }
 
+function directoryHref(path) {
+    if (!data.embedded) return '#' + encodeURIComponent(path);
+    return '#by-directory' + (path ? '/' + encodeURIComponent(path) : '');
+}
+
 function directoryLink(label, path) {
-    return link(label, '#' + encodeURIComponent(path));
+    return link(label, directoryHref(path));
 }
 
 function percent(entry) {
@@ -64,11 +74,11 @@ function coverageCell(entry) {
     if (entry.total) {
         cell.append(element('strong', label));
         const track = element('span');
-        track.className = 'coverage-track';
+        track.className = 'bar coverage-track';
         track.setAttribute('aria-hidden', 'true');
         const fill = element('span');
         fill.style.width = label;
-        fill.style.backgroundColor = entry.color;
+        cell.dataset.level = coverage(entry) >= 0.9 ? 'success' : coverage(entry) >= 0.5 ? 'warning' : 'danger';
         track.append(fill);
         cell.append(track);
     } else {
@@ -83,21 +93,26 @@ function countLabel(count, singular, plural = singular + 's') {
 
 function render() {
     let requested;
-    try { requested = decodeURIComponent(location.hash.slice(1)); }
+    try { requested = decodeURIComponent(data.embedded ? location.hash.split('/')[1] || '' : location.hash.slice(1)); }
     catch { requested = ''; }
     const current = directories.get(requested) ?? directories.get('');
     const breadcrumb = document.getElementById('breadcrumb');
-    breadcrumb.replaceChildren(directoryLink('Project root', ''));
     const segments = current.path ? current.path.split('/') : [];
-    back.href = segments.length ? '#' + encodeURIComponent(segments.slice(0, -1).join('/')) : '../index.html';
-    backLabel.textContent = segments.length ? 'Up one level' : 'Back to overview';
-    backIcon.hidden = segments.length === 0;
-    backHome.hidden = segments.length > 0;
-    overview.hidden = !segments.length;
-    for (const [index, part] of segments.entries()) {
-        breadcrumb.append(' / ', directoryLink(part, segments.slice(0, index + 1).join('/')));
+    if (back) {
+        back.href = segments.length ? directoryHref(segments.slice(0, -1).join('/')) : '../index.html#by-directory';
+        backLabel.textContent = segments.length ? 'Up one level' : 'Back to overview';
+        backIcon.hidden = segments.length === 0;
+        backHome.hidden = segments.length > 0;
+        overview.hidden = !segments.length;
     }
-    breadcrumb.lastElementChild.setAttribute('aria-current', 'page');
+    const crumbs = [['Project root', ''], ...segments.map((part, index) => [part, segments.slice(0, index + 1).join('/')])];
+    breadcrumb.replaceChildren(...crumbs.map(([label, destination]) => {
+        const item = element('li');
+        const anchor = directoryLink(label, destination);
+        if (destination === current.path) anchor.setAttribute('aria-current', 'page');
+        item.append(anchor);
+        return item;
+    }));
 
     const partial = current.partial ? ` · ${countLabel(current.partial, 'file')} with measurement limitations` : '';
     document.getElementById('summary').textContent =
@@ -112,8 +127,9 @@ function render() {
         const name = search ? entry.path : entry.path.split('/').at(-1);
         const cell = element('th');
         cell.scope = 'row';
+        cell.className = 'name';
         const icon = element('span', icons[entry.extension] ?? 'DIR');
-        icon.className = 'icon ' + (entry.extension ?? 'directory');
+        icon.className = 'file-type ' + (entry.extension ?? 'directory');
         if (!entry.href) icon.setAttribute('aria-label', 'Directory');
         cell.append(icon, entry.href ? link(name, entry.href) : directoryLink(name, entry.path));
         const measurement = entry.partial ? (entry.href ? 'Limited' : `${entry.partial} limited ${entry.partial === 1 ? 'file' : 'files'}`) : '—';

@@ -3,12 +3,14 @@
 // License: see LICENSE in the repository root.
 
 const path = require('node:path').posix;
+const {adapters} = require('@magelens/core/shared-coverage/v1');
 const {isCoverageExcluded} = require('../project.cjs');
 
 const types = {
     php: 'PHP executable lines',
     js: 'JavaScript mapped lines',
-    template: 'Template executable lines'
+    template: 'Template executable lines',
+    xml: 'XML configuration lines'
 };
 
 function addCounts(target, counts) {
@@ -24,64 +26,52 @@ function markLine(lines, number, hit) {
     lines.set(number, lines.get(number) || Boolean(hit));
 }
 
-function counterCounts(hits) {
-    return {covered: hits.filter(hit => hit > 0).length, total: hits.length};
-}
-
 function javascriptDimension(data, warnings) {
-    const lines = new Map();
-    const native = {};
     if (!data) {
         warnings.push('JavaScript measurement is missing.');
-        return {lines, native};
+        return {lines: new Map(), native: {}};
     }
-
-    let unmapped = 0;
-    for (const [id, hits] of Object.entries(data.s)) {
-        const line = data.statementMap[id]?.start?.line;
-        if (Number.isSafeInteger(line) && line > 0) markLine(lines, line, hits);
-        else unmapped++;
-    }
+    const {lines, metrics, unmapped} = adapters.javascript(data);
     if (unmapped) warnings.push(`${unmapped} JavaScript statements have no original starting line.`);
-    native['JavaScript statements'] = counterCounts(Object.values(data.s));
-    native['JavaScript functions'] = counterCounts(Object.values(data.f));
-    native['JavaScript branches'] = counterCounts(Object.values(data.b).flat());
-    return {lines, native};
+    return {
+        lines: new Map([...lines].map(([line, counts]) => [line, counts.hits > 0])),
+        native: Object.fromEntries(Object.entries(metrics).map(([label, counts]) => [`JavaScript ${label.toLowerCase()}`, counts]))
+    };
 }
 
 function templateDimension(entry, records, warnings) {
-    const lines = new Map();
-    const native = {};
     if (!entry) {
         warnings.push('Template measurement is missing.');
-        return {lines, native};
+        return {lines: new Map(), native: {}};
     }
-    for (const reason of [entry.executionUnsupported, ...(entry.unsupportedDirectives || []), ...(entry.measurementLimitations || [])]) {
-        if (reason) warnings.push(reason);
-    }
-    for (const script of entry.scripts || []) {
-        if (script.status === 'unsupported') warnings.push(script.reason || 'Unsupported inline script.');
-        for (const fragment of script.generated || []) {
-            if (['unresolved', 'unobserved'].includes(fragment.status)) {
-                warnings.push(fragment.reason || 'PHP-generated script without a static source map.');
-            }
-        }
-    }
-    if (!entry.instrumented) warnings.push('Template instrumentation is unavailable.');
-    else if (!records) warnings.push('Template inventory only. No observation records were collected.');
-    else {
-        for (const [line, counts] of Object.entries(entry.lineHits)) markLine(lines, Number(line), counts.hits);
-        for (const metric of ['statements', 'functions', 'branches']) {
-            native[`Template ${metric}`] = counterCounts(entry[metric].map(item => item.hits));
-        }
-        native['DOM presence'] = entry.status === 'observed' ? `Observed (${entry.observations})` : 'Unobserved';
-    }
-    return {lines, native};
+    const result = adapters.template(entry, records);
+    warnings.push(...result.warnings);
+    return {
+        lines: new Map([...result.lines].map(([line, counts]) => [line, counts.hits > 0])),
+        native: entry.instrumented && records ? {
+            ...Object.fromEntries(Object.entries(result.metrics).filter(([label]) => label !== 'Lines')
+                .map(([label, counts]) => [`Template ${label.toLowerCase()}`, counts])),
+            'DOM presence': result.presence
+        } : {}
+    };
 }
 
-function buildCoverage({run, php, javascript, scope, templates}) {
+function xmlDimension(entry, warnings) {
+    const lines = new Map();
+    const unmeasured = new Set();
+    for (const [line, {state}] of Object.entries(entry.lines)) {
+        if (state === 'unmeasured') unmeasured.add(Number(line));
+        if (state === 'covered' || state === 'uncovered') lines.set(Number(line), state === 'covered');
+    }
+    if (entry.reason) warnings.push(entry.reason);
+    if (unmeasured.size) warnings.push(`${unmeasured.size} XML ${unmeasured.size === 1 ? 'line is' : 'lines are'} unmeasured.`);
+    return {lines, unmeasured};
+}
+
+function buildCoverage({run, php, javascript, scope, templates, xml = []}) {
     const scripts = new Map(scope.included.map(entry => [entry.path, entry.coveragePath]));
     const templateEntries = new Map(templates.templates.map(entry => [entry.path, entry]));
+    const xmlEntries = new Map(xml.map(entry => [entry.path, entry]));
     const excludedScripts = new Set((scope.excluded || []).map(entry => entry.path));
     const files = [];
     const totals = Object.fromEntries(Object.keys(types).map(type => [type, {covered: 0, total: 0}]));
@@ -89,7 +79,8 @@ function buildCoverage({run, php, javascript, scope, templates}) {
     for (const source of Object.keys(run.sources).sort()) {
         const file = source.slice('src/'.length);
         const extension = path.extname(file).slice(1);
-        if (!['php', 'phtml', 'js', 'html'].includes(extension) || isCoverageExcluded(file) || excludedScripts.has(file)) continue;
+        const included = ['php', 'phtml', 'js', 'html'].includes(extension) || xmlEntries.has(file);
+        if (!included || isCoverageExcluded(file) || excludedScripts.has(file)) continue;
 
         const dimensions = {};
         const warnings = [];
@@ -106,6 +97,7 @@ function buildCoverage({run, php, javascript, scope, templates}) {
         if (extension === 'html' || templateEntries.has(file)) {
             dimensions.template = templateDimension(templateEntries.get(file), templates.records, warnings);
         }
+        if (xmlEntries.has(file)) dimensions.xml = xmlDimension(xmlEntries.get(file), warnings);
         const lines = new Map();
         for (const [type, dimension] of Object.entries(dimensions)) {
             dimension.counts = lineCounts(dimension.lines);

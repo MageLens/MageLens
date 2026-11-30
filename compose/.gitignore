@@ -50,6 +50,7 @@
 !/bin/report-schema.sql
 !/bin/report-schema.sql.license
 !/bin/report-index.cjs
+!/bin/report-views/
 !/bin/report-xml.cjs
 !/bin/run-browser.cjs
 !/bin/run-cli.cjs
