@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: Private Entrepreneur Vitalii Boiko
+# Copyright (c)  MageLens
 # SPDX-License-Identifier: Elastic-2.0
 # License: see LICENSE in the repository root.
 
@@ -64,9 +64,8 @@ jobs:
         run: |
           wsl --install --distribution Ubuntu-24.04 --no-launch --location "$env:RUNNER_TEMP/magelens-wsl"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $setup = (wsl --distribution Ubuntu-24.04 --exec wslpath -u "$env:GITHUB_WORKSPACE/tests/ci/setup-windows.sh").Trim()
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          wsl --distribution Ubuntu-24.04 --user root --exec bash "$setup" "$env:REPOSITORY" "$env:CI_SHA"
+          Write-Host "Launching the installed Ubuntu distribution as root"
+          wsl --distribution Ubuntu-24.04 --user root --cd "$env:GITHUB_WORKSPACE" --exec bash tests/ci/setup-windows.sh "$env:REPOSITORY" "$env:CI_SHA"
           exit $LASTEXITCODE
       - name: Prepare macOS local VM tools
         id: macos
