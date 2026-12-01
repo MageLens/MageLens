@@ -14,7 +14,7 @@ The local report uses the configured default storefront URL, including its proto
 
 Open `coverage/index.html` and use the switches at the top to choose a full-page view.
 
-- **By language** filters the directory and source pages to a single language. The native collector reports are linked from each language page. The **Reports** table lists HTML validation when a test requests it.
+- **By language** counts the measured lines in each linked directory tree. JavaScript includes whole files and inline scripts. Templates count HTML/PHTML binding and expression lines. Each language page links to its native collector report with the collector’s own metrics. The **Reports** table lists HTML validation when a test requests it.
 - **By directory** includes all collectors. A line with PHP, inline JavaScript, or template expression coverage counts once. Any observed hit covers the line. Measurement limitations are shown beside the affected files.
 - **By test** uses the same directory and source pages for each browser or CLI test attempt, including retries. Source highlights reflect that attempt's own attributed hits. Shared or unattributed activity has its own view.
 

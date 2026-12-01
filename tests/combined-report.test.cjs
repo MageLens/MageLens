@@ -140,11 +140,8 @@ if (process.env.MAGELENS_REPORT_CHROME) {
             process.chdir(temp);
             const combined = buildCoverage(input);
             const files = writeCombinedReport(combined);
-            const counts = {covered: 1, total: 1, percent: 100};
-            const metrics = Object.fromEntries(['js', 'php', 'templates', 'xml'].map(type => [type, {label: type, percent: 100}]));
-            const templates = {...input.templates, lines: counts, summary: {covered: 1, eligible: 1, percent: 100}};
-            writeIndex({run: input.run, generatedAt: new Date().toISOString(), metrics, php: counts, templates, xml: counts,
-                js: {total: {statements: counts}}, outcomes: {}, htmlValidation: {audits: 0}, combined, files});
+            writeIndex({run: input.run, generatedAt: new Date().toISOString(), templates: input.templates,
+                outcomes: {}, htmlValidation: {audits: 0}, combined, files});
         } finally {
             process.chdir(oldDirectory);
         }

@@ -67,16 +67,15 @@ function writeCombinedReport(coverage, directory = 'coverage') {
 }
 
 function writeLanguagePages(files, readSource, directory) {
-    const reports = [];
-    for (const [type, native, title] of [['php', 'php', 'PHP'], ['js', 'js', 'JavaScript'],
-        ['template', 'templates', 'Templates'], ['xml', 'xml', 'XML']]) {
+    return [['php', 'php', 'PHP'], ['js', 'js', 'JavaScript'],
+        ['template', 'templates', 'Templates'], ['xml', 'xml', 'XML']].map(([type, native, title]) => {
         const target = `combined/language-${type}.html`;
         const scoped = files.filter(file => file.dimensions[type]).map(file => scopedFile(file, {[type]: file.dimensions[type]}));
-        writeTree(scoped, readSource, {directory, target, title: `${title} coverage`, mode: 'language',
+        const {directories} = writeTree(scoped, readSource, {directory, target, title: `${title} coverage`, mode: 'language',
             links: [{label: `Open native ${title} report`, href: `../${native}/index.html`}]});
-        reports.push([native, target]);
-    }
-    return Object.fromEntries(reports);
+        const {covered, total} = directories.get('');
+        return {type, label: types[type], href: target, covered, total};
+    });
 }
 
 module.exports = {writeCombinedReport, directoryView, writeTree, writeLanguagePages};

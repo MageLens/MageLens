@@ -11,6 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {spawnSync} = require('node:child_process');
 const {DatabaseSync} = require('node:sqlite');
+const {createManifest, merge} = require('@magelens/magento-template-coverage');
 const {writeXmlJson} = require(projectFile('bin/xml-report/json.cjs'));
 
 function reports(t, covered, runner = 'cypress') {
@@ -86,6 +87,49 @@ for (const covered of [0, 1]) test(`publishes valid ${covered * 100}% coverage w
     const summary = JSON.parse(fs.readFileSync(`${fixture.root}/coverage/summary.json`));
     assert.equal(summary.schemaVersion, 1);
     assert.equal(summary.metrics.php.percent, covered * 100);
+});
+
+test('language overview totals match their linked trees for a template with only inline JavaScript', t => {
+    const fixture = reports(t, 1);
+    const read = file => fs.readFileSync(path.join(fixture.root, file), 'utf8');
+    const run = JSON.parse(read('coverage/run.json'));
+    const script = Object.keys(run.sources).find(file => file.endsWith('.js'));
+    const template = Object.keys(run.sources).find(file => file.endsWith('.phtml'));
+    fs.unlinkSync(path.join(fixture.root, script));
+    delete run.sources[script];
+    const source = '<script>window.covered = true;</script>\n';
+    fs.writeFileSync(path.join(fixture.root, template), source);
+    run.sources[template] = createHash('sha256').update(source).digest('hex');
+    fixture.json('coverage/run.json', run);
+    fixture.json('coverage/javascript-scope.json', {run: run.id, included: []});
+    fixture.json('coverage/js/coverage-final.json', {});
+    const js = JSON.parse(read('coverage/js/coverage-summary.json'));
+    for (const metric of Object.values(js.total)) Object.assign(metric, {covered: 0, total: 0, pct: 0});
+    fixture.json('coverage/js/coverage-summary.json', js);
+
+    const manifest = createManifest({source: path.join(fixture.root, 'src'), roots: run.roots});
+    const [entry] = manifest.templates;
+    const [statement] = entry.statements;
+    assert.match(statement.id, /^script:/);
+    fixture.json('coverage/templates/coverage-summary.json', merge(manifest, [{schemaVersion: 2, recordId: 'inline',
+        ids: [entry.id], hits: {[entry.id]: {[statement.id]: 1}}}]));
+
+    const result = fixture.run();
+    assert.equal(result.status, 0, result.stderr);
+    const rows = [...read('coverage/index.html').matchAll(/<tr>[\s\S]*?<\/tr>/g)].map(([row]) => row);
+    for (const [type, covered, total, percent] of [['js', 1, 1, '100.00%'], ['template', 0, 0, 'N/A']]) {
+        const href = `combined/language-${type}.html`;
+        const listing = read(`coverage/${href}`);
+        const {directories: [root]} = JSON.parse(listing.match(/<script type="application\/json" id="coverage-data">([^<]+)/)[1]);
+        assert.deepEqual([root.covered, root.total], [covered, total]);
+        const row = rows.find(row => row.includes(`href="${href}"`));
+        assert.equal(row.match(/class="count"[^>]*>([^<]+)/)[1], `${covered} / ${total}`);
+        assert.equal(row.match(/class="percentage"[^>]*>([^<]+)/)[1], percent);
+        assert.match(listing, /Open native .* report/);
+    }
+    const {metrics} = JSON.parse(read('coverage/summary.json'));
+    assert.equal(metrics.js.percent, 0);
+    assert.equal(metrics.templates.percent, 100);
 });
 
 test('XML callback limitations reach the directory and source pages even at full line coverage', t => {
@@ -190,7 +234,7 @@ test('the main report uses N/A when XML has no measured lines', t => {
     const result = fixture.run();
     assert.equal(result.status, 0, result.stderr);
     const html = fs.readFileSync(path.join(fixture.root, 'coverage/index.html'), 'utf8');
-    assert.match(html, /href="combined\/language-xml\.html"[^>]*>XML configuration lines[\s\S]*?<td class="percentage" data-level="">N\/A<\/td>/);
+    assert.match(html, /href="combined\/language-xml\.html"[^>]*>XML lines[\s\S]*?<td class="percentage" data-level="">N\/A<\/td>/);
     assert.equal(JSON.parse(fs.readFileSync(path.join(fixture.root, 'coverage/summary.json'))).metrics.xml.percent, null);
 });
 
@@ -311,8 +355,9 @@ for (const runner of ['cypress', 'playwright']) {
             const result = fixture.run(updateReadme ? ['--update-readme'] : []);
             assert.equal(result.status, 0, result.stderr);
             const html = fs.readFileSync(`${fixture.root}/coverage/index.html`, 'utf8');
-            assert.match(html, /href="combined\/language-template\.html"[^>]*>Template executable lines[\s\S]*?<td class="percentage" data-level="">N\/A<\/td>/);
-            assert.match(html, /DOM presence: 4\/4 templates \(100%\)/);
+            assert.match(html, /href="combined\/language-template\.html"[^>]*>Template lines[\s\S]*?<td class="percentage" data-level="">N\/A<\/td>/);
+            const language = fs.readFileSync(`${fixture.root}/coverage/combined/language-template.html`, 'utf8');
+            assert.match(language, /href="\.\.\/templates\/index\.html">Open native Templates report/);
             assert.doesNotMatch(html, /N\/A%|width:null|width:N\/A/);
             assert.match(fs.readFileSync(`${fixture.root}/coverage/badges/templates.svg`, 'utf8'), /Template executable lines: N\/A/);
             assert.equal(JSON.parse(fs.readFileSync(`${fixture.root}/coverage/summary.json`)).metrics.templates.percent, null);

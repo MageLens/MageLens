@@ -19,19 +19,16 @@ function templateLimitations(templates) {
     };
 }
 
-function languageView({metrics, php, js, templates, xml}, pages) {
-    const presence = templates.records
-        ? `DOM presence: ${templates.summary.covered}/${templates.summary.eligible} templates (${templates.summary.percent}%).`
-        : 'No DOM observations were collected.';
-    const reports = [
-        ['php', php, 'Executable PHP lines from HTTP requests and Magento CLI commands.'],
-        ['js', js.total.statements, 'Whole .js files executed in the browser. JavaScript uses statements so that minified bundles are measured accurately.'],
-        ['templates', templates.lines, `HTML/PHTML bindings and inline script execution. ${presence}`],
-        ['xml', xml, 'Observed configuration and layout XML effects. Unmeasured lines are outside the percentage.']
-    ];
-    const rows = reports.map(([key, {covered, total}, note]) => ({
-        heading: {label: metrics[key].label, href: pages[key], note},
-        cells: [{metric: metric(covered, total, metrics[key].percent)}, {text: total - covered}]
+function languageView(templates, pages) {
+    const descriptions = {
+        php: 'Executable PHP lines from HTTP requests and Magento CLI commands.',
+        js: 'Starting lines of mapped JavaScript statements in whole files and inline scripts.',
+        template: 'Starting lines of mapped bindings and expressions in HTML/PHTML templates.',
+        xml: 'Measured lines for XML configuration and layout effects.'
+    };
+    const rows = pages.map(({type, label, href, covered, total}) => ({
+        heading: {label, href, note: descriptions[type]},
+        cells: [{metric: metric(covered, total)}, {text: total - covered}]
     }));
     const links = [];
     if (fs.existsSync('coverage/javascript-summary.json')) links.push(
@@ -60,7 +57,7 @@ function auditView(htmlValidation) {
     return render('table', {label: 'Reports', headings: headings(['Reports', 'Audited', 'Findings']), rows: [row]});
 }
 
-function writeIndex({run, generatedAt, metrics, php, js, templates, xml, outcomes, htmlValidation, combined, files}) {
+function writeIndex({run, generatedAt, templates, outcomes, htmlValidation, combined, files}) {
     const directory = 'coverage';
     const runner = run.runner === 'playwright' ? 'Playwright' : 'Cypress';
     const suites = Object.entries(outcomes).map(([key, outcome]) => ({...outcome,
@@ -69,7 +66,7 @@ function writeIndex({run, generatedAt, metrics, php, js, templates, xml, outcome
     const readSource = createSourceReader(process.cwd(), directory);
     const languagePages = writeLanguagePages(combined.files, readSource, directory);
     const sections = [
-        {id: 'by-language', title: 'By language', active: true, content: languageView({metrics, php, js, templates, xml}, languagePages) + auditView(htmlValidation)},
+        {id: 'by-language', title: 'By language', active: true, content: languageView(templates, languagePages) + auditView(htmlValidation)},
         {id: 'by-directory', title: 'By directory', content: directoryView(files.directories, files.files, {embedded: true})},
         {id: 'by-test', title: 'By test', content: writeAttemptPages(run, directory, combined.files, readSource)}
     ];
