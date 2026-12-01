@@ -39,18 +39,19 @@ test('valid markup is reported as an audited page without findings', t => {
     assert.match(html, /No issues found\./);
 });
 
-test('foreign elements avoid unknown-element findings while unknown HTML still reports', t => {
+test('HTML audits accept foreign and custom elements while flagging invalid HTML element names', t => {
     const run = workspace(t);
     const markup = valid.replace('<p>Fine</p>', '<svg><title>Icon</title><g><circle/><path/><rect/></g></svg>' +
-        '<math><mi>x</mi></math><unknown-html></unknown-html>');
+        '<math><mi>x</mi></math><storefront-widget></storefront-widget><unknownhtml></unknownhtml>');
     captureHtml({...page, url: 'https://magelens.test/foreign-elements', html: markup});
     writeReport(run);
     const [audit] = results().audits;
     assert.equal(audit.notValidated, null);
-    const unknown = audit.messages.filter(message => message.rule === 'no-unknown-elements');
-    assert.equal(unknown.length, 1);
-    assert.match(unknown[0].message, /unknown-html/);
-    assert.match(unknown[0].selector, /unknown-html/);
+    const elementFindings = audit.messages.filter(message => ['element-name', 'no-unknown-elements'].includes(message.rule));
+    assert.equal(elementFindings.length, 1);
+    assert.equal(elementFindings[0].rule, 'element-name');
+    assert.match(elementFindings[0].message, /unknownhtml/);
+    assert.match(elementFindings[0].selector, /unknownhtml/);
 });
 
 test('invalid markup is captured without an error and reported with severity, rule, message and location', t => {
