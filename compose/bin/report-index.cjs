@@ -7,7 +7,8 @@ const path = require('node:path');
 const {escapeHtml, metric, render, writePage, writeStyles} = require('@magelens/core/shared-coverage/v1');
 const {coverageHeadings, headings} = require('./report-views/collectors.cjs');
 const {writeAttemptPages} = require('./report-views/attempts.cjs');
-const {directoryView} = require('./combined-report/index.cjs');
+const {directoryView, writeLanguagePages} = require('./combined-report/index.cjs');
+const {createSourceReader} = require('./share-report-source.cjs');
 const localTemplate = require('./report-views/template.cjs');
 
 function templateLimitations(templates) {
@@ -18,7 +19,7 @@ function templateLimitations(templates) {
     };
 }
 
-function languageView({metrics, php, js, templates, xml}) {
+function languageView({metrics, php, js, templates, xml}, pages) {
     const presence = templates.records
         ? `DOM presence: ${templates.summary.covered}/${templates.summary.eligible} templates (${templates.summary.percent}%).`
         : 'No DOM observations were collected.';
@@ -29,7 +30,7 @@ function languageView({metrics, php, js, templates, xml}) {
         ['xml', xml, 'Observed configuration and layout XML effects. Unmeasured lines are outside the percentage.']
     ];
     const rows = reports.map(([key, {covered, total}, note]) => ({
-        heading: {label: metrics[key].label, href: `${key}/index.html`, note},
+        heading: {label: metrics[key].label, href: pages[key], note},
         cells: [{metric: metric(covered, total, metrics[key].percent)}, {text: total - covered}]
     }));
     const links = [];
@@ -65,16 +66,18 @@ function writeIndex({run, generatedAt, metrics, php, js, templates, xml, outcome
     const suites = Object.entries(outcomes).map(([key, outcome]) => ({...outcome,
         name: key === 'cli' ? 'CLI' : runner, executed: outcome.passed + outcome.failed,
         failedTests: outcome.failedTests.length ? {titles: outcome.failedTests} : null})).filter(suite => suite.executed);
+    const readSource = createSourceReader(process.cwd(), directory);
+    const languagePages = writeLanguagePages(combined.files, readSource, directory);
     const sections = [
-        {id: 'by-language', title: 'By language', open: true, content: languageView({metrics, php, js, templates, xml})},
-        {id: 'by-directory', title: 'By directory', content: directoryView(combined, files, true)},
-        {id: 'by-test', title: 'By test', content: writeAttemptPages(run, directory, files)}
-    ].map(section => ({...section, group: 'coverage-mode'}));
+        {id: 'by-language', title: 'By language', active: true, content: languageView({metrics, php, js, templates, xml}, languagePages) + auditView(htmlValidation)},
+        {id: 'by-directory', title: 'By directory', content: directoryView(files.directories, files.files, {embedded: true})},
+        {id: 'by-test', title: 'By test', content: writeAttemptPages(run, directory, combined.files, readSource)}
+    ];
     writeStyles(directory);
     fs.copyFileSync(path.join(__dirname, 'report-views', 'overview.js'), path.join(directory, 'overview.js'));
     writePage(directory, 'index.html', {
         title: 'MageLens coverage report',
-        body: localTemplate('results', {suites}) + render('overview', {sections}) + auditView(htmlValidation),
+        body: localTemplate('results', {sections, suites}),
         scripts: ['overview.js', 'combined/tree.js'],
         footer: localTemplate('index-footer', {run: run.id, generatedAt})
     });

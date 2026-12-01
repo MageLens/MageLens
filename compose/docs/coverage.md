@@ -12,13 +12,13 @@ The local report uses the configured default storefront URL, including its proto
 
 ## Coverage report views
 
-Open the overview at `coverage/index.html` and choose a view.
+Open `coverage/index.html` and use the switches at the top to choose a full-page view.
 
-- **By language** opens the PHP, JavaScript, HTML/PHTML template and XML reports, each with its native coverage metrics. The separate **Reports** table lists HTML validation when a test requests it.
-- **By directory** combines measured lines by project-relative path. Search beneath the current directory, sort its rows, or open a file for its original source and collector metrics. A PHTML line measured by PHP and the template collector counts once. XML and template measurement limitations are shown beside the affected files.
-- **By test** shows the distinct covered units attributed to each browser or CLI test attempt, including retries and their outcomes. Open an attempt to see the files it reached. Shared or unattributed activity is listed separately. File links open source coverage for the full run.
+- **By language** filters the directory and source pages to a single language. The native collector reports are linked from each language page. The **Reports** table lists HTML validation when a test requests it.
+- **By directory** includes all collectors. A line with PHP, inline JavaScript, or template expression coverage counts once. Any observed hit covers the line. Measurement limitations are shown beside the affected files.
+- **By test** uses the same directory and source pages for each browser or CLI test attempt, including retries. Source highlights reflect that attempt's own attributed hits. Shared or unattributed activity has its own view.
 
-Copy the published report bundle to browse it offline.
+Directory pages collapse folders with a single child into one link. Search beneath the current directory, sort its rows, or open a file to see coverage highlighted across the original source. Copy the published report bundle to browse it offline.
 
 ## Coverage scope
 

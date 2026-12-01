@@ -10,7 +10,7 @@ const path = require('node:path');
 const {createHash} = require('node:crypto');
 const {familyOutcomes} = require(projectFile('bin/xml-family-report.cjs'));
 const {isDeepStrictEqual} = require('node:util');
-const {layoutEvents, countsAsLayoutCoverage} = require(projectFile('bin/report-xml.cjs'));
+const {layoutEvents, countsAsLayoutCoverage} = require(projectFile('bin/xml-report/layout/index.cjs'));
 const digest = value => createHash('sha256').update(value.replace(/\r\n?/g, '\n')).digest('hex');
 const sort = values => values.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b), 'en'));
 const read = (directory, file) => JSON.parse(fs.readFileSync(path.join(directory, file), 'utf8'));

@@ -69,21 +69,26 @@ for (const covered of [0, 1]) test(`publishes valid ${covered * 100}% coverage w
     const result = fixture.run();
     assert.equal(result.status, 0, result.stderr);
     const overview = fs.readFileSync(`${fixture.root}/coverage/index.html`, 'utf8');
-    assert.match(overview, /<details[^>]+id="by-language" open>/);
-    assert.match(overview, /<details[^>]+id="by-directory">\s*<summary>By directory/);
-    assert.match(overview, /<details[^>]+id="by-test">\s*<summary>By test/);
+    assert.match(overview, /<a id="switch-by-language" href="#by-language" aria-current="page">By language/);
+    assert.match(overview, /<section id="view-by-directory"[^>]+ hidden>/);
+    assert.match(overview, /<section id="view-by-test"[^>]+ hidden>/);
     assert.match(overview, /No per-test attribution was collected/);
-    assert.match(overview, /href="php\/index\.html">PHP lines/);
+    assert.match(overview, /href="combined\/language-php\.html">PHP lines/);
     const directory = JSON.parse(overview.match(/<script type="application\/json" id="coverage-data">([^<]+)/)[1]);
     assert.equal(directory.schemaVersion, 1);
     assert.deepEqual(directory.directories[0], {path: '', covered: covered * 3, total: 3, files: 3, partial: 1});
+    const javascript = directory.files.find(file => file.extension === 'js');
+    const source = fs.readFileSync(`${fixture.root}/coverage/${javascript.href}`, 'utf8');
+    const state = covered ? 'covered' : 'uncovered';
+    assert.match(source, /<th scope="col">Line<\/th><th scope="col">Hits<\/th><th scope="col">Original source<\/th>/);
+    assert.match(source, new RegExp(`id="L2" class="line ${state}"[^]*?state ${state}">${covered * 7}</td>`));
     assert.ok(fs.existsSync(`${fixture.root}/coverage/combined/index.html`));
     const summary = JSON.parse(fs.readFileSync(`${fixture.root}/coverage/summary.json`));
     assert.equal(summary.schemaVersion, 1);
     assert.equal(summary.metrics.php.percent, covered * 100);
 });
 
-test('the test view shows per-attempt file counts, retries and shared units without publishing attribution JSON', t => {
+test('the test view shows the shared tree with per-attempt source hits, retries and shared activity', t => {
     const fixture = reports(t, 1);
     const file = 'app/code/Acme/Shop/Model/Cart.php';
     const attempts = [
@@ -91,7 +96,8 @@ test('the test view shows per-attempt file counts, retries and shared units with
         {runner: 'cypress', test: ['Cart', 'opens <cart>'], retry: 1, spec: 'cypress/cart.cy.js', outcome: 'passed'},
         {runner: 'cli', test: ['reindexes'], retry: 0, spec: 'cli/example.sh', outcome: 'passed'}
     ];
-    const counts = {php: {[file]: {'12': {0: 1, 1: 1, unattributed: 1}}},
+    fixture.json('coverage/php/line-coverage.json', {[file]: {10: 1, 12: 1}});
+    const counts = {php: {[file]: {'10': {1: 1}, '12': {0: 1, unattributed: 1}}},
         javascript: {'app/code/Acme/Shop/view/frontend/web/js/cart.js': {'s:0': {0: 7}}},
         templates: {'app/code/Acme/Shop/view/frontend/templates/cart.phtml': {'binding:1': {0: 2}}},
         xml: {'app/code/Acme/Shop/etc/di.xml': {'declaration@frontend': {0: 3, unattributed: 1}}}};
@@ -110,10 +116,15 @@ test('the test view shows per-attempt file counts, retries and shared units with
     assert.match(index, /href="tests\/attempt-3.html">reindexes/);
     const first = readHtml('tests/attempt-1.html');
     assert.match(first, /Outcome: failed/);
-    assert.match(first, /href="..\/combined\/source-1.html">app\/code\/Acme\/Shop\/Model\/Cart.php/);
-    assert.match(first, /cart.js[\s\S]*?<td class="">0<\/td><td class="">1<\/td><td class="">0<\/td><td class="">0<\/td>/);
+    assert.match(first, /id="entries"/);
+    assert.match(first, /"path":"app\/code\/Acme\/Shop\/Model\/Cart.php","extension":"php","covered":1,"total":2/);
+    const firstSource = readHtml('tests/attempt-1-source-1.html');
+    assert.match(firstSource, /id="L10" class="line uncovered"/);
+    assert.match(firstSource, /id="L12" class="line covered"/);
+    assert.match(readHtml('tests/attempt-2-source-1.html'), /id="L10" class="line covered"/);
+    assert.match(readHtml('tests/attempt-2-source-1.html'), /id="L12" class="line uncovered"/);
     assert.match(readHtml('tests/attempt-3.html'), /No covered units were attributed/);
-    assert.match(readHtml('tests/unattributed.html'), /app\/code\/Acme\/Shop\/etc\/di.xml/);
+    assert.match(readHtml('tests/unattributed.html'), /app\/code\/Acme\/Shop\/Model\/Cart.php/);
     const publicReport = spawnSync(process.execPath, [projectFile('bin/public-report.cjs')], {cwd: fixture.root, encoding: 'utf8'});
     assert.equal(publicReport.status, 0, publicReport.stderr);
     assert.equal(readHtml('.site/tests/attempt-1.html'), first);
@@ -147,7 +158,7 @@ test('the main report uses N/A when XML has no measured lines', t => {
     const result = fixture.run();
     assert.equal(result.status, 0, result.stderr);
     const html = fs.readFileSync(path.join(fixture.root, 'coverage/index.html'), 'utf8');
-    assert.match(html, /href="xml\/index.html"[^>]*>XML configuration lines[\s\S]*?<td class="percentage" data-level="">N\/A<\/td>/);
+    assert.match(html, /href="combined\/language-xml\.html"[^>]*>XML configuration lines[\s\S]*?<td class="percentage" data-level="">N\/A<\/td>/);
     assert.equal(JSON.parse(fs.readFileSync(path.join(fixture.root, 'coverage/summary.json'))).metrics.xml.percent, null);
 });
 
@@ -268,7 +279,7 @@ for (const runner of ['cypress', 'playwright']) {
             const result = fixture.run(updateReadme ? ['--update-readme'] : []);
             assert.equal(result.status, 0, result.stderr);
             const html = fs.readFileSync(`${fixture.root}/coverage/index.html`, 'utf8');
-            assert.match(html, /href="templates\/index.html"[^>]*>Template executable lines[\s\S]*?<td class="percentage" data-level="">N\/A<\/td>/);
+            assert.match(html, /href="combined\/language-template\.html"[^>]*>Template executable lines[\s\S]*?<td class="percentage" data-level="">N\/A<\/td>/);
             assert.match(html, /DOM presence: 4\/4 templates \(100%\)/);
             assert.doesNotMatch(html, /N\/A%|width:null|width:N\/A/);
             assert.match(fs.readFileSync(`${fixture.root}/coverage/badges/templates.svg`, 'utf8'), /Template executable lines: N\/A/);

@@ -2,64 +2,81 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
-const fs = require('node:fs');
-const path = require('node:path');
-const {adapters, metric, render, versionReportData, writePage, writeStyles} = require('@magelens/core/shared-coverage/v1');
+const path = require('node:path').posix;
+const {hierarchy, render, renderDirectory, writePage, writeStyles, writeTreeScript} = require('@magelens/core/shared-coverage/v1');
 const {createSourceReader} = require('../share-report-source.cjs');
-const localTemplate = require('../report-views/template.cjs');
-const {types} = require('./data.cjs');
+const {coverageHeadings, metricCell, sourceBody, counterDetails} = require('../report-views/collectors.cjs');
+const {types, scopedFile} = require('./data.cjs');
 
-function sourceView(file, source) {
-    const parts = file.path.split('/');
-    const parent = parts.slice(0, -1);
-    const breadcrumbs = [{href: '../index.html#by-directory', label: 'Coverage report'}, {href: 'index.html', label: 'Project root'},
-        ...parent.map((label, index) => ({href: 'index.html#' + encodeURIComponent(parts.slice(0, index + 1).join('/')), label}))];
-    const dimensions = Object.entries(file.dimensions);
-    const metrics = [['Overall line coverage', file], ...dimensions.flatMap(([type, detail]) =>
-        [[types[type], detail.counts], ...Object.entries(detail.native || {})])];
-    const rows = metrics.map(([label, value]) => ({
-        heading: {label}, cells: [typeof value === 'string' ? {text: value} : {text: `${value.covered} / ${value.total} (${metric(value.covered, value.total).text})`}]
-    }));
-    const lines = adapters.sourceLines(source, number => ({
-        cells: dimensions.map(([, dimension]) => {
-            if (dimension.unmeasured?.has(number)) return {text: 'Unmeasured', state: 'unmeasured'};
-            if (!dimension.lines.has(number)) return {text: '—', state: 'neutral'};
-            if (dimension.lines.get(number)) return {text: 'Covered', state: 'covered'};
-            return {text: 'Uncovered', state: 'uncovered'};
-        })
-    }));
-    return {title: file.path, heading: parts.at(-1), breadcrumbs, body: localTemplate('directory-source', {
-        parent: 'index.html#' + encodeURIComponent(parent.join('/')),
-        metrics: render('table', {headings: [{label: 'Coverage dimension', className: 'name'}, {label: 'Covered / measured'}], rows}),
-        source: render('source', {columns: dimensions.map(([type]) => types[type]), lines, notes: file.warnings})
-    })};
+function totalsTable(metrics) {
+    return render('table', {headings: coverageHeadings(Object.keys(metrics)),
+        rows: [{heading: {label: 'Total'}, cells: Object.values(metrics).map(metricCell)}]});
 }
 
-function directoryView(coverage, files, embedded) {
-    const data = JSON.stringify(versionReportData({
-        embedded, directories: [...coverage.directories.values()],
-        files: [...files.values()].map(file => ({...file, href: embedded ? 'combined/' + file.href : file.href}))
-    })).replaceAll('<', '\\u003c');
-    return localTemplate('directory', {embedded, data, table: render('table', {
-        label: 'Directory coverage', bodyId: 'entries',
-        headings: [{label: 'Name', className: 'name'}, {label: 'Covered / eligible lines'}, {label: 'Coverage'}, {label: 'Measurement'}]
-    })});
+function sourceView(file, source, {listing, overview, style}) {
+    const parts = file.path.split('/');
+    const breadcrumbs = [{href: overview, label: 'Coverage report'}, {href: listing, label: 'Project root'},
+        ...parts.slice(0, -1).map((label, index) => ({href: `${listing}#${encodeURIComponent(parts.slice(0, index + 1).join('/'))}`, label}))];
+    const dimensions = Object.entries(file.dimensions);
+    const notes = [...file.warnings];
+    if (dimensions.length > 1) notes.push('Hit counts combine collector observations. PHP contributes one hit when a line executed.');
+    if (file.dimensions.template?.presence) notes.push(`DOM presence: ${file.dimensions.template.presence}`);
+    const metrics = dimensions.length === 1 ? {...dimensions[0][1].metrics, Lines: file}
+        : {'Overall lines': file, ...Object.fromEntries(dimensions.map(([type, dimension]) => [types[type], hierarchy.lineTotals(dimension.lines)]))};
+    const details = dimensions.map(([type, dimension]) => {
+        const counters = counterDetails(dimension.counters || []);
+        if (dimensions.length === 1 || !dimension.metrics) return counters;
+        return render('details', {title: types[type].replace(/ lines$/, '') + ' metrics', content: totalsTable(dimension.metrics) + counters});
+    }).join('');
+    return {title: file.path, heading: parts.at(-1), breadcrumbs, style,
+        body: totalsTable(metrics) + sourceBody(source, file.lines, notes) + details};
+}
+
+function directoryView(directories, files, {embedded = false, overviewHref = '../index.html#by-directory'} = {}) {
+    return renderDirectory({embedded, overviewHref, directories: [...directories.values()],
+        files: embedded ? files.map(file => ({...file, href: 'combined/' + file.href})) : files,
+        guide: ['PHP uses executable lines. JavaScript uses the starting lines of mapped statements, including inline scripts. Templates use the starting lines of mapped bindings and expressions. XML uses measured configuration lines.',
+            'Each original line counts once. A hit from any included collector covers it. Directory totals sum distinct descendant files. N/A means no measured lines. Limited results have missing or partial measurements.']});
+}
+
+function writeTree(files, readSource, {directory, target, title, mode, intro, notes, links, label}) {
+    const output = path.join(directory, path.dirname(target));
+    const listing = path.basename(target);
+    const prefix = listing === 'index.html' ? '' : listing.replace(/\.html$/, '') + '-';
+    const overview = `../index.html#by-${mode}`;
+    const style = path.dirname(target) === 'combined' ? 'report.css' : '../report.css';
+    const viewFiles = files.map((file, index) => {
+        const href = `${prefix}source-${index + 1}.html`;
+        writePage(output, href, sourceView(file, readSource(file.path), {listing, overview, style}));
+        const {path, extension, covered, total, warnings} = file;
+        return {path, extension, covered, total, partial: Number(warnings.length > 0), href};
+    });
+    const directories = hierarchy.directoryTotals(files);
+    writePage(output, listing, {title, style, breadcrumbs: [{href: overview, label: label || 'Coverage report'}],
+        body: render('overview', {intro, notes}) + directoryView(directories, viewFiles, {overviewHref: overview}) + render('overview', {links}),
+        scripts: [path.dirname(target) === 'combined' ? 'tree.js' : '../combined/tree.js']});
+    return {directories, files: viewFiles};
 }
 
 function writeCombinedReport(coverage, directory = 'coverage') {
-    const output = path.join(directory, 'combined');
     const readSource = createSourceReader(process.cwd(), directory);
+    const output = path.join(directory, 'combined');
     writeStyles(output);
-    const files = new Map(coverage.files.map((file, index) => {
-        const href = `source-${index + 1}.html`;
-        writePage(output, href, sourceView(file, readSource(file.path)));
-        const {path, extension, covered, total, warnings} = file;
-        return [path, {path, extension, covered, total, partial: Number(warnings.length > 0), href}];
-    }));
-    writePage(output, 'index.html', {title: 'Coverage by directory', breadcrumbs: [{href: '../index.html#by-directory', label: 'Coverage report'}],
-        body: directoryView(coverage, files, false), scripts: ['tree.js']});
-    fs.copyFileSync(path.join(__dirname, 'tree.js'), path.join(output, 'tree.js'));
-    return files;
+    writeTreeScript(path.join(output, 'tree.js'));
+    return writeTree(coverage.files, readSource, {directory, target: 'combined/index.html', title: 'Coverage by directory', mode: 'directory'});
 }
 
-module.exports = {writeCombinedReport, directoryView};
+function writeLanguagePages(files, readSource, directory) {
+    const reports = [];
+    for (const [type, native, title] of [['php', 'php', 'PHP'], ['js', 'js', 'JavaScript'],
+        ['template', 'templates', 'Templates'], ['xml', 'xml', 'XML']]) {
+        const target = `combined/language-${type}.html`;
+        const scoped = files.filter(file => file.dimensions[type]).map(file => scopedFile(file, {[type]: file.dimensions[type]}));
+        writeTree(scoped, readSource, {directory, target, title: `${title} coverage`, mode: 'language',
+            links: [{label: `Open native ${title} report`, href: `../${native}/index.html`}]});
+        reports.push([native, target]);
+    }
+    return Object.fromEntries(reports);
+}
+
+module.exports = {writeCombinedReport, directoryView, writeTree, writeLanguagePages};

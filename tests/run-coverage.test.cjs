@@ -281,6 +281,32 @@ test('coverage refuses an uninstalled runner before touching services or collect
     }
 });
 
+test('Cypress keeps JavaScript counters without writing competing HTML pages', t => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-cypress-report-'));
+    t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+    fs.copyFileSync(projectFile('package.json'), path.join(root, 'package.json'));
+    const source = path.join(root, 'src/app/code/Application/Blog/view/example.js');
+    fs.mkdirSync(path.dirname(source), {recursive: true});
+    fs.writeFileSync(source, 'const covered = true;\n');
+    const result = spawnSync(process.execPath, ['-e', `
+        const [instrumentPath, taskPath, source] = process.argv.slice(1);
+        const instrumenter = require(instrumentPath).createInstrumenter();
+        instrumenter.instrumentSync('const covered = true;', source);
+        const coverage = instrumenter.lastFileCoverage();
+        coverage.s[0] = 1;
+        require(taskPath)((event, tasks) => {
+            if (event !== 'task') return;
+            tasks.combineCoverage(JSON.stringify({[source]: coverage}));
+            tasks.coverageReport().catch(error => { console.error(error); process.exitCode = 1; });
+        }, {expose: {}});
+    `, require.resolve('istanbul-lib-instrument'), require.resolve('@cypress/code-coverage/task'), source],
+    {cwd: root, encoding: 'utf8'});
+    assert.equal(result.status, 0, result.stderr);
+    const counters = JSON.parse(fs.readFileSync(path.join(root, '.nyc_output/out.json'), 'utf8'));
+    assert.equal(counters[source].s[0], 1);
+    assert.deepEqual(fs.readdirSync(path.join(root, 'coverage/js')).sort(), ['coverage-final.json', 'coverage-summary.json']);
+});
+
 test('local web report stages only presentation files and never follows input symlinks', t => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-public-report-'));
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));

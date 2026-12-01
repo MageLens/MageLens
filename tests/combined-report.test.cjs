@@ -11,7 +11,7 @@ const path = require('node:path');
 const {pathToFileURL} = require('node:url');
 const {execFileSync} = require('node:child_process');
 const {projectFile} = require('./project-path.cjs');
-const {buildCoverage} = require(projectFile('bin/combined-report/data.cjs'));
+const {buildCoverage, attemptFile} = require(projectFile('bin/combined-report/data.cjs'));
 const {writeCombinedReport} = require(projectFile('bin/combined-report/index.cjs'));
 const {writeIndex} = require(projectFile('bin/report-index.cjs'));
 
@@ -63,10 +63,10 @@ test('merged lines and descendant totals preserve mixed source, zero hits and mi
     assert.deepEqual([...files.keys()], [missing, template, script, duplicate, blank, theme, vendor]);
     assert.equal(files.get(template).total, 9);
     assert.equal(files.get(template).covered, 9);
-    assert.equal(files.get(template).dimensions.php.lines.get(8), 0);
-    assert.equal(files.get(template).dimensions.template.lines.get(2), false);
-    assert.equal(files.get(template).dimensions.template.lines.get(8), true);
-    assert.deepEqual(files.get(script).dimensions.js.native['JavaScript statements'], {covered: 1, total: 3});
+    assert.equal(files.get(template).dimensions.php.lines.get(8).hits, 0);
+    assert.equal(files.get(template).dimensions.template.lines.get(2).hits, 0);
+    assert.equal(files.get(template).dimensions.template.lines.get(8).hits, 3);
+    assert.deepEqual(files.get(script).dimensions.js.metrics.Statements, {covered: 1, total: 3});
     assert.equal(files.get(duplicate).total, 0);
     assert.match(files.get(duplicate).warnings[0], /no original starting line/);
     assert.deepEqual(files.get(blank).warnings, []);
@@ -86,14 +86,14 @@ test('XML directory totals use measured lines and retain unmeasured files', () =
     const input = inputs();
     const xml = modulePath + '/etc/config.xml';
     input.run.sources['src/' + xml] = createHash('sha256').update(input.source).digest('hex');
-    input.xml = [{path: xml, declarations: [], lines: {1: {state: 'covered', hits: 7},
+    input.xml = [{path: xml, declarations: [{state: 'uncovered', startLine: 1, endLine: 1}], lines: {1: {state: 'covered', hits: 7},
         2: {state: 'uncovered', hits: 0}, 3: {state: 'unmeasured', hits: 0}}}];
     const result = buildCoverage(input);
     assert.deepEqual(result.totals.xml, {covered: 1, total: 2});
     assert.equal(result.overall.covered, 11);
     const file = result.files.find(file => file.path === xml);
-    assert.deepEqual([...file.dimensions.xml.lines], [[1, true], [2, false]]);
-    assert.deepEqual([...file.dimensions.xml.unmeasured], [3]);
+    assert.deepEqual([...file.dimensions.xml.lines], [[1, {state: 'partial', hits: 7}], [2, {state: 'uncovered', hits: 0}],
+        [3, {state: 'unmeasured', hits: 0}]]);
     assert.match(file.warnings[0], /1 XML line is unmeasured/);
 });
 
@@ -104,6 +104,23 @@ test('the overall percentage weights a small covered file and a large zero-hit f
     php[small] = Object.fromEntries(Array.from({length: 10}, (_, i) => [i + 1, 1]));
     const report = buildCoverage({run, php, javascript: {}, scope: {included: []}, templates: {templates: []}});
     assert.equal(report.overall.covered / report.overall.total, 0.1);
+});
+
+test('one PHTML line combines PHP, inline scripts and template bindings in the run and in individual attempts', () => {
+    const input = inputs();
+    const entry = input.templates.templates.find(item => item.path === template);
+    entry.statements = [{id: 'script:1:s:0', start: {line: 8}, hits: 3}, {id: 'binding:1', start: {line: 8}, hits: 2},
+        {id: 'binding:2', start: {line: 9}, hits: 1}];
+    entry.lineHits = {8: {hits: 5, covered: 2, statements: 2}, 9: {hits: 1, covered: 1, statements: 1}};
+    input.php[template][8] = 1;
+    const file = buildCoverage(input).files.find(item => item.path === template);
+    assert.deepEqual(Object.keys(file.dimensions), ['php', 'js', 'template']);
+    assert.deepEqual(file.lines.get(8), {hits: 6, state: 'covered'});
+    assert.deepEqual([file.covered, file.total], [9, 9]);
+    const attempt = attemptFile(file, {php: {8: 1}, templates: {'script:1:s:0': 2}});
+    assert.deepEqual(attempt.lines.get(8), {hits: 3, state: 'partial'});
+    assert.deepEqual(attempt.lines.get(9), {hits: 0, state: 'uncovered'});
+    assert.deepEqual([attempt.covered, attempt.total], [1, 9]);
 });
 
 if (process.env.MAGELENS_REPORT_CHROME) {
@@ -155,7 +172,7 @@ if (process.env.MAGELENS_REPORT_CHROME) {
             };
             return (async () => {
                 const trackFor = label => find(label).closest('tr').querySelector('.coverage-track');
-                const emptyFill = trackFor('vendor')?.firstElementChild;
+                const emptyFill = trackFor('vendor/acme/ui/zero.php')?.firstElementChild;
                 check(emptyFill?.style.width === '0%' && emptyFill.closest('td').dataset.level === 'danger',
                     'Zero coverage has an empty red track');
                 const back = document.getElementById('report-back');
@@ -165,7 +182,8 @@ if (process.env.MAGELENS_REPORT_CHROME) {
                 const backHome = back.querySelector('#back-home[aria-hidden="true"]');
                 const backIcon = back.querySelector('#back-icon');
                 check(backHome.getClientRects().length === 1 && backIcon.getClientRects().length === 0, 'Root overview uses a home icon');
-                for (const label of ['app', 'code', 'Acme', 'Shop']) await click(find(label));
+                await click(find('app'));
+                await click(find('code/Acme/Shop'));
                 check(document.querySelector('#breadcrumb [aria-current="page"]').textContent === 'Shop', 'Module breadcrumb');
                 check(!overview.hidden && overview.getAttribute('href') === '../index.html#by-directory', 'Overview shortcut from nested directory');
                 check(backIcon.getClientRects().length === 1 && backHome.getClientRects().length === 0, 'Nested back link uses an arrow');
@@ -224,22 +242,31 @@ if (process.env.MAGELENS_REPORT_CHROME) {
         ], {encoding: 'utf8', timeout: 20000});
         const main = path.join(standalone, 'index.html');
         const mainUrl = pathToFileURL(main);
-        const browserCheck = function () {
+        const browserCheck = async function () {
             const check = (condition, message) => { if (!condition) throw new Error(message); };
-            const openMode = () => [...document.querySelectorAll('details[name="coverage-mode"][open]')].map(section => section.id).join();
-            check(openMode() === 'by-directory', 'Direct link opens the directory mode');
+            const nav = document.querySelector('main > nav.tabs');
+            const links = [...nav.querySelectorAll('a')];
+            const visible = () => [...document.querySelectorAll('main > section:not([hidden])')].map(section => section.id).join();
+            const select = async id => {
+                const changed = new Promise(resolve => window.addEventListener('hashchange', resolve, {once: true}));
+                nav.querySelector('#switch-' + id).click();
+                await changed;
+                check(visible() === 'view-' + id && nav.querySelector('a[aria-current="page"]').hash === '#' + id, 'Selected view: ' + id);
+            };
+            check(links.map(link => link.textContent).join() === 'By language,By directory,By test', 'Three report switches at the top');
+            check(visible() === 'view-by-directory', 'Direct link opens the directory view');
             check(document.querySelector('#breadcrumb [aria-current="page"]').textContent === 'Shop', 'Direct link opens the requested directory');
-            check(document.querySelector('#entries a[href^="#by-directory/"]'), 'Directory children link into the accordion');
-            document.querySelector('#by-test > summary').click();
-            check(openMode() === 'by-test' && document.querySelector('#by-test').textContent.includes('No per-test attribution'), 'Only By test is open');
-            document.querySelector('#by-language > summary').click();
-            check(openMode() === 'by-language' && document.querySelector('#by-language a[href="php/index.html"]'), 'Only By language is open');
-            document.body.dataset.accordion = 'passed';
+            check(document.querySelector('#entries a[href^="#by-directory/"]'), 'Directory children link into the directory view');
+            await select('by-test');
+            check(document.querySelector('#view-by-test').textContent.includes('No per-test attribution'), 'By test content');
+            await select('by-language');
+            check(document.querySelector('#view-by-language a[href="combined/language-php.html"]'), 'By language links to the same tree');
+            document.body.dataset.switches = 'passed';
         };
-        fs.writeFileSync(path.join(standalone, 'check-overview.js'), `try { (${browserCheck.toString()})(); } catch (error) { document.body.dataset.accordion = error.message; }`);
+        fs.writeFileSync(path.join(standalone, 'check-overview.js'), `(${browserCheck.toString()})().catch(error => { document.body.dataset.switches = error.message; });`);
         fs.writeFileSync(main, fs.readFileSync(main, 'utf8').replace('</body>', '<script src="check-overview.js" defer></script></body>'));
         mainUrl.hash = 'by-directory/' + encodeURIComponent(modulePath);
-        assert.match(open(mainUrl), /<body data-accordion="passed">/);
+        assert.match(open(mainUrl), /<body data-switches="passed">/);
         const unsupported = path.join(standalone, 'unsupported.html');
         fs.writeFileSync(unsupported, fs.readFileSync(main, 'utf8').replace('"schemaVersion":1', '"schemaVersion":2'));
         const unsupportedUrl = pathToFileURL(unsupported);
@@ -255,21 +282,21 @@ if (process.env.MAGELENS_REPORT_CHROME) {
         const sourcePath = path.join(bundle, sourceFile);
         const sourceHtml = fs.readFileSync(sourcePath, 'utf8');
         fs.writeFileSync(sourcePath, sourceHtml.replace('</body>', `<script>
-const overviewStyle = getComputedStyle(document.getElementById('report-overview'));
-const backStyle = getComputedStyle(document.getElementById('report-back'));
-document.body.dataset.overviewStyled = overviewStyle.backgroundColor === backStyle.backgroundColor
-    && overviewStyle.borderTopStyle === 'solid';
+const partial = document.getElementById('L8');
+const covered = document.getElementById('L9');
+const neutral = document.getElementById('L10');
+const background = row => getComputedStyle(row).backgroundColor;
+document.body.dataset.rowsHighlighted = background(partial) !== background(neutral)
+    && background(covered) !== background(neutral) && background(partial) !== background(covered);
 </script></body>`));
         const source = open(sourceUrl);
-        assert.match(source, /<body data-overview-styled="true">/);
-        assert.match(source, /PHP executable lines/);
-        assert.match(source, /Template executable lines/);
-        assert.match(source, /id="L8"[^]*?state uncovered[^]*?state covered/);
+        assert.match(source, /<body data-rows-highlighted="true">/);
+        assert.match(source, /PHP lines/);
+        assert.match(source, /Template lines/);
+        assert.match(source, /<th scope="col">Line<\/th><th scope="col">Hits<\/th><th scope="col">Original source<\/th>/);
+        assert.match(source, /id="L8" class="line partial"[^]*?state partial">3<\/td>/);
         assert.match(source, /&lt;script&gt;unsafeExample\(\)&lt;\/script&gt;/);
-        assert.match(source, /href="index\.html#app%2Fcode%2FAcme%2FShop%2Fa">a<\/a>/);
-        assert.match(source, /id="report-back"[^>]+>.*Back to directory/);
-        assert.match(source, /<span aria-hidden="true">←<\/span>/);
-        const backHref = source.match(/id="report-back"[^>]+href="([^"]+)"/)[1];
+        const backHref = source.match(/href="(index\.html#app%2Fcode%2FAcme%2FShop%2Fa)">a<\/a>/)[1];
         fs.writeFileSync(page, html);
         const returned = open(new URL(backHref, sourceUrl));
         assert.match(returned, /aria-current="page">a<\/a>/);

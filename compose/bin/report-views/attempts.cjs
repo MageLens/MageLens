@@ -5,10 +5,10 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const {render, writePage} = require('@magelens/core/shared-coverage/v1');
-const {headings} = require('./collectors.cjs');
-
-const collectors = {php: 'PHP lines', javascript: 'JavaScript counters', templates: 'Template counters', xml: 'XML declaration units'};
+const {render} = require('@magelens/core/shared-coverage/v1');
+const {metricCell} = require('./collectors.cjs');
+const {writeTree} = require('../combined-report/index.cjs');
+const {attemptFile} = require('../combined-report/data.cjs');
 
 function collect(run, directory) {
     const indexFile = path.join(directory, 'attribution', 'index.json');
@@ -23,18 +23,18 @@ function collect(run, directory) {
     }]));
     const shared = {label: 'Shared or unattributed activity', note: '', outcome: '—', target: 'tests/unattributed.html', files: new Map()};
     byAttempt.set('unattributed', shared);
-    for (const collector of Object.keys(collectors)) {
+    for (const collector of ['php', 'javascript', 'templates', 'xml']) {
         const data = read(path.join(directory, 'attribution', collector + '.json'));
         assert.equal(data.schemaVersion, 1);
         assert.equal(data.run, run.id, `${collector} attribution belongs to another run`);
         for (const [file, units] of Object.entries(data.files)) {
-            for (const owners of Object.values(units)) {
+            for (const [unit, owners] of Object.entries(units)) {
                 for (const [id, hits] of Object.entries(owners)) {
                     const attempt = byAttempt.get(id);
                     assert.ok(attempt && hits > 0, `Invalid ${collector} test attribution`);
-                    const counts = attempt.files.get(file) || {};
-                    counts[collector] = (counts[collector] || 0) + 1;
-                    attempt.files.set(file, counts);
+                    const observed = attempt.files.get(file) ?? {};
+                    (observed[collector] ??= {})[unit] = hits;
+                    attempt.files.set(file, observed);
                 }
             }
         }
@@ -43,32 +43,21 @@ function collect(run, directory) {
     return [...byAttempt.values()];
 }
 
-function writeAttemptPages(run, directory, sources) {
+function writeAttemptPages(run, directory, sources, readSource) {
     const attempts = collect(run, directory);
     if (!attempts) return render('overview', {intro: 'No per-test attribution was collected for this run.'});
-    const units = Object.keys(collectors);
-    const fileHeadings = headings(['File', ...Object.values(collectors)]);
-    const counts = totals => units.map(unit => ({text: totals[unit] || 0}));
+    const inventory = new Map(sources.map(file => [file.path, file]));
     const rows = attempts.map(attempt => {
-        const totals = {};
-        const files = [...attempt.files].sort(([a], [b]) => a.localeCompare(b)).map(([file, hits]) => {
-            for (const [unit, count] of Object.entries(hits)) totals[unit] = (totals[unit] || 0) + count;
-            const source = sources.get(file);
-            const href = source ? '../combined/' + source.href : '';
-            return {heading: {label: file, href}, cells: counts(hits)};
-        });
-        writePage(directory, attempt.target, {
-            title: attempt.label,
-            breadcrumbs: [{href: '../index.html#by-test', label: 'Coverage by test'}],
-            body: render('overview', {intro: attempt.note, notes: [`Outcome: ${attempt.outcome}`,
-                files.length ? 'File links open source coverage for the full run.' : 'No covered units were attributed to this attempt.']}) +
-                (files.length ? render('table', {headings: fileHeadings, rows: files}) : '')
-        });
+        const files = [...attempt.files].filter(([file]) => inventory.has(file)).sort(([a], [b]) => a.localeCompare(b))
+            .map(([file, hits]) => attemptFile(inventory.get(file), hits));
+        const tree = writeTree(files, readSource, {directory, target: attempt.target, title: attempt.label, mode: 'test', label: 'Coverage by test',
+            intro: attempt.note, notes: [attempt.outcome !== '—' ? `Outcome: ${attempt.outcome}` : '',
+                ...(!files.length ? ['No covered units were attributed to this attempt.'] : [])].filter(Boolean)});
         return {heading: {label: attempt.label, href: attempt.target, note: attempt.note},
-            cells: [{text: attempt.outcome}, {text: files.length}, ...counts(totals)]};
+            cells: [{text: attempt.outcome}, {text: files.length}, metricCell(tree.directories.get(''))]};
     });
-    return render('overview', {intro: 'Counts show distinct covered units attributed to each test attempt. The same unit can be reached by several attempts.'}) +
-        render('table', {headings: headings(['Test', 'Outcome', 'Files', ...Object.values(collectors)]), rows});
+    return render('table', {headings: [{label: 'Test', className: 'name'}, {label: 'Outcome'},
+        {label: 'Files'}, {label: 'Line coverage', span: 3}], rows});
 }
 
 module.exports = {writeAttemptPages};

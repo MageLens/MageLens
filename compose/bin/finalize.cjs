@@ -19,7 +19,8 @@ const php = read('coverage/php/coverage-summary.json');
 const js = read('coverage/js/coverage-summary.json');
 const templates = read('coverage/templates/coverage-summary.json');
 const includeMachineReport = process.argv.includes('--include-machine-report');
-const mapRecords = includeMachineReport ? {} : {files: ({path, reason, lines}) => ({path, reason, lines})};
+const mapRecords = includeMachineReport ? {} : {files: ({path, reason, lines, declarations}) => ({path, reason, lines,
+    declarations: declarations.map(({id, state, startLine, endLine, highlightEndLine}) => ({id, state, startLine, endLine, highlightEndLine}))})};
 const xml = readXmlJson('coverage/xml/coverage.json', {omit: ['requests'], mapRecords});
 assert.equal(xml.run, run.id);
 assert.equal(xml.complete, true);

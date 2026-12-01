@@ -6,19 +6,12 @@ const nativePath = require('node:path');
 const {posix: path} = nativePath;
 const parent = file => path.dirname(file) === '.' ? '' : path.dirname(file);
 const {createHash} = require('node:crypto');
-const {adapters, link, metric, render, writePage, writeStyles} = require('@magelens/core/shared-coverage/v1');
+const {adapters, link, metric, render, renderSource: sourceBody, writePage, writeStyles} = require('@magelens/core/shared-coverage/v1');
 
 const headings = labels => labels.map((label, index) => ({label, className: index === 0 ? 'name' : ''}));
 const metricCell = ({covered, total, percent, pct}) => ({metric: metric(covered, total, total ? (percent ?? pct ?? covered / total * 100) : null)});
 const countCells = metrics => Object.values(metrics).map(metricCell);
 const coverageHeadings = labels => [{label: 'Name', className: 'name'}, ...labels.map(label => ({label, span: 3}))];
-
-function sourceBody(source, lines) {
-    return render('source', {columns: ['Hits'], lines: adapters.sourceLines(source, number => {
-        const {state, hits} = adapters.lineState(lines.get(number));
-        return {state, cells: [{state, text: hits ?? ''}]};
-    })});
-}
 
 function counterDetails(counters) {
     if (!counters.length) return '';
@@ -171,4 +164,4 @@ function writeTemplates(output, report) {
     });
 }
 
-module.exports = {headings, coverageHeadings, metricCell, sourceBody, writeJavascript, writeTemplates};
+module.exports = {headings, coverageHeadings, metricCell, sourceBody, counterDetails, writeJavascript, writeTemplates};

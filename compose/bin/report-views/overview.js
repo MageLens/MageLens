@@ -4,21 +4,18 @@
 
 'use strict';
 
-const sections = Array.from(document.querySelectorAll('details[name="coverage-mode"]'));
+const switches = [...document.querySelectorAll('.tabs a')];
 
-function openRequestedMode() {
-    const id = location.hash.slice(1).split('/')[0];
-    const selected = sections.find(section => section.id === id);
-    if (selected) selected.open = true;
+function showRequestedView() {
+    const fragment = location.hash.split('/')[0];
+    const selected = switches.find(link => link.hash === fragment) ?? switches[0];
+    for (const link of switches) {
+        const current = link === selected;
+        document.getElementById('view-' + link.hash.slice(1)).hidden = !current;
+        if (current) link.setAttribute('aria-current', 'page');
+        else link.removeAttribute('aria-current');
+    }
 }
 
-for (const section of sections) {
-    section.addEventListener('toggle', () => {
-        if (section.open && location.hash.slice(1).split('/')[0] !== section.id) {
-            history.replaceState(null, '', '#' + section.id);
-            dispatchEvent(new HashChangeEvent('hashchange'));
-        }
-    });
-}
-addEventListener('hashchange', openRequestedMode);
-openRequestedMode();
+addEventListener('hashchange', showRequestedView);
+showRequestedView();
