@@ -113,10 +113,17 @@ function attemptFile(file, hits) {
     return scopedFile(file, dimensions);
 }
 
-function buildCoverage({run, php, javascript, scope, templates, xml = []}) {
+function buildCoverage({run, php, javascript, scope, templates, xml = [], xmlWarnings = []}) {
     const scripts = new Map(scope.included.map(entry => [entry.path, entry.coveragePath]));
     const templateEntries = new Map(templates.templates.map(entry => [entry.path, entry]));
     const xmlEntries = new Map(xml.map(entry => [entry.path, entry]));
+    const xmlWarningsByFile = new Map();
+    for (const {path: file, reason, area} of xmlWarnings) {
+        if (!reason) continue;
+        const warnings = xmlWarningsByFile.get(file) ?? [];
+        warnings.push(area ? `${reason} (${area})` : reason);
+        xmlWarningsByFile.set(file, warnings);
+    }
     const excludedScripts = new Set((scope.excluded || []).map(entry => entry.path));
     const files = [];
     for (const source of Object.keys(run.sources).sort()) {
@@ -135,8 +142,11 @@ function buildCoverage({run, php, javascript, scope, templates, xml = []}) {
         if (extension === 'html' || templateEntries.has(file)) {
             Object.assign(dimensions, templateDimensions(templateEntries.get(file), templates.records, warnings));
         }
-        if (xmlEntries.has(file)) dimensions.xml = xmlDimension(xmlEntries.get(file), warnings);
-        files.push(scopedFile({path: file, extension, warnings}, dimensions));
+        if (xmlEntries.has(file)) {
+            dimensions.xml = xmlDimension(xmlEntries.get(file), warnings);
+            warnings.push(...(xmlWarningsByFile.get(file) || []));
+        }
+        files.push(scopedFile({path: file, extension, warnings: [...new Set(warnings)]}, dimensions));
     }
     const totals = Object.fromEntries(Object.keys(types).map(type => [type, {covered: 0, total: 0}]));
     for (const file of files) for (const [type, {lines}] of Object.entries(file.dimensions)) {

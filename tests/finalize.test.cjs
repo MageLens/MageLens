@@ -88,6 +88,38 @@ for (const covered of [0, 1]) test(`publishes valid ${covered * 100}% coverage w
     assert.equal(summary.metrics.php.percent, covered * 100);
 });
 
+test('XML callback limitations reach the directory and source pages even at full line coverage', t => {
+    const fixture = reports(t, 1);
+    const read = file => fs.readFileSync(path.join(fixture.root, file), 'utf8');
+    const file = 'app/code/Acme/Shop/etc/di.xml';
+    const source = `<config>\n    <type name="Service">\n        <plugin name="observer" type="Plugin"/>\n    </type>\n</config>\n`;
+    const target = path.join(fixture.root, 'src', file);
+    fs.mkdirSync(path.dirname(target), {recursive: true});
+    fs.writeFileSync(target, source);
+    const run = JSON.parse(read('coverage/run.json'));
+    run.sources[`src/${file}`] = createHash('sha256').update(source).digest('hex');
+    fixture.json('coverage/run.json', run);
+    const xml = JSON.parse(read('coverage/xml/coverage.json'));
+    const warning = {path: file, declaration: 'declaration-1', area: 'frontend', reason: 'Plugin::aroundStream — Generator callbacks are unsupported.'};
+    xml.warnings.push(warning, warning);
+    writeXmlJson(path.join(fixture.root, 'coverage/xml/coverage.json'), xml);
+
+    const result = fixture.run();
+    assert.equal(result.status, 0, result.stderr);
+    const data = file => JSON.parse(read(file).match(/<script type="application\/json" id="coverage-data">([^<]+)/)[1]);
+    for (const listing of ['combined/index.html', 'combined/language-xml.html']) {
+        const directory = data(`coverage/${listing}`);
+        const entry = directory.files.find(entry => entry.path === file);
+        assert.deepEqual([entry.covered, entry.total, entry.partial], [1, 1, 1]);
+        assert.deepEqual(directory.directories.find(entry => entry.path === path.posix.dirname(file)),
+            {path: path.posix.dirname(file), covered: 1, total: 1, files: 1, partial: 1});
+        const html = read(`coverage/combined/${entry.href}`);
+        assert.equal(html.split(warning.reason).length, 2);
+        assert.match(html, /Generator callbacks are unsupported\. \(frontend\)/);
+        assert.match(html, /id="L3" class="line covered"/);
+    }
+});
+
 test('the test view shows the shared tree with per-attempt source hits, retries and shared activity', t => {
     const fixture = reports(t, 1);
     const file = 'app/code/Acme/Shop/Model/Cart.php';

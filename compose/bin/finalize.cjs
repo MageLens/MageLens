@@ -63,7 +63,7 @@ for (const type of ['php', 'js', 'templates', 'xml']) {
 const scope = read('coverage/javascript-scope.json');
 assert.equal(scope.run, run.id);
 const combined = buildCoverage({run, templates, scope, php: read('coverage/php/line-coverage.json'),
-    javascript: read('coverage/js/coverage-final.json'), xml: xml.files});
+    javascript: read('coverage/js/coverage-final.json'), xml: xml.files, xmlWarnings: xml.warnings});
 const files = writeCombinedReport(combined);
 const metrics = {
     xml: {label: 'XML configuration lines', percent: xml.percent},
