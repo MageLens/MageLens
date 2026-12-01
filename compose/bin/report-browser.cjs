@@ -1,10 +1,12 @@
-// SPDX-FileCopyrightText: Private Entrepreneur Vitalii Boiko
+// Copyright (c)  MageLens
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
 const fs = require('node:fs');
 const path = require('node:path');
-const {execFileSync} = require('node:child_process');
+const {merge, readRecords} = require('@magelens/magento-template-coverage');
+const {writeJavascript, writeTemplates} = require('./report-views/collectors.cjs');
+const {createSourceReader} = require('./share-report-source.cjs');
 const {createCoverageMap} = require('istanbul-lib-coverage');
 const {createContext} = require('istanbul-lib-report');
 const reports = require('istanbul-reports');
@@ -50,14 +52,19 @@ for (const file of baseline.files()) {
     for (const group of ['all', entry.group]) maps[group].addFileCoverage(structuredClone(data));
 }
 const groups = {};
+const readSource = createSourceReader(process.cwd(), 'coverage');
 for (const [group, coverageMap] of Object.entries(maps)) {
     const dir = group === 'all' ? 'coverage/js' : `coverage/js-${group}`;
     const context = createContext({dir, coverageMap, sourceFinder: file => fs.readFileSync(file, 'utf8')});
-    for (const reporter of ['html', 'json', 'json-summary', ...(group === 'all' ? ['text-summary'] : [])]) reports.create(reporter).execute(context);
+    for (const reporter of ['json', 'json-summary', ...(group === 'all' ? ['text-summary'] : [])]) reports.create(reporter).execute(context);
     groups[group] = coverageMap.getCoverageSummary().toJSON();
+    writeJavascript(dir, coverageMap, groups[group], group, readSource);
 }
 fs.writeFileSync('coverage/javascript-summary.json', JSON.stringify({run: run.id, metric: 'statements', groups,
     excluded: scope.excluded}, null, 2));
-execFileSync('node_modules/.bin/magento-template-coverage', ['report',
-    '--manifest', 'coverage/template-manifest.json', '--hits', 'coverage/raw/templates',
-    '--output', 'coverage/templates'], {stdio: 'inherit'});
+const manifest = JSON.parse(fs.readFileSync('coverage/template-manifest.json'));
+const templates = merge(manifest, readRecords('coverage/raw/templates'));
+const directories = writeTemplates('coverage/templates', templates);
+fs.writeFileSync('coverage/templates/coverage-summary.json', `${JSON.stringify({...templates, directories}, null, 2)}\n`);
+console.log(`Template execution: ${templates.lines.covered}/${templates.lines.total} lines; ${templates.statements.covered}/${templates.statements.total} statements.`);
+console.log(`Template DOM coverage: ${templates.summary.covered}/${templates.summary.eligible}; ${templates.summary.unsupported} unsupported. Report: coverage/templates/index.html`);

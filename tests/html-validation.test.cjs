@@ -125,7 +125,7 @@ test('responses that cannot be validated are reported as not validated instead o
     const html = fs.readFileSync('coverage/html-validation/index.html', 'utf8');
     assert.match(html, /6 not validated/);
     assert.match(html, /Not validated: the server answered with an HTTP 302 redirect\./);
-    assert.match(html, /<p class="context">0 errors/, 'A failed request has no HTTP status');
+    assert.match(html, /<p class="measurement-note">0 errors/, 'A failed request has no HTTP status');
     assert.doesNotMatch(html, /No issues found|SeCrEt/);
 });
 

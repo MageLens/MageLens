@@ -1,0 +1,12 @@
+<nav class="tabs" aria-label="Coverage view">
+{{#sections}}<a id="switch-{{id}}" href="#{{id}}"{{#active}} aria-current="page"{{/active}}>{{title}}</a>
+{{/sections}}</nav>
+{{#sections}}<section id="view-{{id}}" aria-labelledby="switch-{{id}}"{{^active}} hidden{{/active}}>
+{{#active}}<ul class="suite-outcomes">
+{{#suites}}<li><strong>{{name}} {{status}}</strong> · {{passed}}/{{executed}} tests
+{{#failed}}{{#failedTests}}<ul>{{#titles}}<li>{{.}}</li>{{/titles}}</ul>{{/failedTests}}{{/failed}}
+</li>{{/suites}}
+</ul>{{/active}}
+{{{content}}}
+</section>
+{{/sections}}
