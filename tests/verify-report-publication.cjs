@@ -58,12 +58,21 @@ async function verifyPage(file) {
 
 async function main() {
     await verifyPage('index.html');
+    await verifyPage('combined/index.html');
+    await verifyPage('combined/source-1.html');
+    await verifyPage('tests/attempt-1.html');
     for (const type of ['php', 'js', 'templates', 'xml']) {
         await verifyPage(`${type}/index.html`);
         const entries = fs.readdirSync(`coverage/${type}`, {recursive: true});
         const nested = entries.find(file => file.endsWith('.html') && file !== 'index.html' && !file.endsWith('/index.html'));
         assert.ok(nested, `Missing nested ${type} report`);
         await verifyPage(`${type}/${nested}`);
+        for (const file of [`${type}/index.html`, `${type}/${nested}`]) {
+            const title = fs.readFileSync(path.join('coverage', file), 'utf8');
+            const href = title.match(/<a href="([^"]+)">Coverage report<\/a>/)?.[1];
+            assert.ok(href, `Missing overview link in ${file}`);
+            assert.equal(new URL(href, new URL(file, base)).href, new URL('index.html#by-language', base).href);
+        }
     }
     if (!bundledBlog) {
         await verifyPage('html-validation/index.html');
@@ -79,7 +88,7 @@ async function main() {
     const raw = path.posix.join('raw/php', run);
     const record = fs.readdirSync(path.join('coverage', raw)).find(file => file.endsWith('.json'));
     assert.ok(record, 'Expected a raw HTTP request record');
-    for (const file of [path.posix.join(raw, record), 'php/coverage-summary.json', 'project-fixtures.json', 'run.json']) {
+    for (const file of [path.posix.join(raw, record), 'php/coverage-summary.json', 'attribution/index.json', 'project-fixtures.json', 'run.json']) {
         assert.ok(fs.statSync(path.join('coverage', file)).isFile(), `Missing private test input: ${file}`);
         assert.equal((await request(new URL(file, base))).status, 404, 'Private report input is available over HTTP');
     }

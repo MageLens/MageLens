@@ -90,6 +90,19 @@ $runner = ($runData['runner'] ?? 'cypress') === 'playwright' ? 'Playwright' : 'C
 $coverage = applicationPhpReportData($state['scope'], $merged, $runData['sources'], "$runner run $run");
 $report = $coverage->getReport();
 (new Facade)->process($report, '/coverage/php');
+// Add an overview breadcrumb to each native PHP view, including the class and dashboard views.
+foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator('/coverage/php', FilesystemIterator::SKIP_DOTS)) as $page) {
+    if ($page->getExtension() !== 'html') continue;
+    $relativePath = substr($page->getPathname(), strlen('/coverage/php/'));
+    $overview = str_repeat('../', 1 + substr_count($relativePath, '/')) . 'index.html#by-language';
+    $html = file_get_contents($page->getPathname());
+    $breadcrumbs = '<ol class="breadcrumbs">';
+    $navigation = $breadcrumbs . "\n    <li><a href=\"$overview\">Coverage report</a></li>";
+    $html = preg_replace('~' . preg_quote($breadcrumbs, '~') . '~', $navigation, $html, 1, $replaced);
+    if ($replaced !== 1 || file_put_contents($page->getPathname(), $html) === false) {
+        throw new RuntimeException("Could not link the PHP page to the coverage overview: $relativePath");
+    }
+}
 (new Clover)->process($report, '/coverage/php/clover.xml');
 $total = $report->numberOfExecutableLines();
 $covered = $report->numberOfExecutedLines();

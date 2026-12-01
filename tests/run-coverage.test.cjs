@@ -281,14 +281,41 @@ test('coverage refuses an uninstalled runner before touching services or collect
     }
 });
 
+test('Cypress keeps JavaScript counters without writing competing HTML pages', t => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-cypress-report-'));
+    t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+    fs.copyFileSync(projectFile('package.json'), path.join(root, 'package.json'));
+    const source = path.join(root, 'src/app/code/Application/Blog/view/example.js');
+    fs.mkdirSync(path.dirname(source), {recursive: true});
+    fs.writeFileSync(source, 'const covered = true;\n');
+    const result = spawnSync(process.execPath, ['-e', `
+        const [instrumentPath, taskPath, source] = process.argv.slice(1);
+        const instrumenter = require(instrumentPath).createInstrumenter();
+        instrumenter.instrumentSync('const covered = true;', source);
+        const coverage = instrumenter.lastFileCoverage();
+        coverage.s[0] = 1;
+        require(taskPath)((event, tasks) => {
+            if (event !== 'task') return;
+            tasks.combineCoverage(JSON.stringify({[source]: coverage}));
+            tasks.coverageReport().catch(error => { console.error(error); process.exitCode = 1; });
+        }, {expose: {}});
+    `, require.resolve('istanbul-lib-instrument'), require.resolve('@cypress/code-coverage/task'), source],
+    {cwd: root, encoding: 'utf8'});
+    assert.equal(result.status, 0, result.stderr);
+    const counters = JSON.parse(fs.readFileSync(path.join(root, '.nyc_output/out.json'), 'utf8'));
+    assert.equal(counters[source].s[0], 1);
+    assert.deepEqual(fs.readdirSync(path.join(root, 'coverage/js')).sort(), ['coverage-final.json', 'coverage-summary.json']);
+});
+
 test('local web report stages only presentation files and never follows input symlinks', t => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-public-report-'));
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
     const coverage = path.join(root, 'coverage');
-    const expected = ['index.html', 'report.sqlite', 'schema.sql', 'summary.json', 'php/clover.xml', 'php/_js/source-view.js',
-        'js/base.css', 'js-application/index.html', 'templates/files/view.html', 'xml/coverage.json', 'badges/php.svg',
+    const expected = ['index.html', 'overview.js', 'report.css', 'tests/attempt-1.html', 'combined/index.html', 'combined/source-1.html', 'combined/tree.js', 'combined/report.css',
+        'report.sqlite', 'schema.sql', 'summary.json', 'php/clover.xml', 'php/_js/source-view.js',
+        'js/report.css', 'js-application/index.html', 'templates/files/view.html', 'xml/coverage.json', 'badges/php.svg',
         'html-validation/index.html', 'html-validation/results.json'];
-    const privateFiles = ['raw/php/private.json', 'raw/templates/private.html', 'raw/html-validation/private.json', 'project-fixtures.json',
+    const privateFiles = ['attribution/index.json', 'raw/php/private.json', 'raw/templates/private.html', 'raw/html-validation/private.json', 'project-fixtures.json',
         'php/coverage-summary.json', 'playwright-artifacts/trace.zip', 'share-with-source.html'];
     for (const file of [...expected, ...privateFiles]) {
         const fullPath = path.join(coverage, file);

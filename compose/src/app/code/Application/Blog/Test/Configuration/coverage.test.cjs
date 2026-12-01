@@ -58,7 +58,7 @@ function request(result, name) {
 }
 test('reports original XML bytes and nested directory/source HTML with no structural credit', () => {
     const result = report();
-    assert.match(fs.readFileSync(path.join(directory, 'index.html'), 'utf8'), /href=["']xml\/index.html["']/);
+    assert.match(fs.readFileSync(path.join(directory, 'index.html'), 'utf8'), /href=["']combined\/language-xml.html["']/);
     for (const filePath of [config, system]) {
         const file = result.files.find(entry => entry.path === filePath);
         const original = fs.readFileSync(path.join(__dirname, 'fixtures', filePath.slice('app/code/Application/Blog/'.length)));
@@ -291,12 +291,14 @@ test('reports preference resolution by native binding and original configuration
             expected.map(([item, requested, hits]) => [item.id, model + requested, hits]).sort());
     }
     const html = fs.readFileSync(path.join(directory, 'xml/index.html'), 'utf8');
-    assert.match(html, /Preferences by area<\/th><td>9\/59 \(15\.25%\)<\/td>/);
+    assert.match(html, /Preferences by area<\/th>\s*<td\b[^>]*>9\/59 \(15\.25%\)<\/td>/);
     const listing = fs.readFileSync(path.join(directory, 'xml', root, 'index.html'), 'utf8');
-    assert.match(listing, /href="di\.xml\.html">di\.xml<\/a>.*20\/30 \(66\.67%\)/);
+    const listingRow = listing.match(/<tr>\s*<th[^>]*><a href="di\.xml\.html">di\.xml<\/a>[\s\S]*?<\/tr>/)?.[0];
+    assert.ok(listingRow, 'Missing di.xml coverage row');
+    assert.match(listingRow, /class="percentage"[^>]*>66\.67%<\/td><td class="count"[^>]*>20 \/ 30<\/td>/);
     const source = fs.readFileSync(path.join(directory, 'xml', globalFile.path + '.html'), 'utf8');
     assert.match(source, /id="L21" class="line covered"/);
-    assert.match(source, /<a href="#L21"><code>Application\\<wbr>Blog\\<wbr>Model\\<wbr>JournalFirst<\/code><\/a>/);
+    assert.ok(source.includes('<a href="#L21"><code>Application\\Blog\\Model\\JournalFirst</code></a>'));
 });
 
 test('reports only factory-resolved virtual types and applied constructor arguments', () => {
@@ -347,9 +349,9 @@ test('reports only factory-resolved virtual types and applied constructor argume
             expected.map(([item, type]) => [item.id, model + type, 1]).sort());
     }
     const html = fs.readFileSync(path.join(directory, 'xml/index.html'), 'utf8');
-    assert.match(html, /Virtual type usage by area<\/th><td>13\/32 \(40\.63%\)<\/td>/);
-    assert.match(html, /Constructor argument usage by area<\/th><td>33\/57 \(57\.89%\)<\/td>/);
-    assert.match(html, /Object lifetime usage by area<\/th><td>4\/6 \(66\.67%\)<\/td>/);
+    assert.match(html, /Virtual type usage by area<\/th>\s*<td\b[^>]*>13\/32 \(40\.63%\)<\/td>/);
+    assert.match(html, /Constructor argument usage by area<\/th>\s*<td\b[^>]*>33\/57 \(57\.89%\)<\/td>/);
+    assert.match(html, /Object lifetime usage by area<\/th>\s*<td\b[^>]*>4\/6 \(66\.67%\)<\/td>/);
 });
 
 test('reports the frontend DI declarations for the routing and layout fixtures', () => {

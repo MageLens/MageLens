@@ -6,14 +6,13 @@ const {writeXmlJson} = require('./xml-report/json.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const {startFamilyDeclaration, observeFamilyEffect, familyWarnings, familyOutcomes} = require('./xml-family-report.cjs');
+const {startFamilyDeclaration, observeFamilyEffect, familyWarnings} = require('./xml-family-report.cjs');
 const {correlateBrowserEvidence, readXmlBrowserEvidence, browserEffects} = require('./xml-browser-evidence.cjs');
 const {createHash} = require('node:crypto');
-const {layoutEvents, layoutDecisions, layoutObservations, layoutLimitations, countsAsLayoutCoverage} = require('./xml-report/layout/index.cjs');
+const {layoutEvents, layoutDecisions, layoutLimitations, countsAsLayoutCoverage} = require('./xml-report/layout/index.cjs');
 const {BLOG_CONFIGURATION_ROUTE, WARM_REQUEST_SUFFIX, XML_REQUEST_METADATA} = require('./xml-report/regex.cjs');
 const {assertSourcePath, readSources} = require('./xml-report/source-files.cjs');
-const {escapeHtml: escape} = require('./report-index.cjs');
-const {formatPercent} = require('./badges.cjs');
+const {writeXmlPages} = require('./report-views/xml.cjs');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const callbackKey = ({subject, method, phase}) => hash(JSON.stringify([subject, method, phase]));
 function pluginCallback(item, area, key) {
@@ -307,189 +306,11 @@ function merge(manifest, records, sources, browserObservations = []) {
         ...Object.fromEntries(Object.entries(diFamilies).map(([family, details]) => [details.key, diTotals[family]])),
         total, covered, percent: total ? covered / total * 100 : null, warnings, files, requests};
 }
-const stylesheet = 'report.css';
-const encodedPath = source => source.split('/').map(encodeURIComponent).join('/');
-function page(source, body, isFile = false) {
-    const parts = source ? source.split('/') : [];
-    const parents = isFile ? parts.slice(0, -1) : parts;
-    const prefix = '../'.repeat(parents.length);
-    const breadcrumbs = parents.map((name, index) => !isFile && index === parents.length - 1
-        ? `<span aria-current="page">${escape(name)}</span>`
-        : `<a href="${'../'.repeat(parents.length - index - 1)}index.html">${escape(name)}</a>`);
-    if (isFile) breadcrumbs.push(`<span aria-current="page">${escape(parts.at(-1))}</span>`);
-    const root = source ? `<a href="${prefix}index.html">All XML files</a>` : '<span aria-current="page">All XML files</span>';
-    const title = source || 'XML configuration coverage';
-    return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${escape(title)}</title><link rel="stylesheet" href="${prefix}${stylesheet}"></head>
-<body><nav aria-label="Breadcrumb"><a href="${prefix}../index.html">Coverage report</a> / ${[root, ...breadcrumbs].join(' / ')}</nav>
-<main><h1>${escape(title)}</h1>${body}</main></body></html>`;
-}
-
-function sourceHref(file, line, prefix = '') {
-    return prefix + encodedPath(file) + '.html#L' + line;
-}
-function lineLabel({startLine, endLine}) {
-    return startLine === endLine ? `line ${startLine}` : `lines ${startLine}–${endLine}`;
-}
-function typeName(name) {
-    return `<code>${escape(name).replaceAll('\\', '\\<wbr>')}</code>`;
-}
-function preferenceAreas(item, files, prefix) {
-    const content = Object.entries(item.areas).map(([area, outcome]) => {
-        const action = diFamilies[item.family]?.action || 'resolved';
-        const status = outcome.status === 'eligible'
-            ? (outcome.hits ? action[0].toUpperCase() + action.slice(1) : 'Uncovered') : `Unmeasured · ${outcome.status}`;
-        const origin = outcome.origin;
-        let details = '';
-        if (outcome.resolved) details += `<span>Effective type ${typeName(outcome.resolved)}</span>`;
-        if (action === 'applied' && outcome.hits) {
-            const types = [...new Set(item.evidence.filter(event => event.area === area).map(event => event.requested))].sort();
-            if (types.length) details += `<details><summary>Applied for ${types.length} requested ${types.length === 1 ? 'type' : 'types'}</summary>
-                ${types.map(type => `<span>${typeName(type)}</span>`).join('')}</details>`;
-        }
-        if (outcome.status === 'overridden' && origin) {
-            const label = `${origin.path} · ${lineLabel(origin)}`;
-            const provider = files.has(origin.path)
-                ? `<a href="${escape(sourceHref(origin.path, origin.startLine, prefix))}">${escape(label)}</a>`
-                : escape(label);
-            if (outcome.effectiveReplacement && outcome.effectiveReplacement !== outcome.resolved) {
-                details += `<span>Effective binding to ${typeName(outcome.effectiveReplacement)}</span>`;
-            }
-            details += `<span>${files.has(origin.path) ? 'Effective source' : 'Effective source outside this report'} ${provider}</span>`;
-        }
-        if (outcome.reason && !(outcome.status === 'overridden' && origin)) details += `<small>${escape(outcome.reason)}</small>`;
-        return `<li class="${outcome.state}"><strong>${escape(area)} · ${status}</strong>${details}</li>`;
-    }).join('');
-    return `<ul class="preference-areas">${content}</ul>`;
-}
-function bindingLabel(item, linkedType = value => value) {
-    const binding = item.binding;
-    if (binding.declaringType) {
-        const parameter = binding.argument
-            ? ' · ' + typeName('$' + binding.argument + (binding.items || []).map(key => `[${JSON.stringify(key)}]`).join(''))
-            : '';
-        const shared = item.family === 'lifecycles' ? ` · ${binding.shared ? 'Shared instance' : 'New instance'}` : '';
-        return linkedType(typeName(binding.declaringType)) + parameter + shared;
-    }
-    return linkedType(typeName(binding.requested)) + (binding.replacement ? ' → ' + typeName(binding.replacement) : '');
-}
-function coverageLabel({covered, total}) {
-    return total ? `${covered}/${total} (${formatPercent(covered / total * 100)})` : 'N/A';
-}
-function directoryRow(label, {covered, total, unmeasured}, href) {
-    const percent = total ? covered / total * 100 : 0;
-    const level = percent >= 90 ? 'high' : percent >= 50 ? 'medium' : 'low';
-    const bar = total ? `<span class="bar" aria-hidden="true"><span style="width:${percent.toFixed(2)}%"></span></span>` : '';
-    const name = href ? `<a href="${escape(href)}">${escape(label)}</a>` : escape(label);
-    return `<tr${href ? '' : ' class="total"'}><th scope="row">${name}</th><td class="metric ${total ? level : 'neutral'}">${bar}${coverageLabel({covered, total})}</td><td>${total - covered}</td><td>${unmeasured}</td></tr>`;
-}
-function reportDetails(result) {
-    const metrics = [
-        ['Layout declarations', result.layout],
-        ['Observer registrations by area', result.observers],
-        ['Plugin registrations by area', result.plugins],
-        ['Preferences by area', result.preferences],
-        ...Object.values(diFamilies).map(({key, title}) => [`${title} by area`, result[key]]),
-    ].filter(([, metric]) => metric?.total);
-    const rows = metrics.map(([label, metric]) => `<tr><th scope="row">${label}</th><td>${coverageLabel(metric)}</td></tr>`).join('');
-    const breakdown = rows ? `<details><summary>Coverage by declaration type</summary>
-<table><thead><tr><th scope="col">Type</th><th scope="col">Covered</th></tr></thead><tbody>${rows}</tbody></table></details>` : '';
-    return `${breakdown}<p><a href="coverage.json">Coverage data (JSON)</a></p>`;
-}
-function sourceTable(file, source) {
-    const partial = new Set();
-    for (const item of file.declarations.filter(item => item.state === 'uncovered')) {
-        for (let line = item.startLine; line <= (item.highlightEndLine ?? item.endLine); line++) {
-            if (file.lines[line].state === 'covered') partial.add(line);
-        }
-    }
-    const rows = source.toString().split(/\r?\n/).map((text, index) => {
-        const line = index + 1;
-        const evidence = file.lines[line];
-        const state = partial.has(line) ? 'partial' : evidence?.state || 'neutral';
-        const hits = state === 'neutral' || state === 'unmeasured' ? '' : evidence.hits;
-        return `<tr id="L${line}" class="line ${state}" data-state="${state}"><td class="number"><a href="#L${line}">${line}</a></td><td class="hits">${hits}</td><td class="code">${escape(text)}</td></tr>`;
-    }).join('\n');
-    return `<div class="scroll"><table class="source"><thead><tr><th scope="col">Line</th><th scope="col">Hits</th><th scope="col">Original source</th></tr></thead><tbody>${rows}</tbody></table></div>`;
-}
 function writeReport(result, sources, directory = 'coverage/xml') {
-    fs.mkdirSync(directory, {recursive: true});
-    fs.copyFileSync(path.join(__dirname, 'xml-report', stylesheet), path.join(directory, stylesheet));
-    const directories = new Map();
-    function getDirectory(name) {
-        if (!directories.has(name)) directories.set(name, {entries: new Map(), covered: 0, total: 0, unmeasured: 0});
-        return directories.get(name);
-    }
-    getDirectory('');
-    const files = new Set(result.files.map(file => file.path));
-    for (const file of result.files) {
-        const target = path.join(directory, file.path + '.html');
-        fs.mkdirSync(path.dirname(target), {recursive: true});
-        const prefix = '../'.repeat(file.path.split('/').length - 1);
-        const details = file.declarations.filter(item => item.family !== 'layout' ||
-            item.supported || !['file-selection', 'schema-hint', 'instruction'].includes(item.layout.kind)).map(item => {
-            if (item.effects) {
-                const effects = familyOutcomes(item).map(({type, state, outcomes}) =>
-                    `<small>${escape(type)} · ${escape(state)}${outcomes.map(({area, outcome, reason}) =>
-                        ` · ${escape(area)} · ${escape(outcome)}${reason ? ' · ' + escape(reason) : ''}`).join('')}</small>`).join('');
-                return `<tr><td><a href="#L${item.startLine}">${escape(item.path)}</a><small>Original ${lineLabel(item)}</small></td>
-                    <td>${escape(item.state)}${item.outcome ? ' · ' + escape(item.outcome) : ''}${item.reason ? '<small>' + escape(item.reason) + '</small>' : ''}${effects}</td></tr>`;
-            }
-            if (item.family === 'preferences' || Object.hasOwn(diFamilies, item.family)) {
-                return `<tr><td>${bindingLabel(item, label => `<a href="#L${item.startLine}">${label}</a>`)}
-                    <small>Original ${lineLabel(item)}</small></td><td>${preferenceAreas(item, files, prefix)}</td></tr>`;
-            }
-            if (item.family === 'layout') {
-                const outcomes = item.evidence.map(event =>
-                    `<small>${escape(event.type.replace(/^layout-/, '').replaceAll('-', ' '))}${layoutObservations.has(event.type) ? ' · observed fact' : ''} · ${escape(event.theme)}</small>`).join('');
-                return `<tr><td><a href="#L${item.startLine}">${escape(item.path)}</a><small>${lineLabel(item)}</small></td><td>${escape(item.state)}${outcomes}${item.reason ? '<small>' + escape(item.reason) + '</small>' : ''}</td></tr>`;
-            }
-            const outcomes = item.areas
-                ? Object.entries(item.areas).map(([area, outcome]) => {
-                    const callbacks = [...Object.values(outcome.callbacks || {}), ...Object.values(outcome.unmeasuredCallbacks || {})].map(callback =>
-                        `<small>${escape(callback.subject)}::${escape(callback.method)} · ${escape(callback.phase)} · ${escape(callback.state)}${callback.ambiguousEntry ? ' · entry could not be confirmed for a TypeError' : ''}${callback.reason ? ' · ' + escape(callback.reason) : ''}</small>`).join('');
-                    return `<small>${escape(area)} · ${escape(outcome.status === 'eligible' ? outcome.state : outcome.status)}${outcome.reason ? ' · ' + escape(outcome.reason) : ''}</small>${callbacks}`;
-                }).join('')
-                : `<small>${escape(item.reason || (item.effective ? 'effective' : 'shadowed or externally overridden'))}</small>`;
-            const type = {events: 'Observer execution', plugins: 'Plugin execution'}[item.family] || item.state;
-            return `<tr><td><a href="#L${item.startLine}">${escape(item.path)}</a><small>${escape(item.declaredScope.type)} ${escape(item.declaredScope.code)} · lines ${item.startLine}–${item.endLine}</small></td><td>${escape(type)}${outcomes}</td></tr>`;
-        }).join('');
-        const unmeasured = Object.values(file.lines).filter(line => line.state === 'unmeasured').length;
-        const measurement = file.reason ? `<p>${escape(file.reason)}</p>` : '';
-        const diagnostics = details ? `<details><summary>Declaration details</summary><div class="scroll"><table>
-<thead><tr><th scope="col">Declaration</th><th scope="col">Outcome</th></tr></thead><tbody>${details}</tbody></table></div></details>` : '';
-        fs.writeFileSync(target, page(file.path, `<p><strong>Line coverage</strong> ${coverageLabel(file)} · ${file.total - file.covered} uncovered · ${unmeasured} unmeasured</p>
-${measurement}${sourceTable(file, sources[file.path])}
-<p class="legend"><span class="covered">Covered</span> <span class="uncovered">Uncovered</span> <span class="partial">Some declarations missed</span> <span class="unmeasured">Unmeasured</span></p>
-${diagnostics}`, true));
-        const parts = file.path.split('/');
-        const filename = parts.pop();
-        getDirectory(parts.join('/')).entries.set(encodeURIComponent(filename) + '.html', {
-            label: filename, counts: {covered: file.covered, total: file.total, unmeasured}
-        });
-        for (;;) {
-            const current = getDirectory(parts.join('/'));
-            current.covered += file.covered;
-            current.total += file.total;
-            current.unmeasured += unmeasured;
-            if (!parts.length) break;
-            const child = parts.pop();
-            getDirectory(parts.join('/')).entries.set(encodeURIComponent(child) + '/index.html', {label: child + '/', counts: current});
-        }
-    }
-    for (const [name, counts] of directories) {
-        const rows = [...counts.entries].sort(([, a], [, b]) => a.label.localeCompare(b.label))
-            .map(([href, entry]) => directoryRow(entry.label, entry.counts, href)).join('');
-        fs.mkdirSync(path.join(directory, name), {recursive: true});
-        fs.writeFileSync(path.join(directory, name, 'index.html'), page(name, `
-<div class="scroll"><table><thead><tr><th scope="col">Directory / file</th><th scope="col">Line coverage</th><th scope="col">Uncovered</th><th scope="col">Unmeasured</th></tr></thead>
-<tbody>${directoryRow('Total', counts)}${rows}</tbody></table></div>
-<p class="muted">A line counts as covered when at least one declaration on it was observed. Unmeasured lines are outside the percentage. N/A means the file or directory has no measured lines.</p>
-${name ? '' : reportDetails(result)}`));
-    }
+    writeXmlPages(result, sources, directory, diFamilies);
     writeXmlJson(path.join(directory, 'coverage.json'), result);
 }
+
 function report() {
     const read = file => JSON.parse(fs.readFileSync(file));
     assert.equal(fs.existsSync('coverage/.active-run'), false, 'Stop and drain collection before XML reporting');
