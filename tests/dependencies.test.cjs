@@ -10,6 +10,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {execFileSync, spawnSync} = require('node:child_process');
 const {syncDependencies} = require(projectFile('bin/sync-dependencies.cjs'));
+const {verifyInstalledDependencies} = require('./verify-e2e.cjs');
 const root = projectFile();
 const yaml = fs.readFileSync(path.join(root, 'dependencies.yaml'), 'utf8');
 const configured = key => yaml.match(new RegExp(`^${key}: \"([^\"]+)\"`, 'm'))[1];
@@ -88,6 +89,39 @@ test('contributor tooling and the selected runtime validate their own runner and
     const contributorRoot = path.resolve(__dirname, '..');
     if (contributorRoot === root) return; // E2E runs in a standalone copy.
     checkContributorDependencies(contributorRoot, root, runtimeRunner());
+});
+test('E2E verifies installed versions and the locked source of pinned tarballs', t => {
+    const directory = workspace(t);
+    const dependencies = {
+        'html-validate': '11.24.0',
+        '@magelens/core': manifestPin('CORE_VERSION', '0.1.0'),
+        '@magelens/magento-template-coverage': 'file:.runtime/template-coverage.tgz',
+    };
+    const packages = {'': {devDependencies: dependencies}};
+    fs.writeFileSync(path.join(directory, 'package.json'), JSON.stringify({devDependencies: dependencies}));
+    for (const [name, entry] of Object.entries({
+        'html-validate': {version: dependencies['html-validate']},
+        '@magelens/core': lockedPin(dependencies['@magelens/core']),
+        '@magelens/magento-template-coverage': {version: '2.1.5', resolved: dependencies['@magelens/magento-template-coverage']},
+    })) {
+        const key = `node_modules/${name}`;
+        packages[key] = entry;
+        fs.mkdirSync(path.join(directory, key), {recursive: true});
+        fs.writeFileSync(path.join(directory, key, 'package.json'), JSON.stringify({version: entry.version}));
+    }
+    const lockPath = path.join(directory, 'package-lock.json');
+    fs.writeFileSync(lockPath, JSON.stringify({packages}));
+    assert.doesNotThrow(() => verifyInstalledDependencies(directory));
+
+    const core = packages['node_modules/@magelens/core'];
+    core.resolved = manifestPin('CORE_VERSION', '0.0.9');
+    fs.writeFileSync(lockPath, JSON.stringify({packages}));
+    assert.throws(() => verifyInstalledDependencies(directory), /Locked dependency differs: @magelens\/core/);
+
+    core.resolved = dependencies['@magelens/core'];
+    core.version = '0.0.9';
+    fs.writeFileSync(lockPath, JSON.stringify({packages}));
+    assert.throws(() => verifyInstalledDependencies(directory), /Installed version differs: @magelens\/core/);
 });
 for (const runner of ['cypress', 'playwright']) {
     test(`contributor checks accept a synchronized ${runner} runtime and reject stale shared pins`, t => {
