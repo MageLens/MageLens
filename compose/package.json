@@ -13,7 +13,7 @@
     "@magelens/core": "https://codeload.github.com/MageLens/Core/tar.gz/refs/tags/v0.1.0",
     "@magelens/magento-template-coverage": "2.1.5",
     "cypress": "16.4.0",
-    "html-validate": "11.23.0",
+    "html-validate": "11.24.0",
     "istanbul-lib-coverage": "3.2.2",
     "istanbul-lib-instrument": "6.0.3",
     "istanbul-lib-report": "3.0.1",
