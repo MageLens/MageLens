@@ -184,12 +184,17 @@ function writeAttribution(database, directory, run, xml) {
 
 const coverageTables = ['manifest', 'records', 'hits', 'attempts', 'attempt_hits', 'unattributed_hits'];
 
-function mergeInto(target, source) {
+function mergeInto(target, source, runId) {
     const database = new DatabaseSync(target);
     try {
         database.exec('PRAGMA busy_timeout = 10000');
         database.prepare('ATTACH DATABASE ? AS coverage').run(source);
         database.exec('BEGIN IMMEDIATE');
+        // Check after taking the write lock so a writer still initializing can commit first.
+        const missingSchema = database.prepare(`SELECT type, name, sql FROM coverage.sqlite_schema
+            EXCEPT SELECT type, name, sql FROM main.sqlite_schema LIMIT 1`).get();
+        if (missingSchema || !database.prepare("SELECT 1 FROM main.manifest WHERE collector = 'measurements' AND run_id = ? AND schema_version = ?")
+            .get(runId, schemaVersion)) return false;
         // A writer that lost its input marks the collectors not_collected; the coverage rows replace them.
         for (const table of coverageTables) database.exec(`INSERT ${table === 'manifest' ? 'OR REPLACE ' : ''}INTO main.${table} SELECT * FROM coverage.${table}`);
         for (const table of coverageTables.filter(table => table !== 'manifest')) {
@@ -198,8 +203,21 @@ function mergeInto(target, source) {
         }
         database.exec('COMMIT');
         database.exec('DETACH DATABASE coverage');
+        return true;
     } finally {
         if (database.isOpen) database.close();
+    }
+}
+
+function publishDatabase(directory, source, target) {
+    // Stage on the destination filesystem so readers holding the old file keep their own handle.
+    const staging = fs.mkdtempSync(path.join(directory, '.report-'));
+    try {
+        const staged = path.join(staging, 'report.sqlite');
+        fs.copyFileSync(source, staged);
+        fs.renameSync(staged, target);
+    } finally {
+        fs.rmSync(staging, {recursive: true, force: true});
     }
 }
 
@@ -263,10 +281,11 @@ function writeDatabase({directory = 'coverage', root = '.', measured = false, ru
         }
         database.close();
         const target = path.join(directory, 'report.sqlite');
-        // With --measure the file already holds the measurements and bin/measure.cjs keeps it open:
-        // copying over it would truncate a live database, so the coverage rows are added to it.
-        if (measured && fs.existsSync(target)) mergeInto(target, temporary);
-        else fs.copyFileSync(temporary, target);
+        const hasMeasurementFile = measured && fs.existsSync(target);
+        if (!hasMeasurementFile || !mergeInto(target, temporary, run.id)) {
+            if (hasMeasurementFile) console.warn('Measurement database initialization is incomplete. Writing coverage without measurements.');
+            publishDatabase(directory, temporary, target);
+        }
     } finally {
         if (database.isOpen) database.close();
         fs.rmSync(workspace, {recursive: true, force: true});

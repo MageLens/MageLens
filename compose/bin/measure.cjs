@@ -16,12 +16,14 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const readline = require('node:readline');
+const {execFileSync} = require('node:child_process');
 const {DatabaseSync} = require('node:sqlite');
 const {commitSha, schemaVersion, collectors} = require('./report-database.cjs');
 
 const scope = 'Durations and outcomes of the run stages, the environment and the size of the collected data (tables measurement_environment, measurement_stages, measurement_sizes).';
 
-function bytes(target) {
+function bytes(target, excluded) {
+    if (excluded?.has(target)) return null;
     let stat;
     try {
         stat = fs.lstatSync(target);
@@ -30,14 +32,15 @@ function bytes(target) {
         throw error;
     }
     if (!stat.isDirectory()) return stat.size;
-    return fs.readdirSync(target).reduce((total, name) => total + (bytes(path.join(target, name)) ?? 0), 0);
+    return fs.readdirSync(target).reduce((total, name) => total + (bytes(path.join(target, name), excluded) ?? 0), 0);
 }
 
 function pins(root) {
     const file = path.join(root, 'dependencies.yaml');
     if (!fs.existsSync(file)) return [];
-    return [...fs.readFileSync(file, 'utf8').matchAll(/^([A-Z][A-Z0-9_]*): "([^"]*)"$/gm)]
-        .filter(([, name]) => !name.endsWith('_SHA256'));
+    const output = execFileSync('bash', ['-c', 'source "$1" && load_dependencies "$2" --print-pins',
+        'magelens-pins', path.join(__dirname, 'dependencies'), file], {encoding: 'utf8'});
+    return output.trimEnd().split('\n').map(line => line.split('='));
 }
 
 function createMeasurer({directory = 'coverage', root = '.', environment = process.env, now = () => process.hrtime.bigint(), clock = () => new Date()} = {}) {
@@ -54,20 +57,26 @@ function createMeasurer({directory = 'coverage', root = '.', environment = proce
 
     function prepared() {
         run = JSON.parse(fs.readFileSync(path.join(directory, 'run.json'), 'utf8'));
+        const configuredPins = pins(root);
         if (fs.existsSync(file)) throw new Error(`${file} exists before the run wrote its measurements`);
         database = new DatabaseSync(file);
-        database.exec(fs.readFileSync(path.join(__dirname, 'report-schema.sql'), 'utf8'));
-        database.exec('PRAGMA busy_timeout = 10000');
-        database.exec('BEGIN');
-        manifest('measurements', 'in_progress', scope);
-        const addEnvironment = database.prepare('INSERT INTO measurement_environment VALUES (?, ?)');
-        for (const [name, value] of [
-            ['commit', commitSha(root)], ['platform', environment.MAGELENS_PLATFORM || null], ['theme', environment.MAGELENS_THEME || null],
-            ['runner', run.runner || null], ['container-architecture', os.arch()], ['container-cpus', String(os.availableParallelism())],
-            ['container-memory-bytes', String(os.totalmem())], ...pins(root).map(([, name, value]) => [name, value])
-        ]) addEnvironment.run(name, value);
-        for (const stage of stages.values()) write(stage);
-        database.exec('COMMIT');
+        try {
+            database.exec('PRAGMA busy_timeout = 10000; BEGIN IMMEDIATE');
+            database.exec(fs.readFileSync(path.join(__dirname, 'report-schema.sql'), 'utf8'));
+            manifest('measurements', 'in_progress', scope);
+            const addEnvironment = database.prepare('INSERT INTO measurement_environment VALUES (?, ?)');
+            for (const [name, value] of [
+                ['commit', commitSha(root)], ['platform', environment.MAGELENS_PLATFORM || null], ['theme', environment.MAGELENS_THEME || null],
+                ['runner', run.runner || null], ['container-architecture', os.arch()], ['container-cpus', String(os.availableParallelism())],
+                ['container-memory-bytes', String(os.totalmem())], ...configuredPins
+            ]) addEnvironment.run(name, value);
+            for (const stage of stages.values()) write(stage);
+            database.exec('COMMIT');
+        } catch (error) {
+            database.close();
+            database = null;
+            throw error;
+        }
     }
 
     function start(name) {
@@ -100,13 +109,25 @@ function createMeasurer({directory = 'coverage', root = '.', environment = proce
         database.exec('BEGIN');
         const addSize = database.prepare('INSERT INTO measurement_sizes VALUES (?, ?)');
         addSize.run('raw-collection', bytes(path.join(directory, 'raw')));
-        addSize.run('coverage', bytes(directory));
+        addSize.run('coverage', null);
         // Collectors the run never reached keep a row, so readers can tell missing data from uncovered code.
         for (const collector of collectors) {
             database.prepare("INSERT INTO manifest SELECT ?, schema_version, run_id, generated_at, commit_sha, 'not_collected', ?, '[]', '[]' FROM manifest WHERE collector = 'measurements' ON CONFLICT DO NOTHING")
                 .run(collector, 'Not collected: the run ended before its reports were generated.');
         }
         manifest('measurements', 'collected', scope);
+        // Count the pages that will be committed, including any allocated by the size row.
+        // The on-disk database size can still be stale, and the SQLite sidecars are transient.
+        const excluded = new Set(['', '-journal', '-wal', '-shm'].map(suffix => file + suffix));
+        const artifacts = bytes(directory, excluded);
+        const {page_size: pageSize} = database.prepare('PRAGMA page_size').get();
+        const countPages = database.prepare('PRAGMA page_count');
+        const updateSize = database.prepare("UPDATE measurement_sizes SET bytes = ? WHERE name = 'coverage'");
+        let pages;
+        do {
+            pages = countPages.get().page_count;
+            updateSize.run(artifacts + pages * pageSize);
+        } while (countPages.get().page_count !== pages);
         database.exec('COMMIT');
         database.close();
     }

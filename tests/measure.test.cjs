@@ -9,6 +9,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {DatabaseSync} = require('node:sqlite');
 const {spawn} = require('node:child_process');
+const {Worker} = require('node:worker_threads');
 const {projectFile} = require('./project-path.cjs');
 const {createMeasurer} = require(projectFile('bin/measure.cjs'));
 
@@ -71,21 +72,81 @@ test('a database left in the run directory is not reused', t => {
     assert.throws(() => run.send(['prepared']), /exists before the run wrote its measurements/);
 });
 
+test('preparation waits for a read-only transaction opened before the schema is created', t => {
+    const run = measured(t);
+    const file = path.join(run.root, 'coverage/report.sqlite');
+    const signal = new SharedArrayBuffer(4);
+    const state = new Int32Array(signal);
+    const reader = new Worker(`
+        const {DatabaseSync} = require('node:sqlite');
+        const {workerData: {file, signal}} = require('node:worker_threads');
+        const state = new Int32Array(signal);
+        Atomics.wait(state, 0, 0);
+        const database = new DatabaseSync(file, {readOnly: true});
+        database.exec('BEGIN; SELECT name FROM sqlite_schema');
+        Atomics.store(state, 0, 2);
+        Atomics.notify(state, 0);
+        Atomics.wait(state, 0, 2, 300);
+        database.close();
+    `, {eval: true, workerData: {file, signal}});
+    t.after(() => reader.terminate());
+    const exec = DatabaseSync.prototype.exec;
+    const first = t.mock.method(DatabaseSync.prototype, 'exec', function (sql) {
+        first.mock.restore();
+        Atomics.store(state, 0, 1);
+        Atomics.notify(state, 0);
+        assert.notEqual(Atomics.wait(state, 0, 1, 5000), 'timed-out');
+        assert.equal(Atomics.load(state, 0), 2);
+        return exec.call(this, sql);
+    });
+    run.send(['prepared', 'finish 0']);
+    assert.deepEqual(run.query("SELECT status FROM manifest WHERE collector = 'measurements'"), [{status: 'collected'}]);
+});
+
+test('failed initialization leaves no partial schema and releases its write transaction', t => {
+    const run = measured(t);
+    let started = false;
+    const measurer = createMeasurer({directory: path.join(run.root, 'coverage'), root: run.root, clock() {
+        if (started) throw new Error('test initialization failure');
+        started = true;
+        return new Date();
+    }});
+    assert.throws(() => measurer.handle('prepared'), /test initialization failure/);
+    assert.deepEqual(run.query('SELECT name FROM sqlite_schema'), []);
+    const replacement = new DatabaseSync(path.join(run.root, 'coverage/report.sqlite'));
+    try {
+        replacement.exec('BEGIN IMMEDIATE; ROLLBACK');
+    } finally {
+        replacement.close();
+    }
+});
+
 test('the environment holds the selection, container resources and pins, with unknown values as NULL', t => {
+    const pins = fs.readFileSync(projectFile('dependencies.yaml'), 'utf8')
+        .replace(/^PCOV_VERSION:.*$/m, "PCOV_VERSION: \t '2.1.4' # supported comment")
+        .replace(/^HTML_VALIDATE_VERSION:.*$/m, 'HTML_VALIDATE_VERSION:   "11.24.0" # another comment')
+        .replaceAll('\n', '\r\n');
     const run = measured(t, {environment: {MAGELENS_PLATFORM: 'mageos', MAGELENS_THEME: ''},
-        pins: '# Pins\nMAGEOS_VERSION: "4.0.0"\nPCOV_VERSION: "2.1.3"\nMAGERUN_SHA256: "abc"\n'});
+        pins});
     run.send(['prepared', 'finish 0']);
     const environment = Object.fromEntries(run.query('SELECT name, value FROM measurement_environment').map(row => [row.name, row.value]));
-    assert.deepEqual(environment, {commit: null, platform: 'mageos', theme: null, runner: 'playwright', 'container-architecture': os.arch(),
-        'container-cpus': String(os.availableParallelism()), 'container-memory-bytes': String(os.totalmem()), MAGEOS_VERSION: '4.0.0', PCOV_VERSION: '2.1.3'});
+    assert.deepEqual(Object.fromEntries(Object.entries(environment).filter(([name]) => /^[a-z]/.test(name))), {
+        commit: null, platform: 'mageos', theme: null, runner: 'playwright', 'container-architecture': os.arch(),
+        'container-cpus': String(os.availableParallelism()), 'container-memory-bytes': String(os.totalmem())});
+    assert.equal(environment.PCOV_VERSION, '2.1.4');
+    assert.equal(environment.HTML_VALIDATE_VERSION, '11.24.0');
+    assert.ok(Object.keys(environment).every(name => !name.endsWith('_SHA256')));
 });
 
 test('sizes are measured at the end of the run and missing data is NULL, not 0', t => {
     const run = measured(t);
+    const directory = path.join(run.root, 'coverage');
+    fs.writeFileSync(path.join(directory, 'index.html'), '<html>coverage</html>');
     run.send(['prepared', 'finish 0']);
     const sizes = Object.fromEntries(run.query('SELECT name, bytes FROM measurement_sizes').map(row => [row.name, row.bytes]));
     assert.equal(sizes['raw-collection'], 10);
-    assert.ok(sizes.coverage > 10);
+    assert.equal(sizes.coverage, 10 + ['report.sqlite', 'run.json', 'index.html']
+        .reduce((total, file) => total + fs.statSync(path.join(directory, file)).size, 0));
     const empty = measured(t);
     fs.rmSync(path.join(empty.root, 'coverage/raw'), {recursive: true});
     empty.send(['prepared', 'finish 0']);

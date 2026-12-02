@@ -693,6 +693,31 @@ test('coverage replaces the not_collected rows of a writer that lost its input b
         ['collected', 'collected', 'collected', 'collected', 'not_collected', 'collected']);
 });
 
+test('finalization recovers from empty and partially initialized measurement databases', t => {
+    const plain = reports(t, 1);
+    const plainResult = plain.run(['--include-machine-report']);
+    assert.equal(plainResult.status, 0, plainResult.stderr);
+    const expected = database(t, plain);
+    for (const partial of [false, true]) {
+        const fixture = reports(t, 1);
+        const file = `${fixture.root}/coverage/report.sqlite`;
+        const connection = new DatabaseSync(file);
+        if (partial) connection.exec('CREATE TABLE manifest (collector TEXT)');
+        connection.close();
+        const reader = new DatabaseSync(file, {readOnly: true});
+        t.after(() => reader.close());
+        reader.exec('BEGIN; SELECT name FROM sqlite_schema');
+        const result = fixture.run(['--include-machine-report', '--measure']);
+        assert.equal(result.status, 0, result.stderr);
+        assert.match(result.stderr, /Writing coverage without measurements/);
+        const query = database(t, fixture);
+        const manifest = 'SELECT collector, status, run_id FROM manifest ORDER BY collector';
+        assert.deepEqual(query(manifest), expected(manifest));
+        assert.deepEqual(query('SELECT * FROM metric_totals'), expected('SELECT * FROM metric_totals'));
+        assert.ok(fs.existsSync(`${fixture.root}/coverage/index.html`));
+    }
+});
+
 test('a template export without observation records is an inventory, not a measurement', t => {
     const fixture = reports(t, 0);
     const file = `${fixture.root}/coverage/templates/coverage-summary.json`;
