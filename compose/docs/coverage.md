@@ -10,6 +10,16 @@ Run `./bin/run-coverage` from the installed project root, then open the report U
 
 The local report uses the configured default storefront URL, including its protocol, port and base path where routing supports it. Each new run removes the previous report link until collection, report validation and cleanup succeed. Existing installations must rerun installation with their saved platform, theme and runner flags to enable the report mount and web-server configuration.
 
+## Coverage report views
+
+Open `coverage/index.html` and use the switches at the top to choose a full-page view.
+
+- **By language** counts the measured lines in each linked directory tree. JavaScript includes whole files and inline scripts. Templates count HTML/PHTML binding and expression lines. Each language page links to its native collector report with the collector’s own metrics. The **Reports** table lists HTML validation when a test requests it.
+- **By directory** includes all collectors. A line with PHP, inline JavaScript, or template expression coverage counts once. Any observed hit covers the line. Measurement limitations are shown beside the affected files.
+- **By test** uses the same directory and source pages for each browser or CLI test attempt, including retries. Source highlights reflect that attempt's own attributed hits. Shared or unattributed activity has its own view.
+
+Directory pages collapse folders with a single child into one link. Search beneath the current directory, sort its rows, or open a file to see coverage highlighted across the original source. Copy the published report bundle to browse it offline.
+
 ## Coverage scope
 
 Coverage includes supported files in:
@@ -235,7 +245,7 @@ The result may include `warmupPaths`, an array of HTML page paths such as `["/ad
 
 ## Reports and artifacts
 
-Detailed HTML reports live in `coverage/php/`, `coverage/js/`, `coverage/templates/`, and `coverage/xml/`. `coverage/summary.json` records the run ID, generation time, and displayed metrics. With `--include-machine-report`, [`coverage/report.sqlite`](#coverage-database) holds the results of all collectors as one queryable database.
+Detailed HTML reports live in `coverage/php/`, `coverage/js/`, `coverage/templates/`, and `coverage/xml/`. `coverage/summary.json` records the schema version, run ID, generation time and displayed metrics. With `--include-machine-report`, [`coverage/report.sqlite`](#coverage-database) holds the results of all collectors as one queryable database.
 
 For collection details, inspect PHP records and their XML observations under `coverage/raw/php/<run-id>/`, browser XML evidence under `coverage/raw/xml-browser/<run-id>/`, template observations under `coverage/raw/templates/`, and JavaScript counters in `.nyc_output/out.json`. Each run creates fresh execution records.
 

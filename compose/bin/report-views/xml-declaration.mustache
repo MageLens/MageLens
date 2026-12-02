@@ -1,0 +1,8 @@
+{{#binding}}<a href="{{href}}"><code>{{type}}</code></a>{{#parameter}} · <code>{{parameter}}</code>{{/parameter}}{{#replacement}} → <code>{{replacement}}</code>{{/replacement}}{{#lifetime}} · {{lifetime}}{{/lifetime}}<small>{{note}}</small>{{/binding}}
+{{#areas}}<ul class="preference-areas">{{#entries}}<li class="{{state}}"><strong>{{label}}</strong>
+{{#effective}}<small>Effective type <code>{{effective}}</code></small>{{/effective}}
+{{#requests}}<details><summary>{{title}}</summary>{{#types}}<small><code>{{.}}</code></small>{{/types}}</details>{{/requests}}
+{{#replacement}}<small>Effective binding to <code>{{replacement}}</code></small>{{/replacement}}
+{{#origin}}<small>{{label}} {{#href}}<a href="{{href}}">{{text}}</a>{{/href}}{{^href}}{{text}}{{/href}}</small>{{/origin}}
+{{#reason}}<small>{{reason}}</small>{{/reason}}</li>{{/entries}}</ul>{{/areas}}
+{{#notes}}<small>{{.}}</small>{{/notes}}

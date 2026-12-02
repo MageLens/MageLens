@@ -32,11 +32,23 @@ function syncDependencies(root, env = process.env, execute = execFileSync) {
             throw new Error(`Missing or invalid configured version for ${name}`);
         }
     }
+    const coreVersion = env.CORE_VERSION;
+    if (!/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(coreVersion || '')) {
+        throw new Error('Missing or invalid configured Core version');
+    }
+    const core = '@magelens/core';
+    requested[core] = 'https://codeload.github.com/MageLens/Core/tar.gz/refs/tags/v' + coreVersion;
     const localPackage = env.TEMPLATE_COVERAGE_PACKAGE;
     if (localPackage && localPackage !== '.runtime/template-coverage.tgz') throw new Error('Unexpected local template package path');
     const library = '@magelens/magento-template-coverage';
     const integrity = localPackage ? 'sha512-' + createHash('sha512').update(fs.readFileSync(path.join(root, localPackage))).digest('base64') : null;
     if (localPackage) requested[library] = `file:${localPackage}`;
+    const matchesPackage = (lock, name, version) => {
+        const resolved = lock?.packages?.[`node_modules/${name}`];
+        if (name === core) return resolved?.resolved === version && resolved.version === coreVersion && Boolean(resolved.integrity);
+        if (name === library && localPackage) return resolved?.integrity === integrity;
+        return resolved?.version === version;
+    };
     const manifestPath = path.join(root, 'package.json');
     const lockPath = path.join(root, 'package-lock.json');
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
@@ -44,8 +56,7 @@ function syncDependencies(root, env = process.env, execute = execFileSync) {
     const matches = excluded.every(name => !manifest.devDependencies?.[name] && !manifest.dependencies?.[name] && !lock?.packages?.[`node_modules/${name}`]) && Object.entries(requested).every(([name, version]) =>
         manifest.devDependencies?.[name] === version &&
         lock?.packages?.['']?.devDependencies?.[name] === version &&
-        (localPackage && name === library ? lock?.packages?.[`node_modules/${name}`]?.integrity === integrity
-            : lock?.packages?.[`node_modules/${name}`]?.version === version));
+        matchesPackage(lock, name, version));
     if (matches) return false;
 
     const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-dependencies-'));
@@ -65,10 +76,7 @@ function syncDependencies(root, env = process.env, execute = execFileSync) {
             {cwd: temporary, stdio: 'inherit'});
         const resolved = JSON.parse(fs.readFileSync(path.join(temporary, 'package-lock.json'), 'utf8'));
         for (const [name, version] of Object.entries(requested)) {
-            const matchesVersion = localPackage && name === library
-                ? resolved.packages?.[`node_modules/${name}`]?.integrity === integrity
-                : resolved.packages?.[`node_modules/${name}`]?.version === version;
-            if (!matchesVersion ||
+            if (!matchesPackage(resolved, name, version) ||
                 resolved.packages?.['']?.devDependencies?.[name] !== version) {
                 throw new Error(`npm did not resolve the configured ${name} ${version}`);
             }

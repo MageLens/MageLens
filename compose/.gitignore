@@ -24,6 +24,7 @@
 !/bin/badges.cjs
 !/bin/browser-navigation.cjs
 !/bin/cli-relay
+!/bin/combined-report/
 !/bin/common
 !/bin/compose-project
 !/bin/dependencies
@@ -50,6 +51,7 @@
 !/bin/report-schema.sql
 !/bin/report-schema.sql.license
 !/bin/report-index.cjs
+!/bin/report-views/
 !/bin/report-xml.cjs
 !/bin/run-browser.cjs
 !/bin/run-cli.cjs
