@@ -97,6 +97,16 @@ test('an older installation without dotenv keeps the original default project', 
     assert.ok(!fs.existsSync(path.join(root, '.env')));
 });
 
+test('new paths and time-only differences listed by openrsync are no conflict', t => {
+    const {root, write, run} = checkout(t);
+    // macOS openrsync reports these with --dry-run --existing, where GNU rsync prints nothing.
+    const rsync = execFileSync('sh', ['-c', 'command -v rsync'], {encoding: 'utf8'}).trim();
+    write('commands/rsync', `#!/bin/sh\n"${rsync}" "$@" || exit\ncase " $* " in *" --dry-run "*) printf 'cd+++++++ coverage/\\ncL+++++++ src/pub/media/link -> fixture\\n.f..T.... .env\\n' ;; esac\n`, 0o755);
+    const result = run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(fs.readFileSync(path.join(root, 'compose/coverage/index.html'), 'utf8'), 'previous report');
+});
+
 test('refuse old containers, active workflows and conflicting paths before copying', t => {
     const {root, read, write, run} = checkout(t);
     const busy = run({TEST_CONTAINERS: 'abc123 ' + root});
