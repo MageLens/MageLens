@@ -13,6 +13,7 @@ const {spawnSync} = require('node:child_process');
 const {DatabaseSync} = require('node:sqlite');
 const {createManifest, merge} = require('@magelens/magento-template-coverage');
 const {writeXmlJson} = require(projectFile('bin/xml-report/json.cjs'));
+const {createMeasurer} = require(projectFile('bin/measure.cjs'));
 
 function reports(t, covered, runner = 'cypress') {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-finalize-'));
@@ -662,6 +663,61 @@ test('the manifest table tells collected data from data that is not collected', 
     assert.deepEqual(query("SELECT COUNT(*) AS records FROM records WHERE file_path LIKE '%image.phtml'"), [{records: 0}], 'Unsupported templates have no records');
 });
 
+test('measurements written during the run stay when finalization adds the coverage to the open database', t => {
+    const plain = reports(t, 1);
+    assert.equal(plain.run(['--include-machine-report']).status, 0);
+    const expected = database(t, plain);
+    const fixture = reports(t, 1);
+    const measurer = createMeasurer({directory: `${fixture.root}/coverage`, root: fixture.root, environment: {}});
+    for (const event of ['start preparation', 'prepared', 'end preparation', 'start finalize']) measurer.handle(event);
+    // The writer keeps its connection open while finalization runs in another process.
+    const result = fixture.run(['--include-machine-report', '--measure']);
+    assert.equal(result.status, 0, result.stderr);
+    for (const event of ['end finalize', 'finish 0']) measurer.handle(event);
+    const query = database(t, fixture);
+    assert.deepEqual(query('SELECT collector, status FROM manifest ORDER BY collector'), [{collector: 'js', status: 'collected'}, {collector: 'measurements', status: 'collected'},
+        {collector: 'php', status: 'collected'}, {collector: 'template', status: 'collected'}, {collector: 'test-attribution', status: 'not_collected'}, {collector: 'xml', status: 'collected'}]);
+    assert.deepEqual(query('SELECT stage, outcome FROM measurement_stages ORDER BY sequence'), [{stage: 'run', outcome: 'passed'}, {stage: 'preparation', outcome: 'passed'}, {stage: 'finalize', outcome: 'passed'}]);
+    for (const view of ['metric_totals', 'file_totals', 'module_totals']) assert.deepEqual(query(`SELECT * FROM ${view}`), expected(`SELECT * FROM ${view}`), view);
+    assert.deepEqual(query('SELECT COUNT(*) AS records FROM records'), expected('SELECT COUNT(*) AS records FROM records'));
+});
+
+test('coverage replaces the not_collected rows of a writer that lost its input before finalization', t => {
+    const fixture = reports(t, 1);
+    const measurer = createMeasurer({directory: `${fixture.root}/coverage`, root: fixture.root, environment: {}});
+    for (const event of ['start preparation', 'prepared', 'end preparation']) measurer.handle(event);
+    measurer.finish();
+    const result = fixture.run(['--include-machine-report', '--measure']);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(database(t, fixture)('SELECT collector, status FROM manifest ORDER BY collector').map(row => row.status),
+        ['collected', 'collected', 'collected', 'collected', 'not_collected', 'collected']);
+});
+
+test('finalization recovers from empty and partially initialized measurement databases', t => {
+    const plain = reports(t, 1);
+    const plainResult = plain.run(['--include-machine-report']);
+    assert.equal(plainResult.status, 0, plainResult.stderr);
+    const expected = database(t, plain);
+    for (const partial of [false, true]) {
+        const fixture = reports(t, 1);
+        const file = `${fixture.root}/coverage/report.sqlite`;
+        const connection = new DatabaseSync(file);
+        if (partial) connection.exec('CREATE TABLE manifest (collector TEXT)');
+        connection.close();
+        const reader = new DatabaseSync(file, {readOnly: true});
+        t.after(() => reader.close());
+        reader.exec('BEGIN; SELECT name FROM sqlite_schema');
+        const result = fixture.run(['--include-machine-report', '--measure']);
+        assert.equal(result.status, 0, result.stderr);
+        assert.match(result.stderr, /Writing coverage without measurements/);
+        const query = database(t, fixture);
+        const manifest = 'SELECT collector, status, run_id FROM manifest ORDER BY collector';
+        assert.deepEqual(query(manifest), expected(manifest));
+        assert.deepEqual(query('SELECT * FROM metric_totals'), expected('SELECT * FROM metric_totals'));
+        assert.ok(fs.existsSync(`${fixture.root}/coverage/index.html`));
+    }
+});
+
 test('a template export without observation records is an inventory, not a measurement', t => {
     const fixture = reports(t, 0);
     const file = `${fixture.root}/coverage/templates/coverage-summary.json`;
@@ -825,6 +881,9 @@ test('the published schema matches the database and pins version 1', t => {
         record_attempts: ['source_type', 'metric', 'module_name', 'file_path', 'start_line', 'end_line', 'record_type', 'record_key',
             'attempt_key', 'runner', 'spec', 'test_name', 'retry', 'outcome', 'hit_count'],
         unattributed_hits: ['record_id', 'hit_count'],
+        measurement_environment: ['name', 'value'],
+        measurement_sizes: ['name', 'bytes'],
+        measurement_stages: ['stage', 'sequence', 'started_at', 'duration_ms', 'outcome'],
         uncovered_records: ['source_type', 'metric', 'module_name', 'file_path', 'start_line', 'end_line', 'record_type', 'record_key']});
     assert.deepEqual(query("SELECT name FROM sqlite_schema WHERE type = 'index' AND name NOT LIKE 'sqlite_%' ORDER BY name").map(row => row.name),
         ['attempt_hits_by_record', 'records_by_module']);

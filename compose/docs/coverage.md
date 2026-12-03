@@ -60,6 +60,7 @@ Optional flags can be combined:
 | --- | --- |
 | `--update-readme` | Update the README badge section for this run |
 | `--include-machine-report` | Also write the [coverage database](#coverage-database) for CI, scripts and AI-assisted analysis |
+| `--measure` | Also record [run measurements](#run-measurements) in that database; requires `--include-machine-report` |
 
 Installation merges [docker/php/env.php.sample](../docker/php/env.php.sample) into `src/app/etc/env.php`, preserving credentials, theme selections and unrelated settings. The fragment enables developer mode, disables full-page/block output caching and HTML/PHTML, JavaScript and CSS minification, and sets local URLs and Admin defaults. These settings also apply at website and store scope. HTML assets pass through unchanged; PHTML executes directly. CSS/LESS compilation remains available for themes. Edit the fragment and rerun installation to change these defaults.
 
@@ -318,7 +319,7 @@ Custom routers, no-route fallbacks, SOAP, asynchronous and bulk REST, GraphQL an
 
 | Table or view | Contents |
 | --- | --- |
-| `manifest` | One row per collector: `php`, `js`, `template` and `xml`, named as in `records.source_type`, and `test-attribution`. `status` is `collected`, `not_collected` or `inventory_only`; `scope` says what is measured; `limitations` is a JSON array of `{id, count, description}` for what could not be measured; `export_paths` is a JSON array of the detailed exports. Every row repeats `schema_version`, `run_id`, `generated_at` and `commit_sha` (`NULL` when it cannot be read from the checkout). |
+| `manifest` | One row per collector: `php`, `js`, `template` and `xml`, named as in `records.source_type`, and `test-attribution`. `measurements` has a row when the run used [`--measure`](#run-measurements). `status` is `collected`, `not_collected`, `inventory_only` or `in_progress`; `scope` says what is measured; `limitations` is a JSON array of `{id, count, description}` for what could not be measured; `export_paths` is a JSON array of the detailed exports. Every row repeats `schema_version`, `run_id`, `generated_at` and `commit_sha` (`NULL` when it cannot be read from the checkout). |
 | `records` | One eligible unit per row: `record_type`, `source_type`, `metric`, `record_key`, `file_path`, `module_name`, `start_line`, `end_line`. Uncovered units are included; unmeasurable code has no row. |
 | `hits` | Positive observations only, by `record_id`. `hit_count` is the number of observations the collector counted: executions of a statement, function or branch, the sum over the units of a template or XML line, or the observations of a template in a document. It is `NULL` where the collector records only that the unit ran (PHP lines). |
 | `attempts` | One row per test attempt from [`coverage/attribution/`](#per-test-attribution): `attempt_key` (the recorded attempt ID), `runner`, `spec`, `title_path` (JSON), `test_name`, `retry`, `project`, `started_at`, `finished_at`, `outcome`. Empty while `test-attribution` is `not_collected`. |
@@ -326,6 +327,7 @@ Custom routers, no-route fallbacks, SOAP, asynchronous and bulk REST, GraphQL an
 | `record_attempts` | View joining records, attempts and their hits, for questions such as which tests ran a file. |
 | `metric_totals`, `module_totals`, `file_totals` | Views with `total`, `covered` and `percent` per metric for the run, a module or a file, summed from counts. `percent` has two decimals and matches the source's report: JavaScript truncates as Istanbul does, PHP and templates round, XML is formatted as the XML report shows it. |
 | `uncovered_records` | View of eligible units without a hit. |
+| `measurement_environment`, `measurement_stages`, `measurement_sizes` | [Run measurements](#run-measurements), only with `--measure`. |
 
 `file_path` is relative to the Magento root (`src/`). `module_name` is the name registered in the module's `etc/module.xml` for `app/code`, `design/<area>/<Vendor>/<theme>` for local themes and `vendor/<vendor>/<package>` for opted-in packages.
 
@@ -350,6 +352,22 @@ sqlite3 -readonly coverage/report.sqlite "SELECT start_line FROM uncovered_recor
 ```
 
 The [coverage-database skill](../.agents/skills/coverage-database/SKILL.md) gives coding agents the access rules and more example queries.
+
+### Run measurements
+
+`./bin/run-coverage --include-machine-report --measure` also records how the run itself went, in the same `coverage/report.sqlite`. `--measure` without `--include-machine-report` stops before the run starts: there is no separate measurement file. One process in the runner container writes the measurements while the run goes on. It creates the database once `bin/prepare.cjs` has started a fresh run, so a failure before that records nothing; afterwards the database keeps what was measured when a later stage fails or the run is interrupted. In such a run the `measurements` collector is `in_progress` until the run ends; coverage collectors the run did not reach are then marked `not_collected`. If the writer cannot start, the run continues without measurements and says so.
+
+| Table | Contents |
+| --- | --- |
+| `measurement_stages` | One row per stage in the order it started. `run` spans the whole run up to the generated reports and the cleanup that follows, without publication, and fails when the run fails, also in steps outside the other stages. Then `preparation`, `warm-up`, `browser-suite`, `cli-suite`, `php-report`, `xml-check`, `browser-report`, `xml-report`, `attribution-report`, `finalize`. `duration_ms` comes from a monotonic clock, `started_at` is wall time for reading only. `outcome` is `passed`, `failed`, `interrupted`, or `running` while the stage runs. A stage still running when the run fails or is interrupted ends before the cleanup, which counts only in `run`. Stages after a failure have no row. |
+| `measurement_environment` | `name`/`value` pairs: `commit`, `platform`, `theme`, `runner`, the architecture, CPUs and memory the runner container sees (`container-architecture`, `container-cpus`, `container-memory-bytes`) and the version pins of `dependencies.yaml`. |
+| `measurement_sizes` | Bytes of `coverage/raw` (`raw-collection`) and of `coverage/` before web publication (`coverage`), excluding transient SQLite files. |
+
+A value that could not be measured is `NULL`, never 0. Request URIs, bodies, credentials and other environment variable values are not recorded. With `--measure` the four report steps run as separate runner commands so that each has its own stage; without it the run is unchanged.
+
+```bash
+sqlite3 -readonly coverage/report.sqlite "SELECT stage, outcome, ROUND(duration_ms / 1000, 1) AS seconds FROM measurement_stages ORDER BY sequence"
+```
 
 ## Use an existing Playwright fixture
 
