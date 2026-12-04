@@ -53,6 +53,18 @@ test('source archives install a standalone project without maintainer files', t 
     fs.cpSync(installed, relocated, {recursive: true});
     for (const kind of kinds) assert.equal(inputs(installed, kind), inputs(relocated, kind), `Portable image inputs: ${kind}`);
     assert.deepEqual(fs.readdirSync(installed).filter(file => ['tests', '.github', 'bootstrap.sh', 'compose'].includes(file)), []);
+
+    const installedTests = path.join(relocated, 'tests');
+    fs.mkdirSync(installedTests);
+    for (const file of ['dependencies.test.cjs', 'project-path.cjs', 'verify-e2e.cjs']) {
+        fs.copyFileSync(path.join(__dirname, file), path.join(installedTests, file));
+    }
+    const env = {...process.env};
+    delete env.NODE_TEST_CONTEXT;
+    const checks = execFileSync(process.execPath, [
+        '--test', '--test-reporter=tap', '--test-name-pattern=^contributor checks accept', 'tests/dependencies.test.cjs'
+    ], {cwd: relocated, encoding: 'utf8', env});
+    assert.match(checks, /^# pass 2$/m);
 });
 
 test('test helpers resolve both contributor and standalone installed project roots', t => {

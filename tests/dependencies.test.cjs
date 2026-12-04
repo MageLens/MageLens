@@ -157,29 +157,30 @@ test('E2E verifies installed versions and the identities of pinned tarballs and 
 for (const runner of ['cypress', 'playwright']) {
     test(`contributor checks accept a synchronized ${runner} runtime and reject stale shared pins`, t => {
         const directory = workspace(t);
-        const createContext = (name, selectedRunner) => {
+        const pins = Object.fromEntries(Object.keys(browserPackages).map(key => [key, configured(key)]));
+        const fixture = {
+            name: 'dependency-context-fixture',
+            version: '1.0.0',
+            devDependencies: Object.fromEntries(Object.entries(browserPackages).map(([key, name]) => [name, manifestPin(key, pins[key])]))
+        };
+        const writeLock = (context, {version, devDependencies}) => {
+            fs.writeFileSync(path.join(context, 'package-lock.json'), JSON.stringify({version, lockfileVersion: 3, packages: {
+                '': {version, devDependencies},
+                ...Object.fromEntries(Object.entries(devDependencies).map(([name, pin]) => ['node_modules/' + name, lockedPin(pin)]))
+            }}));
+        };
+        const createContext = name => {
             const context = path.join(directory, name);
             fs.mkdirSync(context);
-            const source = selectedRunner ? root : path.resolve(__dirname, '..');
-            for (const file of ['package.json', 'package-lock.json']) fs.copyFileSync(path.join(source, file), path.join(context, file));
-            if (!selectedRunner) return context;
-            const pins = Object.fromEntries([...yaml.matchAll(/^(\w+): "([^"]+)"$/gm)].map(m => [m[1], m[2]]));
-            syncDependencies(context, {...pins, MAGELENS_RUNNER: selectedRunner}, (command, args, {cwd}) => {
-                const manifest = JSON.parse(fs.readFileSync(path.join(cwd, 'package.json')));
-                const original = JSON.parse(fs.readFileSync(path.join(cwd, 'package-lock.json')));
-                fs.writeFileSync(path.join(cwd, 'package-lock.json'), JSON.stringify({version: manifest.version, lockfileVersion: 3, packages: {
-                    '': {version: manifest.version, devDependencies: manifest.devDependencies},
-                    ...Object.fromEntries(Object.entries(manifest.devDependencies).map(([name, version]) => {
-                        const key = `node_modules/${name}`;
-                        const prior = original.packages[key];
-                        return [key, prior?.version === version || prior?.resolved === version ? prior : lockedPin(version)];
-                    }))
-                }}));
-            });
+            fs.writeFileSync(path.join(context, 'package.json'), JSON.stringify(fixture));
+            writeLock(context, fixture);
             return context;
         };
         const contributor = createContext('contributor');
-        const runtime = createContext('runtime', runner);
+        const runtime = createContext('runtime');
+        syncDependencies(runtime, {...pins, MAGELENS_RUNNER: runner}, (_command, _args, {cwd}) => {
+            writeLock(cwd, JSON.parse(fs.readFileSync(path.join(cwd, 'package.json'))));
+        });
         checkContributorDependencies(contributor, runtime, runner);
         assert.throws(() => checkDependencyContext(runtime, runner === 'cypress' ? 'playwright' : 'cypress'));
         const manifestFile = path.join(runtime, 'package.json');

@@ -29,7 +29,7 @@ remove_preview_demo_hook() {
 install_demo() {
     # Use the last free development release and a reviewed SampleTests commit.
     local blog_sha=82c1e1dc5421f7f65aa59c757d6f1e512cdbc439
-    local samples_sha=ac3c075b6f495d0af591710aec6716cdacfc8eb3
+    local samples_sha=5e5eef2929805f3eaa52e85e58bd501d5ab00e36
     local stage=.runtime/demo-stage module=src/app/code/Magefan/Blog engine directory
     local marker="$module/.magelens-demo"
     if [[ -L src/app/code/Magefan || -L "$module" || -d src/vendor/magefan/module-blog ]]; then
