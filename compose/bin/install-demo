@@ -16,7 +16,7 @@ apply_demo_blog_patch() (
 install_demo() {
     # Use the last free development release and a reviewed SampleTests commit.
     local blog_sha=82c1e1dc5421f7f65aa59c757d6f1e512cdbc439
-    local samples_sha=e8fcd81f56e5696ccb59a296296a610cba199261
+    local samples_sha=23e9e20fe9d26795f40f6b2e21bf64dc43a01fd3
     local stage=.runtime/demo-stage module=src/app/code/Magefan/Blog engine installed directory
     local marker="$module/.magelens-demo"
     if [[ -L src/app/code/Magefan || -L "$module" || -d src/vendor/magefan/module-blog ]]; then
