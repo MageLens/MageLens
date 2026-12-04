@@ -165,6 +165,22 @@ test('Cypress runs the configured custom spec while excluding the installed samp
     assert.doesNotMatch(result.calls, /\.runtime\/demo-fixtures\.json/);
 });
 
+test('Cypress negated specPattern skips the installed sample and needs no demo fixtures', t => {
+    const result = workflow(t, [], '', false, 'cypress', '6', directory => {
+        demoInstallation(directory, 'cypress');
+        fs.mkdirSync(path.join(directory, 'cypress/e2e'), {recursive: true});
+        fs.writeFileSync(path.join(directory, 'cypress/e2e/custom.cy.js'), '');
+        fs.appendFileSync(path.join(directory, 'cypress.config.cjs'),
+            "module.exports.e2e.specPattern = ['**/*.cy.js', '!**/Magefan/Blog/Test/Cypress/blog.cy.js'];\n");
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, '.runtime/browser-spec-selection.json'))), {
+        runner: 'cypress', specs: ['cypress/e2e/custom.cy.js']
+    });
+    assert.match(result.calls, /run-browser\.cjs --selection \.runtime\/browser-spec-selection\.json/);
+    assert.doesNotMatch(result.calls, /\.runtime\/demo-fixtures\.json/);
+});
+
 test('Cypress keeps the previous report when its config excludes every spec', t => {
     const result = workflow(t, ['--start'], '', false, 'cypress', '6', directory => {
         excludeCypressSample(directory);

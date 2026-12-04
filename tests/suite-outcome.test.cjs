@@ -36,7 +36,7 @@ function cypress(t, tests, args = []) {
         'cypress.config.cjs': 'module.exports = {e2e: {specPattern: "cypress/e2e/**/*.cy.js"}};',
         'node_modules/cypress/index.js': `module.exports = {run: async () => (${JSON.stringify(results)})};`,
         'docker/runner/cypress-source/provenance.cjs': 'module.exports = {verifyInstalled: () => null};'
-    }, args);
+    }, args, {NODE_PATH: path.dirname(path.dirname(require.resolve('globby/package.json')))});
 }
 
 const attempt = (title, state) => ({title: [title], state});

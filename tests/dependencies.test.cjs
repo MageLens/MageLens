@@ -21,7 +21,7 @@ const browserVersions = {
     ISTANBUL_LIB_REPORT_VERSION: '3.0.1',
     ISTANBUL_REPORTS_VERSION: '3.2.0',
     PLAYWRIGHT_VERSION: '1.64.1',
-    CYPRESS_VERSION: '16.2.0', TEMPLATE_COVERAGE_VERSION: '1.5.2',
+    CYPRESS_VERSION: '16.2.0', CYPRESS_GLOBBY_VERSION: '11.1.0', TEMPLATE_COVERAGE_VERSION: '1.5.2',
     CYPRESS_CODE_COVERAGE_VERSION: '4.1.0', ISTANBUL_LIB_COVERAGE_VERSION: '3.2.3',
     ISTANBUL_LIB_INSTRUMENT_VERSION: '6.0.4', NYC_VERSION: '18.0.1', HTML_VALIDATE_VERSION: '11.21.0',
     MUSTACHE_VERSION: '4.2.0', CORE_VERSION: '0.1.0-test.1'
@@ -30,7 +30,7 @@ const browserPackages = {
     ISTANBUL_LIB_REPORT_VERSION: 'istanbul-lib-report',
     ISTANBUL_REPORTS_VERSION: 'istanbul-reports',
     PLAYWRIGHT_VERSION: '@playwright/test',
-    CYPRESS_VERSION: 'cypress', TEMPLATE_COVERAGE_VERSION: '@magelens/magento-template-coverage',
+    CYPRESS_VERSION: 'cypress', CYPRESS_GLOBBY_VERSION: 'globby', TEMPLATE_COVERAGE_VERSION: '@magelens/magento-template-coverage',
     CYPRESS_CODE_COVERAGE_VERSION: '@cypress/code-coverage', ISTANBUL_LIB_COVERAGE_VERSION: 'istanbul-lib-coverage',
     ISTANBUL_LIB_INSTRUMENT_VERSION: 'istanbul-lib-instrument', NYC_VERSION: 'nyc', HTML_VALIDATE_VERSION: 'html-validate',
     MUSTACHE_VERSION: 'mustache', CORE_VERSION: '@magelens/core'
@@ -49,7 +49,7 @@ function checkDependencyContext(directory, runner) {
     const selected = Object.entries(browserPackages).filter(([key]) => {
         if (runner === 'contributor') return true;
         if (runner === 'cypress') return key !== 'PLAYWRIGHT_VERSION';
-        return !['CYPRESS_VERSION', 'CYPRESS_CODE_COVERAGE_VERSION'].includes(key);
+        return !['CYPRESS_VERSION', 'CYPRESS_CODE_COVERAGE_VERSION', 'CYPRESS_GLOBBY_VERSION'].includes(key);
     });
     assert.deepEqual(Object.keys(manifest.devDependencies).sort(), selected.map(([, name]) => name).sort());
     assert.deepEqual(lock.packages[''].devDependencies, manifest.devDependencies);
@@ -73,7 +73,7 @@ function checkDependencyContext(directory, runner) {
 function checkContributorDependencies(contributorRoot, runtimeRoot, runner) {
     const contributor = checkDependencyContext(contributorRoot, 'contributor');
     const runtime = checkDependencyContext(runtimeRoot, runner);
-    const runnerPackages = new Set(['cypress', '@cypress/code-coverage', '@playwright/test']);
+    const runnerPackages = new Set(['cypress', '@cypress/code-coverage', '@playwright/test', 'globby']);
     for (const [name, version] of Object.entries(contributor.manifest.devDependencies)) {
         if (runnerPackages.has(name)) continue;
         assert.equal(version, runtime.manifest.devDependencies[name], name);

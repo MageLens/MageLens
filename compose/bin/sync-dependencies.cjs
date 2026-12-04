@@ -14,9 +14,12 @@ const {createHash} = require('node:crypto');
 function syncDependencies(root, env = process.env, execute = execFileSync) {
     const runner = env.MAGELENS_RUNNER || 'cypress';
     if (!['cypress', 'playwright'].includes(runner)) throw new Error(`Unknown browser runner: ${runner}`);
-    const excluded = runner === 'cypress' ? ['@playwright/test', 'playwright', 'playwright-core'] : ['cypress', '@cypress/code-coverage'];
+    const excluded = runner === 'cypress' ? ['@playwright/test', 'playwright', 'playwright-core'] : ['cypress', '@cypress/code-coverage', 'globby'];
     const requested = {
-        ...(runner === 'cypress' ? {cypress: env.CYPRESS_VERSION, '@cypress/code-coverage': env.CYPRESS_CODE_COVERAGE_VERSION}
+        ...(runner === 'cypress' ? {
+            cypress: env.CYPRESS_VERSION, '@cypress/code-coverage': env.CYPRESS_CODE_COVERAGE_VERSION,
+            globby: env.CYPRESS_GLOBBY_VERSION
+        }
             : {'@playwright/test': env.PLAYWRIGHT_VERSION}),
         '@magelens/magento-template-coverage': env.TEMPLATE_COVERAGE_VERSION,
         'istanbul-lib-coverage': env.ISTANBUL_LIB_COVERAGE_VERSION,

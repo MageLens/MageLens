@@ -66,13 +66,22 @@ function specPatterns(runner = 'cypress') {
 }
 
 function cypressSpecFiles() {
+    // Cypress uses Globby for spec discovery, including ordered negated patterns.
+    const {sync: matchSpecs} = require('globby');
     const {e2e = {}} = require(path.resolve('cypress.config.cjs'));
+    const cwd = process.cwd();
+    const prefix = path.join(cwd, path.sep);
     const patterns = [].concat(e2e.specPattern ?? 'cypress/e2e/**/*.cy.{js,jsx,ts,tsx}');
     const excludes = [].concat(e2e.excludeSpecPattern ?? '*.hot-update.js');
-    if (!patterns.some(pattern => pattern.includes('node_modules'))) excludes.push('**/node_modules/**');
-    const specs = fs.globSync(patterns, {exclude: excludes})
-        .filter(file => fs.statSync(file).isFile())
-        .map(file => path.relative(process.cwd(), path.resolve(file)).split(path.sep).join('/'));
+    if (!cwd.includes('node_modules') && !patterns.some(pattern => pattern.includes('node_modules'))) {
+        excludes.push('**/node_modules/**');
+    }
+    const globs = patterns.map(pattern => {
+        const relative = pattern.startsWith(prefix) ? pattern.slice(prefix.length) : pattern;
+        return relative.split(path.sep).join('/');
+    });
+    const specs = matchSpecs(globs, {cwd, absolute: true, onlyFiles: true, ignore: excludes})
+        .map(file => path.relative(cwd, file).split(path.sep).join('/'));
     return [...new Set(specs)].sort();
 }
 
