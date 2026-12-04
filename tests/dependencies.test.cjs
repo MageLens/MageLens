@@ -46,7 +46,11 @@ function checkDependencyContext(directory, runner) {
     const lock = JSON.parse(fs.readFileSync(path.join(directory, 'package-lock.json')));
     assert.equal(lock.version, manifest.version, 'Release versions must match');
     assert.equal(lock.packages[''].version, manifest.version, 'Root package versions must match');
-    const selected = Object.entries(browserPackages).filter(([key]) => runner === 'cypress' ? key !== 'PLAYWRIGHT_VERSION' : !['CYPRESS_VERSION', 'CYPRESS_CODE_COVERAGE_VERSION'].includes(key));
+    const selected = Object.entries(browserPackages).filter(([key]) => {
+        if (runner === 'contributor') return true;
+        if (runner === 'cypress') return key !== 'PLAYWRIGHT_VERSION';
+        return !['CYPRESS_VERSION', 'CYPRESS_CODE_COVERAGE_VERSION'].includes(key);
+    });
     assert.deepEqual(Object.keys(manifest.devDependencies).sort(), selected.map(([, name]) => name).sort());
     assert.deepEqual(lock.packages[''].devDependencies, manifest.devDependencies);
     for (const [key, name] of selected) {
@@ -67,7 +71,7 @@ function checkDependencyContext(directory, runner) {
     return {manifest, lock};
 }
 function checkContributorDependencies(contributorRoot, runtimeRoot, runner) {
-    const contributor = checkDependencyContext(contributorRoot, 'cypress');
+    const contributor = checkDependencyContext(contributorRoot, 'contributor');
     const runtime = checkDependencyContext(runtimeRoot, runner);
     const runnerPackages = new Set(['cypress', '@cypress/code-coverage', '@playwright/test']);
     for (const [name, version] of Object.entries(contributor.manifest.devDependencies)) {

@@ -9,6 +9,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {test} = require('node:test');
 const {projectFile} = require('./project-path.cjs');
+const {controllerFiles} = require('./demo/coverage.cjs');
 
 const commit = 'a'.repeat(40);
 const cases = ['luma-cypress', 'luma-playwright', 'hyva-cypress', 'hyva-playwright'];
@@ -19,13 +20,16 @@ function workspace(t) {
     return directory;
 }
 
-function report(directory, name, attempt) {
+function report(directory, name, attempt, coveredPerFile = 3) {
     const [theme, runner] = name.split('-');
     const source = path.join(directory, `demo-report-${name}-attempt-${attempt}`);
     fs.mkdirSync(source, {recursive: true});
     fs.writeFileSync(path.join(source, 'index.html'), '<h1>Coverage</h1>');
-    fs.writeFileSync(path.join(source, 'demo-result.json'), JSON.stringify({commit, theme, runner, run: name}));
+    const coverage = {covered: 2 * coveredPerFile, total: 8, percent: (25 * coveredPerFile).toFixed(2),
+        controllers: controllerFiles.map(file => ({file, covered: coveredPerFile, total: 4}))};
+    fs.writeFileSync(path.join(source, 'demo-result.json'), JSON.stringify({commit, theme, runner, run: name, coverage}));
     fs.writeFileSync(path.join(source, 'summary.json'), JSON.stringify({run: name}));
+    return source;
 }
 
 function assemble(directory, matrix) {
@@ -61,6 +65,52 @@ test('a failed demo matrix can publish only its validated current reports', t =>
     assert.match(fs.readFileSync(path.join(directory, 'site/index.html'), 'utf8'), /demo jobs failed/);
 });
 
+test('coverage validation controls staging independently of the journey outcome', t => {
+    const directory = workspace(t);
+    const coverage = path.join(directory, 'coverage');
+    const output = report(directory, 'luma-playwright', 2);
+    function write(file, value) {
+        const target = path.join(coverage, file);
+        fs.mkdirSync(path.dirname(target), {recursive: true});
+        fs.writeFileSync(target, JSON.stringify(value));
+    }
+    write('run.json', {id: 'demo', runner: 'playwright'});
+    write('.site/summary.json', {run: 'demo'});
+    write('playwright-results.json', {run: 'demo', totalPassed: 1, totalTests: 2, tests: [
+        {title: 'lets a reader open a published article from the blog', status: 'passed'},
+        {title: 'filters category articles and keeps unpublished content private', status: 'failed'}
+    ]});
+    function verify(counters) {
+        write('php/line-coverage.json', Object.fromEntries(controllerFiles.map(file => [file, counters])));
+        return spawnSync(process.execPath, [
+            path.join(__dirname, 'demo/verify-report.cjs'), coverage, output, 'playwright', 'luma', commit
+        ], {encoding: 'utf8'});
+    }
+    const resultFile = path.join(output, 'demo-result.json');
+    const lowCoverage = verify([1, 0, 0, 0]);
+    assert.notEqual(lowCoverage.status, 0);
+    assert.match(lowCoverage.stderr, /must reach 75%/);
+    assert.equal(fs.existsSync(resultFile), false);
+
+    const failedJourney = verify([1, 1, 1, 0]);
+    assert.notEqual(failedJourney.status, 0);
+    assert.match(failedJourney.stderr, /Both demo journeys must pass/);
+    const receipt = JSON.parse(fs.readFileSync(resultFile, 'utf8'));
+    assert.equal(receipt.coverage.percent, '75.00');
+    assert.equal(receipt.tests[1].status, 'failed');
+    fs.writeFileSync(path.join(output, 'summary.json'), JSON.stringify({run: 'demo'}));
+    assert.equal(assemble(directory, 'failure').status, 0);
+});
+
+test('Pages assembly refuses a stale receipt below the coverage threshold', t => {
+    const directory = workspace(t);
+    report(directory, 'luma-playwright', 2, 1);
+    const result = assemble(directory, 'failure');
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /must reach 75%/);
+    assert.equal(fs.existsSync(path.join(directory, 'site')), false);
+});
+
 test('demo reinstall restores a removed spec and preserves existing user files', t => {
     const directory = workspace(t);
     const module = path.join(directory, 'src/app/code/Magefan/Blog');
@@ -79,9 +129,10 @@ test('demo reinstall restores a removed spec and preserves existing user files',
     for (const [file, contents] of [
         ['Playwright/blog.spec.js', 'sample spec'],
         ['Playwright/support.js', 'sample helper'],
-        ['MageLens/fixtures.cjs', 'shared sample fixtures']
+        ['MageLens/seed.cjs', 'shared sample fixtures']
     ]) write(path.join(directory, 'sample/Test', file), contents);
 
+    write(path.join(directory, 'sample/Test/MageLens/prepare-compose'), '#!/bin/sh\nexit 12\n', {mode: 0o755});
     const archive = path.join(directory, 'sample.tar.gz');
     execFileSync('tar', ['-czf', archive, '-C', directory, 'sample']);
     write(path.join(directory, 'commands/wget'), '#!/bin/sh\ncp "$SAMPLE_ARCHIVE" "$2"\n', {mode: 0o755});
@@ -97,7 +148,7 @@ test('demo reinstall restores a removed spec and preserves existing user files',
     });
     assert.equal(result.status, 0, result.stderr);
     assert.equal(fs.readFileSync(path.join(module, 'Test/Playwright/blog.spec.js'), 'utf8'), 'sample spec');
-    assert.equal(fs.readFileSync(path.join(module, 'Test/MageLens/fixtures.cjs'), 'utf8'), 'shared sample fixtures');
+    assert.equal(fs.readFileSync(path.join(module, 'Test/MageLens/seed.cjs'), 'utf8'), 'shared sample fixtures');
     assert.equal(fs.readFileSync(path.join(module, 'Test/Playwright/support.js'), 'utf8'), 'user helper');
     assert.equal(fs.readFileSync(path.join(module, 'Test/Playwright/custom.spec.js'), 'utf8'), 'user spec');
 });

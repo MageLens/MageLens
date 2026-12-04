@@ -95,7 +95,7 @@ test('coverage passes prepared demo data to the browser alongside existing proje
         const module = path.join(directory, 'src/app/code/Magefan/Blog');
         fs.mkdirSync(path.join(module, 'Test/MageLens'), {recursive: true});
         fs.writeFileSync(path.join(module, '.magelens-demo'), '');
-        fs.writeFileSync(path.join(module, 'Test/MageLens/fixtures.cjs'), 'throw new Error("Seeding ran inside coverage");');
+        fs.writeFileSync(path.join(module, 'Test/MageLens/prepare-compose'), '#!/bin/sh\nexit 12\n', {mode: 0o755});
         fs.writeFileSync(path.join(directory, '.runtime/demo-fixtures.json'), JSON.stringify({Magefan_Blog: demo}));
         const common = path.join(directory, 'bin/common');
         fs.writeFileSync(common, fs.readFileSync(common, 'utf8').replace("echo '{}' ;;", "echo '{\"Other_Module\":{\"id\":12}}' ;;"));
@@ -104,8 +104,8 @@ test('coverage passes prepared demo data to the browser alongside existing proje
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, 'coverage/project-fixtures.json'))), {
         Other_Module: {id: 12}, Magefan_Blog: demo
     });
-    assert.ok(result.calls.indexOf('exec -T runner node -e') < result.calls.indexOf('--warmup'));
-    assert.doesNotMatch(result.calls, /n98-magerun2|Test\/MageLens\/fixtures\.cjs/);
+    assert.ok(result.calls.indexOf('.runtime/demo-fixtures.json') < result.calls.indexOf('--warmup'));
+    assert.doesNotMatch(result.calls, /n98-magerun2|Test\/MageLens\/prepare-compose/);
 });
 
 for (const runner of ['cypress', 'playwright']) {

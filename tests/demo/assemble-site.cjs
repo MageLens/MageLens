@@ -5,6 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
+const {validateCoverage} = require('./coverage.cjs');
 
 const [directory, output, commit, attempt, matrixResult] = process.argv.slice(2);
 assert.match(commit, /^[a-f0-9]{40}$/);
@@ -21,6 +22,7 @@ for (const name of expected) {
     assert.equal(result.commit, commit);
     assert.equal(`${result.theme}-${result.runner}`, name);
     assert.equal(result.run, summary.run);
+    validateCoverage(result.coverage);
     reports.set(name, source);
 }
 const missing = expected.filter(name => !reports.has(name));

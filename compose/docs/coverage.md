@@ -233,7 +233,7 @@ Rerun `./install.sh` with the same platform, theme and runner flags after adding
 
 ### Prepare browser fixtures
 
-Keep Cypress and Playwright specs and support files in JavaScript or TypeScript where supported. Put shared fixture setup in a JavaScript command and run it before `./bin/run-coverage`. Use Magento or extension Web APIs for operations they support. When an API cannot provide the required access, use an existing JavaScript database helper or `./bin/n98-magerun2` against the local test database. Verify the fixture state before the suite starts.
+Keep Cypress and Playwright specs and support files in JavaScript or TypeScript where supported. Keep fixture setup in the test suite as a shared JavaScript command and run it explicitly before `./bin/run-coverage`. Use Magento or extension Web APIs for operations they support. When an API cannot provide the required access, use an existing JavaScript database helper or `./bin/n98-magerun2` against the local test database. Verify the fixture state before the suite starts.
 
 Keep fixture requests and commands outside the coverage window. Setup can execute application code, and collecting those hits can make the report overstate what the browser journeys exercised. Avoid custom PHP scripts in Cypress and Playwright setup, specs, and support files. See [Best Practices](https://github.com/MageLens/MageLens/wiki/Best-Practices#15-prepare-browser-fixtures-outside-coverage).
 

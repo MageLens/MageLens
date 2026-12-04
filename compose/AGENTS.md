@@ -6,6 +6,10 @@ License: see LICENSE in the repository root.
 
 # Use MageLens for test-driven development
 
+## Test data and coverage
+
+The test suite owns its data. Run fixture setup as an explicit step before a native browser runner or MageLens coverage. MageLens installs the demo and collects coverage from prepared data. It does not create sample records.
+
 MageLens provides a local Magento Open Source or Mage-OS environment with Cypress or Playwright and PHP, JavaScript, template and XML configuration coverage. Commands in this guide run from the installed project root, which is `compose/` in a MageLens contributor checkout. Use [README.md](README.md) for installation and daily commands and [docs/coverage.md](docs/coverage.md) for coverage configuration.
 
 ## LLM-to-TDD workflow

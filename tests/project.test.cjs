@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {discover, specPatterns, cypressSpecFiles, writeRuntime, withThemeRoots, isCoverageExcluded, warmupPaths} = require(projectFile('bin/project.cjs'));
+const {discover, specPatterns, cypressSpecFiles, writeRuntime, withThemeRoots, isCoverageExcluded, warmupPaths, hasPlaywrightSpecFiles} = require(projectFile('bin/project.cjs'));
 const {sourceHashes} = require(projectFile('bin/prepare.cjs'));
 
 test('warm-up visits the homepage and each fixture page once, without assuming an Admin path', () => {
@@ -92,6 +92,20 @@ test('Cypress discovers only its own project and module specs', t => {
     }
     assert.deepEqual(cypressSpecFiles(), ['cypress/e2e/shop.cy.js']);
     assert.ok(specPatterns('playwright').includes(`${module}/Test/Playwright/**/*.spec.{js,ts}`));
+});
+
+test('Playwright discovers hidden and configured spec files without loading their fixtures', async t => {
+    workspace(t);
+    fs.writeFileSync('playwright.config.cjs', "module.exports = {testDir: '.', projects: [{name: 'sample', " +
+        "testMatch: '**/*.check.ts', testIgnore: '**/ignored.check.ts'}]};");
+    fs.mkdirSync('playwright/e2e/.hidden', {recursive: true});
+    fs.writeFileSync('playwright/e2e/ignored.check.ts', 'throw new Error("Ignore this spec");');
+    fs.writeFileSync('playwright/e2e/unmatched.spec.ts', 'throw new Error("Ignore this spec");');
+    assert.equal(await hasPlaywrightSpecFiles(), false);
+    fs.writeFileSync('playwright/e2e/.hidden/fixture.check.ts',
+        "require('node:fs').readFileSync('coverage/project-fixtures.json');");
+    assert.equal(await hasPlaywrightSpecFiles(), true);
+    assert.equal(fs.existsSync('coverage/project-fixtures.json'), false);
 });
 
 test('all app/code files participate in source fingerprints regardless of namespace or purpose', t => {

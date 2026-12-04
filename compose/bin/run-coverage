@@ -57,11 +57,12 @@ installed_runtime=$(cat .runtime/installed)
     || fail 'Rerun ./install.sh with your saved platform, theme and runner flags to install the current browser runner and PHP coverage hooks.'
 lock_workflow
 demo_module=src/app/code/Magefan/Blog
+demo_setup=./$demo_module/Test/MageLens/prepare-compose
 if [[ -f "$demo_module/.magelens-demo" ]]; then
-    [[ -f "$demo_module/Test/MageLens/fixtures.cjs" ]] ||
+    [[ -x "$demo_setup" ]] ||
         fail 'Rerun ./install.sh --demo with your saved platform, theme and runner flags to upgrade the demo fixtures.'
     [[ -s .runtime/demo-fixtures.json ]] ||
-        fail 'Run ./bin/prepare-demo-fixtures before running demo coverage.'
+        fail "Run $demo_setup before running demo coverage."
 fi
 # Discover specs before starting coverage or replacing the previous report.
 if (( start_services )); then
@@ -235,7 +236,7 @@ if [[ -f "$demo_module/.magelens-demo" ]]; then
         const read = path => JSON.parse(readFileSync(path, "utf8"));
         const project = read(output);
         const { Magefan_Blog } = read(".runtime/demo-fixtures.json");
-        if (!Magefan_Blog || !Magefan_Blog.warmupPaths?.length) throw new Error("Run ./bin/prepare-demo-fixtures first.");
+        if (!Magefan_Blog || !Magefan_Blog.warmupPaths?.length) throw new Error("Prepare the Blog sample data before running coverage.");
         writeFileSync(output, JSON.stringify({ ...project, Magefan_Blog }) + "\n");
     '
 fi

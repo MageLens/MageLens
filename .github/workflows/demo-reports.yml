@@ -50,11 +50,14 @@ jobs:
           if [[ "$DEMO_THEME" == hyva ]]; then options+=(--hyva); fi
           if [[ "$DEMO_RUNNER" == playwright ]]; then options+=(--playwright); fi
           ./install.sh "${options[@]}" magelens-demo.test
+      - name: Prepare the SampleTests data
+        working-directory: compose
+        run: ./src/app/code/Magefan/Blog/Test/MageLens/prepare-compose
       - name: Run both demo tests and collect coverage
         id: coverage
         working-directory: compose
         run: ./bin/run-coverage
-      - name: Stage validated reports and verify results
+      - name: Stage reports that pass coverage validation
         id: stage
         if: ${{ !cancelled() && (steps.coverage.outcome == 'success' || steps.coverage.outcome == 'failure') }}
         shell: bash
