@@ -72,7 +72,7 @@ dc() {
         *app\\ test*) [[ "$TEST_FAILURE" != publish && "$TEST_FAILURE" != tests+publish ]] || return 1 ;;
         *app\\ sh*) [[ "$TEST_FAILURE" != mount ]] || return 1 ;;
         *run-browser.cjs\\ --warmup|*run-playwright.cjs\\ --warmup) [[ "$TEST_FAILURE" != warmup ]] || return 124 ;;
-        *run-browser.cjs|*run-playwright.cjs) case "$TEST_FAILURE" in
+        *run-browser.cjs\\ --selection\\ *|*run-playwright.cjs) case "$TEST_FAILURE" in
             tests|both|tests+finalize|tests+publish) return 23 ;;
             interrupt) return 130 ;;
             terminate) return 143 ;;
@@ -424,6 +424,7 @@ for (const kind of ['file', 'directory', 'symlink']) test(`${runner}: preserves 
 });
 
 const browserScript = runner === 'cypress' ? 'run-browser.cjs' : 'run-playwright.cjs';
+const browserSelection = runner === 'cypress' ? ' --selection .runtime/browser-spec-selection.json' : '';
 test(`${runner}: default run preserves running services, configuration and caches`, t => {
     const result = workflow(t, [], '', false, runner);
     assert.equal(result.status, 0, result.stderr);
@@ -433,7 +434,7 @@ test(`${runner}: default run preserves running services, configuration and cache
     assert.match(result.calls, /finalize.cjs/);
     const ordered = ['prepare.cjs', 'project-hooks.php before', 'project-hooks.php prepare', 'xml-manifest.php\n',
         `timeout --signal=TERM --kill-after=10s 600s node bin/${browserScript} --warmup`,
-        '/php/manifest.php', 'collection.php start', `runner node bin/${browserScript}\n`, 'cli-relay', 'report.php',
+        '/php/manifest.php', 'collection.php start', `runner node bin/${browserScript}${browserSelection}\n`, 'cli-relay', 'report.php',
         'xml-manifest.php check', 'report-xml.cjs', 'finalize.cjs', 'project-hooks.php cleanup', 'report-url.php'];
     for (const command of ordered) assert.ok(result.calls.includes(command), `Missing command: ${command}`);
     for (let index = 1; index < ordered.length; index++) {
