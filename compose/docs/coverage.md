@@ -231,7 +231,15 @@ For Playwright, install with `./install.sh --playwright` (add `--hyva` for Hyvä
 
 Rerun `./install.sh` with the same platform, theme and runner flags after adding modules or themes, changing setup code, or updating dependencies. Selecting another installed theme updates the next run's scope automatically. Coverage commands and report locations are the same on Magento Open Source and Mage-OS.
 
-Modules can provide optional fixture hooks in `Test/MageLens/hooks.php`:
+### Prepare browser fixtures
+
+Keep Cypress and Playwright specs and support files in JavaScript or TypeScript where supported. Put shared fixture setup in a JavaScript command and run it before `./bin/run-coverage`. Use Magento or extension Web APIs for operations they support. When an API cannot provide the required access, use an existing JavaScript database helper or `./bin/n98-magerun2` against the local test database. Verify the fixture state before the suite starts.
+
+Keep fixture requests and commands outside the coverage window. Setup can execute application code, and collecting those hits can make the report overstate what the browser journeys exercised. Avoid custom PHP scripts in Cypress and Playwright setup, specs, and support files. See [Best Practices](https://github.com/MageLens/MageLens/wiki/Best-Practices#15-prepare-browser-fixtures-outside-coverage).
+
+### Optional legacy PHP fixture hooks
+
+MageLens still supports `Test/MageLens/hooks.php` for existing integrations. This optional hook is deprecated for new browser test setup. MageLens runs its preparation actions in the application container before warm-up and coverage collection.
 
 | Action | When it runs | Expected output |
 | --- | --- | --- |
@@ -239,7 +247,7 @@ Modules can provide optional fixture hooks in `Test/MageLens/hooks.php`:
 | `prepare` | Before browser warm-up and coverage collection | One JSON value on stdout; diagnostics on stderr |
 | `cleanup` | When the run exits; also before preparation if a previous run was interrupted | Optional diagnostic output; safe to repeat |
 
-Cypress receives each module's `prepare` result through `Cypress.expose('projectFixtures')[moduleName]`. Playwright tests can read the same data from `coverage/project-fixtures.json`. The [Magefan Blog sample hook](https://github.com/MageLens/SampleTests) demonstrates this fixture lifecycle.
+Cypress receives each module's `prepare` result through `Cypress.expose('projectFixtures')[moduleName]`. Playwright tests can read the same data from `coverage/project-fixtures.json`.
 
 The result may include `warmupPaths`, an array of HTML page paths such as `["/admin/"]`. Both runners visit these pages after the homepage, before coverage collection. Paths must start with a single `/`; external URLs are not accepted.
 
