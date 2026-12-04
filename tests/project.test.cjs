@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {discover, specPatterns, specFiles, writeRuntime, withThemeRoots, isCoverageExcluded, warmupPaths} = require(projectFile('bin/project.cjs'));
+const {discover, specPatterns, cypressSpecFiles, writeRuntime, withThemeRoots, isCoverageExcluded, warmupPaths} = require(projectFile('bin/project.cjs'));
 const {sourceHashes} = require(projectFile('bin/prepare.cjs'));
 
 test('warm-up visits the homepage and each fixture page once, without assuming an Admin path', () => {
@@ -80,19 +80,18 @@ test('copied namespaces and both theme areas are discovered without the demonstr
     assert.ok(!fs.readFileSync('.runtime/compose.sources.json', 'utf8').includes('app/code'));
 });
 
-test('each runner discovers only its own project and module specs', t => {
+test('Cypress discovers only its own project and module specs', t => {
     workspace(t);
     const module = 'src/app/code/Acme/Blog';
     fs.mkdirSync(`${module}/etc`, {recursive: true});
     fs.writeFileSync(`${module}/etc/module.xml`, '<config><module name="Acme_Blog"/></config>');
-    assert.deepEqual(specFiles('cypress'), []);
-    assert.deepEqual(specFiles('playwright'), []);
+    assert.deepEqual(cypressSpecFiles(), []);
     for (const file of ['cypress/e2e/shop.cy.js', `${module}/Test/Playwright/blog.spec.ts`]) {
         fs.mkdirSync(path.dirname(file), {recursive: true});
         fs.writeFileSync(file, '');
     }
-    assert.deepEqual(specFiles('cypress'), ['cypress/e2e/shop.cy.js']);
-    assert.deepEqual(specFiles('playwright'), [`${module}/Test/Playwright/blog.spec.ts`]);
+    assert.deepEqual(cypressSpecFiles(), ['cypress/e2e/shop.cy.js']);
+    assert.ok(specPatterns('playwright').includes(`${module}/Test/Playwright/**/*.spec.{js,ts}`));
 });
 
 test('all app/code files participate in source fingerprints regardless of namespace or purpose', t => {

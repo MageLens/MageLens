@@ -5,11 +5,11 @@
 const fs = require('node:fs');
 const cypress = require('cypress');
 require('../docker/runner/cypress-source/provenance.cjs').verifyInstalled();
-const {specFiles, noSpecsMessage, warmupPaths} = require('./project.cjs');
+const {cypressSpecFiles, noSpecsMessage, warmupPaths} = require('./project.cjs');
 const warmup = process.argv.includes('--warmup');
 const run = JSON.parse(fs.readFileSync('coverage/run.json'));
 const projectFixtures = JSON.parse(fs.readFileSync('coverage/project-fixtures.json'));
-const expectedSpecs = warmup ? ['cypress/warmup/storefront.cy.js'] : specFiles('cypress');
+const expectedSpecs = warmup ? ['cypress/warmup/storefront.cy.js'] : cypressSpecFiles();
 if (!expectedSpecs.length) throw new Error(noSpecsMessage('cypress'));
 const options = warmup ? {
     expose: {warmup: true, coverageRun: null, projectFixtures, warmupPaths: warmupPaths(projectFixtures)},

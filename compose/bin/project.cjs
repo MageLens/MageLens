@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {spawnSync} = require('node:child_process');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 function readCoverageConfig() {
@@ -65,9 +67,30 @@ function specPatterns(runner = 'cypress') {
     return ['cypress/e2e/**/*.cy.js', ...discover().modules.map(module => `src/${module.root}/Test/Cypress/**/*.cy.js`)];
 }
 
-function specFiles(runner) {
-    return fs.globSync(specPatterns(runner), {exclude: ['**/node_modules/**', '**/.runtime/**']})
+function cypressSpecFiles() {
+    return fs.globSync(specPatterns('cypress'), {exclude: ['**/node_modules/**', '**/.runtime/**']})
         .filter(file => fs.statSync(file).isFile()).sort();
+}
+
+function hasPlaywrightTests() {
+    // Let Playwright apply the installed config, including its matching and ignore rules.
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-playwright-list-'));
+    const output = path.join(directory, 'report.json');
+    try {
+        const result = spawnSync(process.execPath, [
+            require.resolve('@playwright/test/cli'), 'test', '--config=playwright.config.cjs',
+            '--list', '--pass-with-no-tests', '--reporter=json'
+        ], {env: {...process.env, PLAYWRIGHT_JSON_OUTPUT_FILE: output}, stdio: ['ignore', 'ignore', 'inherit']});
+        if (result.error) throw result.error;
+        const report = fs.existsSync(output) ? JSON.parse(fs.readFileSync(output, 'utf8')) : null;
+        if (result.status !== 0 || !Array.isArray(report?.suites) || report.errors.length) {
+            for (const error of report?.errors ?? []) console.error(error.message);
+            throw new Error('Playwright could not list tests with playwright.config.cjs.');
+        }
+        return report.suites.length > 0;
+    } finally {
+        fs.rmSync(directory, {recursive: true, force: true});
+    }
 }
 
 function noSpecsMessage(runner) {
@@ -138,12 +161,13 @@ function nginxConfig(template, environment = process.env) {
     return ports.reduce((config, [key, value]) => config.replaceAll(`__${key}__`, String(Number(value))), template);
 }
 
-module.exports = {discover, files, writeRuntime, writeChanged, nginxConfig, specPatterns, specFiles, noSpecsMessage, withThemeRoots, isCoverageExcluded, readCoverageConfig, warmupPaths};
+module.exports = {discover, files, writeRuntime, writeChanged, nginxConfig, specPatterns, cypressSpecFiles, noSpecsMessage, withThemeRoots, isCoverageExcluded, readCoverageConfig, warmupPaths};
 
 if (require.main === module) {
     const runner = process.argv[2];
     if (!['cypress', 'playwright'].includes(runner)) throw new Error('Expected cypress or playwright');
-    if (!specFiles(runner).length) {
+    const hasTests = runner === 'playwright' ? hasPlaywrightTests() : cypressSpecFiles().length > 0;
+    if (!hasTests) {
         console.log(noSpecsMessage(runner));
         process.exitCode = 3;
     }

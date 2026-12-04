@@ -17,7 +17,7 @@ install_demo() {
     # Use the last free development release and a reviewed SampleTests commit.
     local blog_sha=82c1e1dc5421f7f65aa59c757d6f1e512cdbc439
     local samples_sha=23e9e20fe9d26795f40f6b2e21bf64dc43a01fd3
-    local stage=.runtime/demo-stage module=src/app/code/Magefan/Blog engine installed directory
+    local stage=.runtime/demo-stage module=src/app/code/Magefan/Blog engine directory
     local marker="$module/.magelens-demo"
     if [[ -L src/app/code/Magefan || -L "$module" || -d src/vendor/magefan/module-blog ]]; then
         fail 'An existing Magefan Blog installation occupies the demo source location. Use a separate MageLens project for --demo.'
@@ -37,20 +37,17 @@ install_demo() {
 
     engine=Cypress
     [[ "$MAGELENS_RUNNER" != playwright ]] || engine=Playwright
-    installed=".runtime/demo-samples-$MAGELENS_RUNNER"
     for directory in "$module/Test" "$module/Test/$engine" "$module/Test/MageLens"; do
         [[ ! -L "$directory" ]] || fail "Cannot install sample tests into the symlink $directory."
     done
-    if [[ ! -f "$installed" || "$(cat "$installed")" != "$samples_sha" ]]; then
-        mkdir -p "$stage/samples"
-        download_with_retry wget -qO "$stage/samples.tar.gz" "https://codeload.github.com/MageLens/SampleTests/tar.gz/$samples_sha"
-        tar -xzf "$stage/samples.tar.gz" --strip-components=1 -C "$stage/samples"
-        [[ -f "$stage/samples/Test/MageLens/hooks.php" && -f "$stage/samples/Test/$engine/support.js" ]] || fail 'The pinned sample suite archive is incomplete.'
-        # Keep user-authored files on reinstall or a runner switch.
-        mkdir -p "$module/Test"
-        cp -Rn "$stage/samples/Test/$engine" "$stage/samples/Test/MageLens" "$module/Test/"
-        printf '%s\n' "$samples_sha" > "$installed"
-    fi
+    rm -rf "$stage/samples"
+    mkdir -p "$stage/samples"
+    download_with_retry wget -qO "$stage/samples.tar.gz" "https://codeload.github.com/MageLens/SampleTests/tar.gz/$samples_sha"
+    tar -xzf "$stage/samples.tar.gz" --strip-components=1 -C "$stage/samples"
+    [[ -f "$stage/samples/Test/MageLens/hooks.php" && -f "$stage/samples/Test/$engine/support.js" ]] || fail 'The pinned sample suite archive is incomplete.'
+    # Restore missing files on every install and keep any files the user already has.
+    mkdir -p "$module/Test"
+    cp -Rn "$stage/samples/Test/$engine" "$stage/samples/Test/MageLens" "$module/Test/"
     rm -rf "$stage"
 }
 

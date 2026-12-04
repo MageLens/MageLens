@@ -14,7 +14,7 @@ License: see LICENSE in the repository root.
 
 **[Website](https://magelens.dev/)** · [Real-world Magento E2E coverage guide](https://magelens.dev/guides/parallel-magento-e2e-coverage/)
 
-> **[View the live Playwright demo report](https://magelens-coverage-demo.vitaliyboykostarkon.chatgpt.site/)** or [open its XML source tree](https://magelens-coverage-demo.vitaliyboykostarkon.chatgpt.site/xml/index.html) to explore covered, uncovered and unmeasured lines.
+> **[View the live demo reports](https://magelens.github.io/MageLens/)** to explore covered, uncovered and unmeasured lines on Luma and Hyvä CSP with Cypress and Playwright.
 
 Run the installer, run the tests, and open one report to see which parts of your application executed. PHP, Composer, Node, the selected browser runner, and reporting tools run in containers.
 

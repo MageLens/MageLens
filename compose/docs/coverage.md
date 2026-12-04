@@ -255,7 +255,7 @@ Keep the full `coverage/` directory private. It contains local debugging artifac
 
 ## XML configuration coverage
 
-Open `coverage/xml/index.html` and follow the original source directories down to a file. For an example, [browse XML in the live demo](https://magelens-coverage-demo.vitaliyboykostarkon.chatgpt.site/xml/index.html). Existing installations must rerun `./install.sh` with their saved platform, theme and runner flags to install the OpenTelemetry PHP extension used for runtime observations.
+Open `coverage/xml/index.html` and follow the original source directories down to a file. For an example, [open a report from the live demo](https://magelens.github.io/MageLens/). Existing installations must rerun `./install.sh` with their saved platform, theme and runner flags to install the OpenTelemetry PHP extension used for runtime observations.
 
 Line totals include every measured XML file, including layouts and DI. A line counts as covered when at least one declaration on it was observed. Amber highlights lines with both covered and missed declarations. Unmeasured lines are outside the percentage, and N/A means there are no measured lines. Open **Declaration details** below a file's source to inspect its outcomes. The XML index links to detailed coverage data and counts by declaration type where available.
 

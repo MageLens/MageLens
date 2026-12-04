@@ -77,7 +77,9 @@ Dependabot checks GitHub Actions, npm and the PHP report Composer manifest weekl
 
 The [Demo reports workflow](../.github/workflows/demo-reports.yml) runs both sample journeys in four fresh Mage-OS installations, covering Cypress and Playwright on Luma and Hyvä CSP. Each case uploads its validated HTML coverage report and test summary. The case fails when a journey fails or either targeted storefront controller is missing from the PHP report, or when their combined executable-line coverage falls below 75%.
 
-On updates to `main`, [Prepare demo site publication](../.github/workflows/demo-publish.yml) builds reports from that commit and assembles the validated reports into a `demo-site` artifact. Site deployment is a separate manual handoff. Download and inspect the artifact from that run before updating the live demo.
+On updates to `main`, [Publish demo reports](../.github/workflows/demo-publish.yml) builds the merged commit and deploys validated HTML reports to [GitHub Pages](https://magelens.github.io/MageLens/). A successful matrix must provide all four reports from the same attempt. If a browser case fails, the workflow remains failed and publishes the validated reports available from that attempt. Re-run all jobs when retrying so the bundle can include all four cases.
+
+The first deployment requires **Settings → Pages → Source → GitHub Actions**. The `github-pages` environment must allow deployments from `main`.
 
 ## Existing harness
 
