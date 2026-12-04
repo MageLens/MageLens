@@ -233,9 +233,25 @@ Rerun `./install.sh` with the same platform, theme and runner flags after adding
 
 ### Prepare browser fixtures
 
-Keep Cypress and Playwright specs and support files in JavaScript or TypeScript where supported. Keep fixture setup in the test suite as a shared JavaScript command and run it explicitly before `./bin/run-coverage`. Use Magento or extension Web APIs for operations they support. When an API cannot provide the required access, use an existing JavaScript database helper or `./bin/n98-magerun2` against the local test database. Verify the fixture state before the suite starts.
+Keep Cypress and Playwright specs and support files in JavaScript or TypeScript where supported. Keep fixture setup in the test suite as a JavaScript command and run it explicitly before `./bin/run-coverage`. Use Magento or extension Web APIs for operations they support. When an API cannot provide the required access, use an existing JavaScript database helper or `./bin/n98-magerun2` against the local test database. Verify the fixture state before the suite starts.
 
 Keep fixture requests and commands outside the coverage window. Setup can execute application code, and collecting those hits can make the report overstate what the browser journeys exercised. Avoid custom PHP scripts in Cypress and Playwright setup, specs, and support files. See [Best Practices](https://github.com/MageLens/MageLens/wiki/Best-Practices#15-prepare-browser-fixtures-outside-coverage).
+
+When running the bundled Blog demo, run the selected variant’s JavaScript seeder from the installed project. Set `variant` to `Cypress` for a Cypress installation.
+
+```bash
+set -o pipefail
+variant=Playwright
+MAGELENS_MAGERUN_PREPARE=1 ./bin/n98-magerun2 </dev/null
+shop=$(./bin/application-compose exec -T phpfpm bash /application/docker/php/base-url.sh --print)
+./bin/application-compose exec -T app cat /etc/nginx/certs/nginx.crt |
+  ./bin/application-compose exec -T -e MAGENTO_BASE_URL="$shop" -e MAGENTO_DB_HOST=db \
+    -e MAGENTO_CA_FILE=- -e SAMPLE_FIXTURES_FILE=/coverage/.demo-fixtures.json phpfpm \
+    node "/source/app/code/Magefan/Blog/Test/$variant/fixtures.cjs" --write &&
+  mv coverage/.demo-fixtures.json .runtime/demo-fixtures.json
+```
+
+Run `./bin/run-coverage` after the seeder succeeds. If the local Admin username differs from `application`, pass it to the seeder with `-e MAGENTO_ADMIN_USER=<username>`.
 
 ### Optional legacy PHP fixture hooks
 

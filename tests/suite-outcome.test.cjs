@@ -57,29 +57,22 @@ test('Cypress: the warm-up still requires every test to pass', t => {
     assert.match(result.stderr, /Browser warm-up did not pass/);
 });
 
-test('Playwright preflight uses native listing to distinguish hidden tests, an empty suite and load errors', t => {
-    const stubs = {
-        'node_modules/@playwright/test/cli.js': `
-            const assert = require('node:assert/strict');
-            assert.deepEqual(process.argv.slice(2), [
-                'test', '--config=playwright.config.cjs', '--list', '--pass-with-no-tests', '--reporter=json'
-            ]);
-            const mode = process.env.LIST_RESULT;
-            require('node:fs').writeFileSync(process.env.PLAYWRIGHT_JSON_OUTPUT_FILE, JSON.stringify({
-                suites: mode === 'hidden' ? [{file: 'playwright/e2e/.hidden/demo.spec.js'}] : [],
-                errors: mode === 'error' ? [{message: 'Cannot load spec'}] : []
-            }));
-            process.exitCode = mode === 'error' ? 1 : 0;
-        `
-    };
-    const list = result => suite(t, 'project.cjs', stubs, ['playwright'], {LIST_RESULT: result});
-    assert.equal(list('hidden').status, 0);
-    const empty = list('empty');
-    assert.equal(empty.status, 3);
+test('Playwright preflight distinguishes discovered files, an empty suite and config errors', t => {
+    const config = {'playwright.config.cjs': 'module.exports = {testDir: "playwright", testMatch: "**/*.spec.js"};'};
+    const list = files => suite(t, 'project.cjs', files, ['playwright'], {
+        NODE_PATH: path.dirname(path.dirname(require.resolve('playwright/package.json')))
+    });
+    const withSpec = list({...config, 'playwright/e2e/.hidden/demo.spec.js':
+        'require("node:fs").readFileSync("coverage/not-prepared.json");'});
+    assert.equal(withSpec.status, 0, withSpec.stderr);
+
+    const empty = list(config);
+    assert.equal(empty.status, 3, empty.stderr);
     assert.match(empty.stdout, /No Playwright tests available/);
-    const error = list('error');
+
+    const error = list({'playwright.config.cjs': 'throw new Error("Cannot load config");'});
     assert.equal(error.status, 1);
-    assert.match(error.stderr, /Cannot load spec/);
+    assert.match(error.stderr, /Cannot load config/);
 });
 
 function playwright(t, results, status) {

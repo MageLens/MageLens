@@ -133,7 +133,9 @@ for (const runner of ['cypress', 'playwright']) {
         const createContext = (name, selectedRunner) => {
             const context = path.join(directory, name);
             fs.mkdirSync(context);
-            for (const file of ['package.json', 'package-lock.json']) fs.copyFileSync(path.join(root, file), path.join(context, file));
+            const source = selectedRunner ? root : path.resolve(__dirname, '..');
+            for (const file of ['package.json', 'package-lock.json']) fs.copyFileSync(path.join(source, file), path.join(context, file));
+            if (!selectedRunner) return context;
             const pins = Object.fromEntries([...yaml.matchAll(/^(\w+): "([^"]+)"$/gm)].map(m => [m[1], m[2]]));
             syncDependencies(context, {...pins, MAGELENS_RUNNER: selectedRunner}, (command, args, {cwd}) => {
                 const manifest = JSON.parse(fs.readFileSync(path.join(cwd, 'package.json')));
@@ -149,7 +151,7 @@ for (const runner of ['cypress', 'playwright']) {
             });
             return context;
         };
-        const contributor = createContext('contributor', 'cypress');
+        const contributor = createContext('contributor');
         const runtime = createContext('runtime', runner);
         checkContributorDependencies(contributor, runtime, runner);
         assert.throws(() => checkDependencyContext(runtime, runner === 'cypress' ? 'playwright' : 'cypress'));

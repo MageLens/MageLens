@@ -57,12 +57,13 @@ installed_runtime=$(cat .runtime/installed)
     || fail 'Rerun ./install.sh with your saved platform, theme and runner flags to install the current browser runner and PHP coverage hooks.'
 lock_workflow
 demo_module=src/app/code/Magefan/Blog
-demo_setup=./$demo_module/Test/MageLens/prepare-compose
 if [[ -f "$demo_module/.magelens-demo" ]]; then
-    [[ -x "$demo_setup" ]] ||
+    demo_variant=Cypress
+    [[ "$runner" != playwright ]] || demo_variant=Playwright
+    [[ -f "$demo_module/Test/$demo_variant/fixtures.cjs" ]] ||
         fail 'Rerun ./install.sh --demo with your saved platform, theme and runner flags to upgrade the demo fixtures.'
     [[ -s .runtime/demo-fixtures.json ]] ||
-        fail "Run $demo_setup before running demo coverage."
+        fail 'Prepare the sample data using docs/coverage.md before running demo coverage.'
 fi
 # Discover specs before starting coverage or replacing the previous report.
 if (( start_services )); then

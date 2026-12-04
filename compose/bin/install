@@ -168,7 +168,7 @@ spec_status=0
 dc exec -T runner node bin/project.cjs "$MAGELENS_RUNNER" || spec_status=$?
 case "$spec_status" in
     0) if (( demo )); then
-           printf 'Prepare sample data with ./src/app/code/Magefan/Blog/Test/MageLens/prepare-compose.\n'
+           printf 'Prepare sample data using the demo instructions in docs/coverage.md.\n'
        fi
        printf 'Run ./bin/run-coverage (no host Node required).\n' ;;
     3) ;; # The discovery command already printed the empty-suite message.

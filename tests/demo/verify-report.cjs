@@ -5,7 +5,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const {controllerFiles, validateCoverage} = require('./coverage.cjs');
+const {controllerFiles, validateCoverage, validateJourneys} = require('./coverage.cjs');
 
 const [coverage, output, runner, theme, commit] = process.argv.slice(2);
 const resultFile = path.join(output, 'demo-result.json');
@@ -31,15 +31,10 @@ const percent = total ? (100 * covered / total).toFixed(2) : null;
 const coverageResult = {covered, total, percent, controllers};
 
 console.log(`${theme}/${runner}: ${results.totalPassed}/2 tests passed, ${covered}/${total} targeted PHP lines (${percent ?? 'unmeasured'}%).`);
-assert.deepEqual(results.tests.map(test => test.title).sort(), [
-    'filters category articles and keeps unpublished content private',
-    'lets a reader open a published article from the blog'
-]);
 assert.equal(results.totalTests, 2);
+validateJourneys(results.tests);
 validateCoverage(coverageResult);
-// The staging step can publish diagnostics for a failed journey after coverage passes.
 fs.writeFileSync(resultFile, JSON.stringify({
     commit, theme, runner, run: run.id, browser: results.browser,
     tests: results.tests, coverage: coverageResult
 }, null, 2) + '\n');
-assert.ok(results.tests.every(test => test.status === 'passed'), 'Both demo journeys must pass');

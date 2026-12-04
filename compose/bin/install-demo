@@ -29,7 +29,7 @@ remove_preview_demo_hook() {
 install_demo() {
     # Use the last free development release and a reviewed SampleTests commit.
     local blog_sha=82c1e1dc5421f7f65aa59c757d6f1e512cdbc439
-    local samples_sha=bfd9f3bfb8015229867fa9fe9561f8fcf96f87d4
+    local samples_sha=ac3c075b6f495d0af591710aec6716cdacfc8eb3
     local stage=.runtime/demo-stage module=src/app/code/Magefan/Blog engine directory
     local marker="$module/.magelens-demo"
     if [[ -L src/app/code/Magefan || -L "$module" || -d src/vendor/magefan/module-blog ]]; then
@@ -50,21 +50,21 @@ install_demo() {
 
     engine=Cypress
     [[ "$MAGELENS_RUNNER" != playwright ]] || engine=Playwright
-    for directory in "$module/Test" "$module/Test/$engine" "$module/Test/MageLens"; do
+    for directory in "$module/Test" "$module/Test/$engine"; do
         [[ ! -L "$directory" ]] || fail "Cannot install sample tests into the symlink $directory."
     done
     rm -rf "$stage/samples"
     mkdir -p "$stage/samples"
     download_with_retry wget -qO "$stage/samples.tar.gz" "https://codeload.github.com/MageLens/SampleTests/tar.gz/$samples_sha"
     tar -xzf "$stage/samples.tar.gz" --strip-components=1 -C "$stage/samples"
-    [[ -f "$stage/samples/Test/MageLens/seed.cjs" && -x "$stage/samples/Test/MageLens/prepare-compose" &&
-        -f "$stage/samples/Test/$engine/support.js" ]] || fail 'The pinned sample suite archive is incomplete.'
+    [[ -f "$stage/samples/Test/$engine/fixtures.cjs" && -f "$stage/samples/Test/$engine/support.js" ]] || fail 'The pinned sample suite archive is incomplete.'
+    [[ ! -L "$module/Test/MageLens" ]] || fail "Cannot migrate demo fixtures through the symlink $module/Test/MageLens."
     # Retire unmodified PHP fixture files from the demo preview.
     remove_preview_demo_hook "$module/Test/MageLens/hooks.php"
     remove_preview_demo_hook "$module/Test/MageLens/blog-fixtures.php"
     # Restore missing files on every install and keep any files the user already has.
     mkdir -p "$module/Test"
-    cp -Rn "$stage/samples/Test/$engine" "$stage/samples/Test/MageLens" "$module/Test/"
+    cp -Rn "$stage/samples/Test/$engine" "$module/Test/"
     rm -rf "$stage"
 }
 

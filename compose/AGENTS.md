@@ -68,7 +68,7 @@ Edit original application files in `src/`, rather than generated files in `.runt
 
 Add Cypress scenarios in `cypress/e2e/` or module `Test/Cypress/` directories. Add Playwright scenarios in `playwright/e2e/` or module `Test/Playwright/` directories, importing `test` and `expect` from `playwright/support.cjs` to enable coverage collection.
 
-Keep browser test setup in shared JavaScript or TypeScript and run it before coverage collection. Use Web APIs where available, with an existing JavaScript database helper or `n98-magerun2` for gaps on the local test database. Avoid custom PHP scripts in Cypress and Playwright. Reserve `Test/MageLens/hooks.php` for existing integrations. See [browser fixture setup](docs/coverage.md#prepare-browser-fixtures).
+Keep each browser suite’s test setup in JavaScript or TypeScript and run it before coverage collection. Use Web APIs where available, with an existing JavaScript database helper or `n98-magerun2` for gaps on the local test database. Avoid custom PHP scripts in Cypress and Playwright. Reserve `Test/MageLens/hooks.php` for existing integrations. See [browser fixture setup](docs/coverage.md#prepare-browser-fixtures).
 
 | Command | Purpose |
 | --- | --- |

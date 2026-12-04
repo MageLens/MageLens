@@ -52,14 +52,21 @@ jobs:
           ./install.sh "${options[@]}" magelens-demo.test
       - name: Prepare the SampleTests data
         working-directory: compose
-        run: ./src/app/code/Magefan/Blog/Test/MageLens/prepare-compose
+        shell: bash
+        run: |
+          variant=Cypress
+          if [[ "$DEMO_RUNNER" == playwright ]]; then variant=Playwright; fi
+          MAGELENS_MAGERUN_PREPARE=1 ./bin/n98-magerun2 </dev/null
+          shop=$(./bin/application-compose exec -T phpfpm bash /application/docker/php/base-url.sh --print)
+          ./bin/application-compose exec -T app cat /etc/nginx/certs/nginx.crt |
+            ./bin/application-compose exec -T -e MAGENTO_BASE_URL="$shop" -e MAGENTO_DB_HOST=db \
+              -e MAGENTO_CA_FILE=- -e SAMPLE_FIXTURES_FILE=/coverage/.demo-fixtures.json phpfpm \
+              node "/source/app/code/Magefan/Blog/Test/$variant/fixtures.cjs" --write
+          mv coverage/.demo-fixtures.json .runtime/demo-fixtures.json
       - name: Run both demo tests and collect coverage
-        id: coverage
         working-directory: compose
         run: ./bin/run-coverage
-      - name: Stage reports that pass coverage validation
-        id: stage
-        if: ${{ !cancelled() && (steps.coverage.outcome == 'success' || steps.coverage.outcome == 'failure') }}
+      - name: Verify the demo journeys and coverage
         shell: bash
         run: |
           site=compose/coverage/.site
@@ -67,15 +74,9 @@ jobs:
           test "$(readlink compose/src/pub/media/coverage)" = ../../../coverage/.site
           test -s "$site/index.html"
           mkdir "$output"
-          result=0
-          node tests/demo/verify-report.cjs compose/coverage "$output" "$DEMO_RUNNER" "$DEMO_THEME" "$GITHUB_SHA" || result=$?
-          if [[ -s "$output/demo-result.json" ]]; then
-            cp -a "$site/." "$output/"
-            echo 'staged=true' >> "$GITHUB_OUTPUT"
-          fi
-          exit "$result"
+          node tests/demo/verify-report.cjs compose/coverage "$output" "$DEMO_RUNNER" "$DEMO_THEME" "$GITHUB_SHA"
+          cp -a "$site/." "$output/"
       - name: Upload this combination's demo reports
-        if: ${{ !cancelled() && steps.stage.outputs.staged == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: demo-report-${{ env.DEMO_CASE }}-attempt-${{ github.run_attempt }}
