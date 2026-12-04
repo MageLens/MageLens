@@ -180,7 +180,8 @@ async function main() {
     const [runner, mode, selectionFile] = process.argv.slice(2);
     if (!['cypress', 'playwright'].includes(runner)) throw new Error('Expected cypress or playwright');
     if (mode === '--read-selection') {
-        console.log(selectsDemo(runner, readSpecSelection(selectionFile, runner)) ? 'demo' : 'custom');
+        // Exit 4 denotes a valid, non-demo selection. Config output never carries the decision.
+        process.exitCode = selectsDemo(runner, readSpecSelection(selectionFile, runner)) ? 0 : 4;
         return;
     }
     const specs = runner === 'playwright' ? await playwrightSpecFiles() : cypressSpecFiles();

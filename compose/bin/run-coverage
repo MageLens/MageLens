@@ -66,11 +66,13 @@ dc "${discovery[@]}" runner node bin/project.cjs "$runner" --write-selection "$s
     (( status != 3 && ! start_services )) || exit "$status"
     fail 'Cannot discover tests on the browser runner. If services are stopped, use ./bin/run-coverage --start.'
 }
-selected_suite=$(dc "${discovery[@]}" runner node bin/project.cjs "$runner" --read-selection "$selection_file") ||
-    fail 'Cannot read the selected browser specs.'
-[[ "$selected_suite" == demo || "$selected_suite" == custom ]] ||
-    fail 'Invalid browser spec selection.'
-if [[ "$selected_suite" == demo ]]; then
+demo_selected=0
+if dc "${discovery[@]}" runner node bin/project.cjs "$runner" --read-selection "$selection_file"; then
+    demo_selected=1
+else
+    (( $? == 4 )) || fail 'Cannot read the selected browser specs.'
+fi
+if (( demo_selected )); then
     demo_variant=Cypress
     [[ "$runner" != playwright ]] || demo_variant=Playwright
     [[ -f "src/app/code/Magefan/Blog/Test/$demo_variant/fixtures.cjs" ]] ||
@@ -233,7 +235,7 @@ fi
 touch .runtime/hooks-active
 dc exec -T phpfpm php /application/docker/php/project-hooks.php before
 dc exec -T phpfpm php /application/docker/php/project-hooks.php prepare > coverage/project-fixtures.json
-if [[ "$selected_suite" == demo ]]; then
+if (( demo_selected )); then
     dc exec -T runner node -e '
         const { readFileSync, writeFileSync } = require("node:fs");
         const output = "coverage/project-fixtures.json";
