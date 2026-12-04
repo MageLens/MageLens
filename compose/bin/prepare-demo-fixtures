@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Copyright (c)  MageLens
+# SPDX-License-Identifier: Elastic-2.0
+# License: see LICENSE in the repository root.
+
+source "$(dirname "$0")/common"
+[[ $# == 0 ]] || fail 'Usage: ./bin/prepare-demo-fixtures'
+[[ -f .runtime/installed ]] || fail 'Run ./install.sh --demo first.'
+lock_workflow
+source "$ROOT/bin/install-demo"
+prepare_demo_fixtures
+say 'Blog demo fixtures are ready.'

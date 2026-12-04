@@ -56,6 +56,13 @@ installed_runtime=$(cat .runtime/installed)
 [[ "$installed_runtime" == 6 ]] \
     || fail 'Rerun ./install.sh with your saved platform, theme and runner flags to install the current browser runner and PHP coverage hooks.'
 lock_workflow
+demo_module=src/app/code/Magefan/Blog
+if [[ -f "$demo_module/.magelens-demo" ]]; then
+    [[ -f "$demo_module/Test/MageLens/fixtures.cjs" ]] ||
+        fail 'Rerun ./install.sh --demo with your saved platform, theme and runner flags to upgrade the demo fixtures.'
+    [[ -s .runtime/demo-fixtures.json ]] ||
+        fail 'Run ./bin/prepare-demo-fixtures before running demo coverage.'
+fi
 # Discover specs before starting coverage or replacing the previous report.
 if (( start_services )); then
     dc run --rm --no-deps runner node bin/project.cjs "$runner"
@@ -221,6 +228,17 @@ fi
 touch .runtime/hooks-active
 dc exec -T phpfpm php /application/docker/php/project-hooks.php before
 dc exec -T phpfpm php /application/docker/php/project-hooks.php prepare > coverage/project-fixtures.json
+if [[ -f "$demo_module/.magelens-demo" ]]; then
+    dc exec -T runner node -e '
+        const { readFileSync, writeFileSync } = require("node:fs");
+        const output = "coverage/project-fixtures.json";
+        const read = path => JSON.parse(readFileSync(path, "utf8"));
+        const project = read(output);
+        const { Magefan_Blog } = read(".runtime/demo-fixtures.json");
+        if (!Magefan_Blog || !Magefan_Blog.warmupPaths?.length) throw new Error("Run ./bin/prepare-demo-fixtures first.");
+        writeFileSync(output, JSON.stringify({ ...project, Magefan_Blog }) + "\n");
+    '
+fi
 dc exec -T phpfpm php /application/docker/php/xml-manifest.php
 measure_event end preparation
 measure_event start warm-up

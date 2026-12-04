@@ -51,6 +51,7 @@ dc() {
             printf '<html>current</html>' > coverage/index.html; echo '{}' > coverage/summary.json ;;
         *theme-scope.php) echo '[]' ;;
         *project-hooks.php\\ prepare) echo '{}' ;;
+        *".runtime/demo-fixtures.json"*) shift 3; "$@" ;;
         *collection.php\\ start) touch coverage/.active-run ;;
         *collection.php\\ stop) rm -f coverage/.active-run ;;
         *report.php) [[ "$TEST_FAILURE" != php-report ]] || return 1 ;;
@@ -87,6 +88,25 @@ dc() {
     if (published) assert.ok(result.status === 0 || /Tests failed in the/.test(result.stderr), result.stderr);
     return {...result, calls, directory, duration: Date.now() - started};
 }
+
+test('coverage passes prepared demo data to the browser alongside existing project fixtures', t => {
+    const demo = {path: '/blog', warmupPaths: ['/blog']};
+    const result = workflow(t, [], '', false, 'playwright', '6', directory => {
+        const module = path.join(directory, 'src/app/code/Magefan/Blog');
+        fs.mkdirSync(path.join(module, 'Test/MageLens'), {recursive: true});
+        fs.writeFileSync(path.join(module, '.magelens-demo'), '');
+        fs.writeFileSync(path.join(module, 'Test/MageLens/fixtures.cjs'), 'throw new Error("Seeding ran inside coverage");');
+        fs.writeFileSync(path.join(directory, '.runtime/demo-fixtures.json'), JSON.stringify({Magefan_Blog: demo}));
+        const common = path.join(directory, 'bin/common');
+        fs.writeFileSync(common, fs.readFileSync(common, 'utf8').replace("echo '{}' ;;", "echo '{\"Other_Module\":{\"id\":12}}' ;;"));
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, 'coverage/project-fixtures.json'))), {
+        Other_Module: {id: 12}, Magefan_Blog: demo
+    });
+    assert.ok(result.calls.indexOf('exec -T runner node -e') < result.calls.indexOf('--warmup'));
+    assert.doesNotMatch(result.calls, /n98-magerun2|Test\/MageLens\/fixtures\.cjs/);
+});
 
 for (const runner of ['cypress', 'playwright']) {
 

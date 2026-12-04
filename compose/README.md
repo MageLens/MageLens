@@ -18,7 +18,7 @@ License: see LICENSE in the repository root.
 
 Run the installer, run the tests, and open one report to see which parts of your application executed. PHP, Composer, Node, the selected browser runner, and reporting tools run in containers.
 
-Add `--demo` to install Magefan Blog with [two sample browser tests](https://github.com/MageLens/SampleTests) for the selected runner and storefront.
+Add `--demo` to install Magefan Blog with [two sample browser tests](https://github.com/MageLens/SampleTests) for the selected runner and storefront. Installation prepares the sample data. Run `./bin/prepare-demo-fixtures` to verify or restore missing sample data before a later coverage run.
 
 <!-- coverage-badges:start -->
 <!-- coverage-badges:end -->

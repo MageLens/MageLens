@@ -79,7 +79,7 @@ test('demo reinstall restores a removed spec and preserves existing user files',
     for (const [file, contents] of [
         ['Playwright/blog.spec.js', 'sample spec'],
         ['Playwright/support.js', 'sample helper'],
-        ['MageLens/hooks.php', 'sample hook']
+        ['MageLens/fixtures.cjs', 'shared sample fixtures']
     ]) write(path.join(directory, 'sample/Test', file), contents);
 
     const archive = path.join(directory, 'sample.tar.gz');
@@ -97,6 +97,7 @@ test('demo reinstall restores a removed spec and preserves existing user files',
     });
     assert.equal(result.status, 0, result.stderr);
     assert.equal(fs.readFileSync(path.join(module, 'Test/Playwright/blog.spec.js'), 'utf8'), 'sample spec');
+    assert.equal(fs.readFileSync(path.join(module, 'Test/MageLens/fixtures.cjs'), 'utf8'), 'shared sample fixtures');
     assert.equal(fs.readFileSync(path.join(module, 'Test/Playwright/support.js'), 'utf8'), 'user helper');
     assert.equal(fs.readFileSync(path.join(module, 'Test/Playwright/custom.spec.js'), 'utf8'), 'user spec');
 });
