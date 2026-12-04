@@ -67,7 +67,7 @@ function specPatterns(runner = 'cypress') {
 
 function cypressSpecFiles() {
     // Cypress uses Globby for spec discovery, including ordered negated patterns.
-    const {sync: matchSpecs} = require('globby');
+    const {sync: matchSpecs} = require('@magelens/cypress-globby');
     const {e2e = {}} = require(path.resolve('cypress.config.cjs'));
     const cwd = process.cwd();
     const prefix = path.join(cwd, path.sep);
