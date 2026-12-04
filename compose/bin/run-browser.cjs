@@ -13,6 +13,7 @@ const selectionIndex = process.argv.indexOf('--selection');
 const expectedSpecs = warmup ? ['cypress/warmup/storefront.cy.js'] :
     selectionIndex === -1 ? cypressSpecFiles() : readSpecSelection(process.argv[selectionIndex + 1], 'cypress');
 if (!expectedSpecs.length) throw new Error(noSpecsMessage('cypress'));
+// Regular runs use the configured patterns to keep large spec lists out of the command line.
 const options = warmup ? {
     expose: {warmup: true, coverageRun: null, projectFixtures, warmupPaths: warmupPaths(projectFixtures)},
     config: {
@@ -20,7 +21,7 @@ const options = warmup ? {
         pageLoadTimeout: 180000, defaultCommandTimeout: 180000, responseTimeout: 180000,
         retries: 0, screenshotsFolder: 'coverage/warmup-screenshots'
     }
-} : {spec: expectedSpecs, expose: {warmup: false, coverageRun: run.id, projectFixtures}};
+} : {expose: {warmup: false, coverageRun: run.id, projectFixtures}};
 const resultsFile = warmup ? 'coverage/warmup-results.json' : 'coverage/cypress-results.json';
 cypress.run({browser: 'chrome-for-testing', headed: true, ...options}).then(results => {
     fs.writeFileSync(resultsFile, JSON.stringify({

@@ -52,22 +52,36 @@ test('Cypress: a failed test fails the suite', t => {
     assert.match(result.stderr, /The full Cypress suite did not pass/);
 });
 
-test('Cypress executes the preflight selection and verifies the reported spec list', t => {
-    const selected = 'cypress/e2e/custom.cy.js';
-    const result = suite(t, 'run-browser.cjs', {
-        '.runtime/browser-spec-selection.json': JSON.stringify({runner: 'cypress', specs: [selected]}),
-        'cypress.config.cjs': 'throw new Error("Spec discovery should not run again");',
-        'node_modules/cypress/index.js': `
-            const assert = require('node:assert/strict');
-            module.exports.run = async options => {
-                assert.deepEqual(options.spec, [${JSON.stringify(selected)}]);
-                return {status: 'finished', totalTests: 1, totalFailed: 0,
-                    runs: [{spec: {relative: ${JSON.stringify(selected)}}, tests: [{title: ['passes'], state: 'passed'}]}]};
-            };
-        `,
-        'docker/runner/cypress-source/provenance.cjs': 'module.exports = {verifyInstalled: () => null};'
-    }, ['--selection', '.runtime/browser-spec-selection.json']);
-    assert.equal(result.status, 0, result.stderr);
+test('Cypress launches a large suite from its config and verifies the reported spec list', t => {
+    const specs = Array.from({length: 1000}, (_, index) =>
+        'src/app/code/Acme/Storefront' + String(index).padStart(4, '0') +
+        '/Test/Cypress/' + 'extended-storefront-scenarios/'.repeat(5) + 'shop.cy.js');
+    assert.ok(Buffer.byteLength(specs.join(',')) > 128 * 1024);
+    function run(reported) {
+        return suite(t, 'run-browser.cjs', {
+            '.runtime/browser-spec-selection.json': JSON.stringify({runner: 'cypress', specs}),
+            'reported-specs.json': JSON.stringify(reported),
+            'cypress.config.cjs': 'module.exports = {e2e: {specPattern: "src/app/code/**/Test/Cypress/**/*.cy.js"}};',
+            'node_modules/cypress/index.js': `
+                const assert = require('node:assert/strict');
+                const fs = require('node:fs');
+                module.exports.run = async options => {
+                    assert.ok(options.spec === undefined, 'Cypress must discover specs from its config');
+                    assert.ok(options.config?.specPattern === undefined, 'Keep the configured spec patterns');
+                    const specs = JSON.parse(fs.readFileSync('reported-specs.json', 'utf8'));
+                    return {status: 'finished', totalTests: specs.length, totalFailed: 0,
+                        runs: specs.map(relative => ({spec: {relative}, tests: [{title: ['passes'], state: 'passed'}]}))};
+                };
+            `,
+            'docker/runner/cypress-source/provenance.cjs': 'module.exports = {verifyInstalled: () => null};'
+        }, ['--selection', '.runtime/browser-spec-selection.json']);
+    }
+    const matched = run([...specs].reverse());
+    assert.equal(matched.status, 0, matched.stderr);
+
+    const mismatched = run([...specs.slice(1), 'cypress/e2e/unexpected.cy.js']);
+    assert.equal(mismatched.status, 1, mismatched.stderr);
+    assert.match(mismatched.stderr, /The full Cypress suite did not pass/);
 });
 
 test('Cypress: the warm-up still requires every test to pass', t => {
