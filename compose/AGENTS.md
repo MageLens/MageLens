@@ -41,6 +41,11 @@ Combine options as needed. For Mage-OS with Hyvä CSP and Playwright:
 
 ```bash
 ./install.sh --mageos --hyva --playwright --demo
+```
+
+Follow [Prepare browser fixtures](docs/coverage.md#prepare-browser-fixtures) to run the Playwright sample suite’s seeder before collecting coverage.
+
+```bash
 ./bin/run-coverage
 ```
 

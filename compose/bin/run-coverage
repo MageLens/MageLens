@@ -56,24 +56,23 @@ installed_runtime=$(cat .runtime/installed)
 [[ "$installed_runtime" == 6 ]] \
     || fail 'Rerun ./install.sh with your saved platform, theme and runner flags to install the current browser runner and PHP coverage hooks.'
 lock_workflow
-demo_module=src/app/code/Magefan/Blog
-if [[ -f "$demo_module/.magelens-demo" ]]; then
+# Discover specs before checking fixtures, starting coverage or replacing the previous report.
+discovery=(exec -T)
+if (( start_services )); then discovery=(run --rm --no-deps -T); fi
+selected_suite=$(dc "${discovery[@]}" runner node bin/project.cjs "$runner" --detect-demo) || {
+    status=$?
+    [[ -z "$selected_suite" ]] || printf '%s\n' "$selected_suite"
+    (( status != 3 && ! start_services )) || exit "$status"
+    fail 'Cannot discover tests on the browser runner. If services are stopped, use ./bin/run-coverage --start.'
+}
+selected_suite=${selected_suite##*$'\n'}
+if [[ "$selected_suite" == demo ]]; then
     demo_variant=Cypress
     [[ "$runner" != playwright ]] || demo_variant=Playwright
-    [[ -f "$demo_module/Test/$demo_variant/fixtures.cjs" ]] ||
+    [[ -f "src/app/code/Magefan/Blog/Test/$demo_variant/fixtures.cjs" ]] ||
         fail 'Rerun ./install.sh --demo with your saved platform, theme and runner flags to upgrade the demo fixtures.'
     [[ -s .runtime/demo-fixtures.json ]] ||
         fail 'Prepare the sample data using docs/coverage.md before running demo coverage.'
-fi
-# Discover specs before starting coverage or replacing the previous report.
-if (( start_services )); then
-    dc run --rm --no-deps runner node bin/project.cjs "$runner"
-else
-    dc exec -T runner node bin/project.cjs "$runner" || {
-        status=$?
-        (( status != 3 )) || exit "$status"
-        fail 'Cannot discover tests on the browser runner. If services are stopped, use ./bin/run-coverage --start.'
-    }
 fi
 report_link=src/pub/media/coverage
 report_target=../../../coverage/.site
@@ -230,7 +229,7 @@ fi
 touch .runtime/hooks-active
 dc exec -T phpfpm php /application/docker/php/project-hooks.php before
 dc exec -T phpfpm php /application/docker/php/project-hooks.php prepare > coverage/project-fixtures.json
-if [[ -f "$demo_module/.magelens-demo" ]]; then
+if [[ "$selected_suite" == demo ]]; then
     dc exec -T runner node -e '
         const { readFileSync, writeFileSync } = require("node:fs");
         const output = "coverage/project-fixtures.json";

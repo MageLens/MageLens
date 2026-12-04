@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {discover, specPatterns, cypressSpecFiles, writeRuntime, withThemeRoots, isCoverageExcluded, warmupPaths, hasPlaywrightSpecFiles} = require(projectFile('bin/project.cjs'));
+const {discover, specPatterns, cypressSpecFiles, writeRuntime, withThemeRoots, isCoverageExcluded, warmupPaths, playwrightSpecFiles} = require(projectFile('bin/project.cjs'));
 const {sourceHashes} = require(projectFile('bin/prepare.cjs'));
 
 test('warm-up visits the homepage and each fixture page once, without assuming an Admin path', () => {
@@ -101,10 +101,11 @@ test('Playwright discovers hidden and configured spec files without loading thei
     fs.mkdirSync('playwright/e2e/.hidden', {recursive: true});
     fs.writeFileSync('playwright/e2e/ignored.check.ts', 'throw new Error("Ignore this spec");');
     fs.writeFileSync('playwright/e2e/unmatched.spec.ts', 'throw new Error("Ignore this spec");');
-    assert.equal(await hasPlaywrightSpecFiles(), false);
+    assert.deepEqual(await playwrightSpecFiles(), []);
     fs.writeFileSync('playwright/e2e/.hidden/fixture.check.ts',
         "require('node:fs').readFileSync('coverage/project-fixtures.json');");
-    assert.equal(await hasPlaywrightSpecFiles(), true);
+    assert.deepEqual((await playwrightSpecFiles()).map(file => path.relative(process.cwd(), file)),
+        [path.join('playwright', 'e2e', '.hidden', 'fixture.check.ts')]);
     assert.equal(fs.existsSync('coverage/project-fixtures.json'), false);
 });
 

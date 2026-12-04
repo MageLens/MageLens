@@ -22,12 +22,14 @@ function validateCoverage(coverage) {
     assert.ok(covered * 100 >= 75 * total, 'Magefan Blog post and category controllers must reach 75% combined PHP line coverage');
 }
 
-function validateJourneys(tests) {
+function validateJourneys(tests, allowFailures) {
     assert.deepEqual(tests.map(test => test.title).sort(), [
         'filters category articles and keeps unpublished content private',
         'lets a reader open a published article from the blog'
     ]);
-    assert.ok(tests.every(test => test.status === 'passed'), 'Both demo journeys must pass');
+    assert.ok(tests.every(test => ['passed', 'failed', 'skipped', 'pending'].includes(test.status)),
+        'Demo journey results must have a recognized status');
+    if (!allowFailures) assert.ok(tests.every(test => test.status === 'passed'), 'Both demo journeys must pass');
 }
 
 module.exports = {controllerFiles, validateCoverage, validateJourneys};

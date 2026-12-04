@@ -70,17 +70,18 @@ function cypressSpecFiles() {
         .filter(file => fs.statSync(file).isFile()).sort();
 }
 
-async function hasPlaywrightSpecFiles() {
+async function playwrightSpecFiles() {
     // Use the pinned Playwright runner's config and file matcher. Unlike test --list,
     // file discovery never evaluates a spec that may need prepared fixture data.
     const {configLoader} = require('playwright/lib/common');
     const {projectUtils} = require('playwright/lib/runner');
     const config = await configLoader.loadConfigFromFile('playwright.config.cjs');
     const cache = new Map();
+    const specs = new Set();
     for (const project of config.projects) {
-        if ((await projectUtils.collectFilesForProject(project, cache)).length) return true;
+        for (const file of await projectUtils.collectFilesForProject(project, cache)) specs.add(file);
     }
-    return false;
+    return [...specs];
 }
 
 function noSpecsMessage(runner) {
@@ -151,15 +152,22 @@ function nginxConfig(template, environment = process.env) {
     return ports.reduce((config, [key, value]) => config.replaceAll(`__${key}__`, String(Number(value))), template);
 }
 
-module.exports = {discover, files, writeRuntime, writeChanged, nginxConfig, specPatterns, cypressSpecFiles, noSpecsMessage, withThemeRoots, isCoverageExcluded, readCoverageConfig, warmupPaths, hasPlaywrightSpecFiles};
+module.exports = {discover, files, writeRuntime, writeChanged, nginxConfig, specPatterns, cypressSpecFiles, noSpecsMessage, withThemeRoots, isCoverageExcluded, readCoverageConfig, warmupPaths, playwrightSpecFiles};
 
 async function main() {
-    const runner = process.argv[2];
+    const [runner, mode] = process.argv.slice(2);
     if (!['cypress', 'playwright'].includes(runner)) throw new Error('Expected cypress or playwright');
-    const hasSpecs = runner === 'playwright' ? await hasPlaywrightSpecFiles() : cypressSpecFiles().length > 0;
-    if (!hasSpecs) {
+    const specs = runner === 'playwright' ? await playwrightSpecFiles() : cypressSpecFiles();
+    if (!specs.length) {
         console.log(noSpecsMessage(runner));
         process.exitCode = 3;
+        return;
+    }
+    if (mode === '--detect-demo') {
+        const demo = 'src/app/code/Magefan/Blog';
+        const sample = path.resolve(demo, runner === 'playwright' ? 'Test/Playwright/blog.spec.js' : 'Test/Cypress/blog.cy.js');
+        const selected = fs.existsSync(path.join(demo, '.magelens-demo')) && specs.some(file => path.resolve(file) === sample);
+        console.log(selected ? 'demo' : 'custom');
     }
 }
 

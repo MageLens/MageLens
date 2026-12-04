@@ -7,9 +7,10 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const {validateCoverage, validateJourneys} = require('./coverage.cjs');
 
-const [directory, output, commit, attempt] = process.argv.slice(2);
+const [directory, output, commit, attempt, matrixResult] = process.argv.slice(2);
 assert.match(commit, /^[a-f0-9]{40}$/);
 assert.match(attempt, /^[1-9][0-9]*$/);
+assert.ok(['success', 'failure'].includes(matrixResult), 'Expected the demo matrix result');
 
 const expected = ['luma-cypress', 'luma-playwright', 'hyva-cypress', 'hyva-playwright'];
 const reports = new Map();
@@ -21,23 +22,26 @@ for (const name of expected) {
     assert.equal(result.commit, commit);
     assert.equal(`${result.theme}-${result.runner}`, name);
     assert.equal(result.run, summary.run);
-    validateJourneys(result.tests);
+    validateJourneys(result.tests, matrixResult === 'failure');
     validateCoverage(result.coverage);
     reports.set(name, source);
 }
-const missing = expected.filter(name => !reports.has(name));
-assert.equal(missing.length, 0,
-    'Successful demo matrix is missing reports from attempt ' + attempt + ': ' + missing.join(', ') + '. Re-run all jobs.');
+if (matrixResult === 'success') {
+    const missing = expected.filter(name => !reports.has(name));
+    assert.equal(missing.length, 0,
+        'Successful demo matrix is missing reports from attempt ' + attempt + ': ' + missing.join(', ') + '. Re-run all jobs.');
+}
+assert.ok(reports.size, 'No validated demo reports are available for this commit and attempt');
 
 for (const [name, source] of reports) {
     fs.cpSync(source, path.join(output, name), {recursive: true, errorOnExist: true, force: false});
 }
 const cases = [...reports.keys()];
-fs.writeFileSync(path.join(output, 'publication.json'), JSON.stringify({commit, cases, matrixResult: 'success'}, null, 2) + '\n');
+fs.writeFileSync(path.join(output, 'publication.json'), JSON.stringify({commit, cases, matrixResult}, null, 2) + '\n');
 const links = cases.map(name => `<li><a href="${name}/index.html">${name} coverage report</a> · <a href="${name}/demo-result.json">test result</a></li>`);
 fs.writeFileSync(path.join(output, 'index.html'), `<!doctype html>
 <html lang="en"><meta charset="utf-8"><title>MageLens demo reports</title>
 <h1>MageLens demo reports</h1>
 <p>Commit <code>${commit}</code></p>
-<ul>${links.join('\n')}</ul>
+${matrixResult === 'failure' ? '<p>One or more demo jobs failed. Reports shown passed coverage validation.</p>\n' : ''}<ul>${links.join('\n')}</ul>
 </html>\n`);

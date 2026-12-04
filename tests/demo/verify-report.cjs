@@ -7,7 +7,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {controllerFiles, validateCoverage, validateJourneys} = require('./coverage.cjs');
 
-const [coverage, output, runner, theme, commit] = process.argv.slice(2);
+const [coverage, output, runner, theme, commit, coverageOutcome = 'success'] = process.argv.slice(2);
+assert.ok(['success', 'failure'].includes(coverageOutcome), 'Expected the coverage step outcome');
 const resultFile = path.join(output, 'demo-result.json');
 fs.rmSync(resultFile, {force: true});
 const read = file => JSON.parse(fs.readFileSync(path.join(coverage, file), 'utf8'));
@@ -32,7 +33,7 @@ const coverageResult = {covered, total, percent, controllers};
 
 console.log(`${theme}/${runner}: ${results.totalPassed}/2 tests passed, ${covered}/${total} targeted PHP lines (${percent ?? 'unmeasured'}%).`);
 assert.equal(results.totalTests, 2);
-validateJourneys(results.tests);
+validateJourneys(results.tests, coverageOutcome === 'failure');
 validateCoverage(coverageResult);
 fs.writeFileSync(resultFile, JSON.stringify({
     commit, theme, runner, run: run.id, browser: results.browser,

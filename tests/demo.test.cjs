@@ -39,9 +39,9 @@ function report(directory, name, attempt, coveredPerFile = 3, status = 'passed')
     return source;
 }
 
-function assemble(directory) {
+function assemble(directory, matrixResult = 'success') {
     return spawnSync(process.execPath, [
-        path.join(__dirname, 'demo/assemble-site.cjs'), directory, path.join(directory, 'site'), commit, '2'
+        path.join(__dirname, 'demo/assemble-site.cjs'), directory, path.join(directory, 'site'), commit, '2', matrixResult
     ], {encoding: 'utf8'});
 }
 
@@ -61,7 +61,7 @@ test('successful demo publication requires all four reports from the current att
     assert.deepEqual(published, {commit, cases, matrixResult: 'success'});
 });
 
-test('Pages assembly refuses a failed journey even when all reports meet the coverage threshold', t => {
+test('a successful matrix cannot publish a failed journey', t => {
     const directory = workspace(t);
     for (const name of cases) report(directory, name, 2, 3, name === 'hyva-playwright' ? 'failed' : 'passed');
     const result = assemble(directory);
@@ -70,7 +70,7 @@ test('Pages assembly refuses a failed journey even when all reports meet the cov
     assert.equal(fs.existsSync(path.join(directory, 'site')), false);
 });
 
-test('only passing journeys with verified coverage can be staged', t => {
+test('validated reports from a failed journey can be staged and published for the current attempt', t => {
     const directory = workspace(t);
     const coverage = path.join(directory, 'coverage');
     const output = report(directory, 'luma-playwright', 2);
@@ -81,35 +81,58 @@ test('only passing journeys with verified coverage can be staged', t => {
     }
     write('run.json', {id: 'demo', runner: 'playwright'});
     write('.site/summary.json', {run: 'demo'});
-    function verify(counters, status = 'passed') {
+    function verify(counters, status = 'passed', coverageOutcome = 'success') {
         write('playwright-results.json', {run: 'demo', totalPassed: status === 'passed' ? 2 : 1,
             totalTests: 2, tests: journeys(status)});
         write('php/line-coverage.json', Object.fromEntries(controllerFiles.map(file => [file, counters])));
         return spawnSync(process.execPath, [
-            path.join(__dirname, 'demo/verify-report.cjs'), coverage, output, 'playwright', 'luma', commit
+            path.join(__dirname, 'demo/verify-report.cjs'), coverage, output, 'playwright', 'luma', commit, coverageOutcome
         ], {encoding: 'utf8'});
     }
     const resultFile = path.join(output, 'demo-result.json');
-    const lowCoverage = verify([1, 0, 0, 0]);
+    const lowCoverage = verify([1, 0, 0, 0], 'failed', 'failure');
     assert.notEqual(lowCoverage.status, 0);
     assert.match(lowCoverage.stderr, /must reach 75%/);
     assert.equal(fs.existsSync(resultFile), false);
 
-    const failedJourney = verify([1, 1, 1, 0], 'failed');
-    assert.notEqual(failedJourney.status, 0);
-    assert.match(failedJourney.stderr, /Both demo journeys must pass/);
+    const mismatchedOutcome = verify([1, 1, 1, 0], 'failed');
+    assert.notEqual(mismatchedOutcome.status, 0);
+    assert.match(mismatchedOutcome.stderr, /Both demo journeys must pass/);
     assert.equal(fs.existsSync(resultFile), false);
-    const passingJourney = verify([1, 1, 1, 0]);
-    assert.equal(passingJourney.status, 0, passingJourney.stderr);
-    const receipt = JSON.parse(fs.readFileSync(resultFile, 'utf8'));
-    assert.equal(receipt.coverage.percent, '75.00');
-    assert.ok(receipt.tests.every(test => test.status === 'passed'));
+
+    const verified = verify([1, 1, 1, 0], 'failed', 'failure');
+    assert.equal(verified.status, 0, verified.stderr);
+    fs.copyFileSync(path.join(coverage, '.site/summary.json'), path.join(output, 'summary.json'));
+    report(directory, 'hyva-cypress', 2);
+    report(directory, 'luma-cypress', 1);
+
+    const publication = assemble(directory, 'failure');
+    assert.equal(publication.status, 0, publication.stderr);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(directory, 'site/publication.json'), 'utf8')), {
+        commit, cases: ['luma-playwright', 'hyva-cypress'], matrixResult: 'failure'
+    });
+    const published = JSON.parse(fs.readFileSync(path.join(directory, 'site/luma-playwright/demo-result.json'), 'utf8'));
+    assert.equal(published.tests[1].status, 'failed');
+    assert.equal(published.coverage.percent, '75.00');
+    assert.match(fs.readFileSync(path.join(directory, 'site/index.html'), 'utf8'), /demo jobs failed/);
+});
+
+test('demo workflows verify failed runs without making CI successful', () => {
+    const reports = fs.readFileSync(path.join(__dirname, '../.github/workflows/demo-reports.yml'), 'utf8');
+    const coverageStep = reports.split('id: coverage')[1].split('id: verify')[0];
+    assert.match(coverageStep, /run: \.\/bin\/run-coverage/);
+    assert.doesNotMatch(coverageStep, /continue-on-error/);
+    assert.match(reports, /if: .*steps\.coverage\.outcome == 'failure'/);
+    assert.match(reports, /if: .*steps\.verify\.outcome == 'success'/);
+
+    const publisher = fs.readFileSync(path.join(__dirname, '../.github/workflows/demo-publish.yml'), 'utf8');
+    assert.match(publisher, /if: .*needs\.reports\.result == 'failure'/);
 });
 
 test('Pages assembly refuses a stale receipt below the coverage threshold', t => {
     const directory = workspace(t);
     report(directory, 'luma-playwright', 2, 1);
-    const result = assemble(directory);
+    const result = assemble(directory, 'failure');
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /must reach 75%/);
     assert.equal(fs.existsSync(path.join(directory, 'site')), false);

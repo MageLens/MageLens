@@ -15,7 +15,7 @@ jobs:
     uses: ./.github/workflows/demo-reports.yml
   publish:
     name: Publish merged demo reports to GitHub Pages
-    if: ${{ needs.reports.result == 'success' }}
+    if: ${{ !cancelled() && (needs.reports.result == 'success' || needs.reports.result == 'failure') }}
     needs: reports
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -29,6 +29,8 @@ jobs:
     concurrency:
       group: demo-pages-main
       cancel-in-progress: false
+    env:
+      DEMO_MATRIX_RESULT: ${{ needs.reports.result }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,7 +40,7 @@ jobs:
           pattern: demo-report-*-attempt-${{ github.run_attempt }}
           path: demo-reports
       - name: Assemble site files from this merge
-        run: node tests/demo/assemble-site.cjs demo-reports demo-site "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT"
+        run: node tests/demo/assemble-site.cjs demo-reports demo-site "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT" "$DEMO_MATRIX_RESULT"
       - name: Confirm this commit is still main
         id: candidate
         shell: bash
