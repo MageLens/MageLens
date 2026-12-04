@@ -60,9 +60,17 @@ function discover(source = 'src') {
     return {roots, modules};
 }
 
-function specPatterns(runner = 'cypress') {
-    if (runner === 'playwright') return ['playwright/e2e/**/*.spec.{js,ts}', ...discover().modules.map(module => `src/${module.root}/Test/Playwright/**/*.spec.{js,ts}`)];
+function specPatterns() {
     return ['cypress/e2e/**/*.cy.js', ...discover().modules.map(module => `src/${module.root}/Test/Cypress/**/*.cy.js`)];
+}
+
+function playwrightSpecMatch() {
+    const directories = ['playwright/e2e', ...discover().modules.map(module => `src/${module.root}/Test/Playwright`)];
+    return directories.map(directory => {
+        // Playwright's string patterns can also match copies nested beneath testDir.
+        const prefix = (path.resolve(directory) + path.sep).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        return new RegExp(`^${prefix}.*\\.spec\\.(?:js|ts)$`);
+    });
 }
 
 function cypressSpecFiles() {
@@ -183,7 +191,7 @@ function nginxConfig(template, environment = process.env) {
     return ports.reduce((config, [key, value]) => config.replaceAll(`__${key}__`, String(Number(value))), template);
 }
 
-module.exports = {discover, files, writeRuntime, writeChanged, nginxConfig, specPatterns, cypressSpecFiles, noSpecsMessage, withThemeRoots, isCoverageExcluded, readCoverageConfig, warmupPaths, playwrightSpecFiles, readSpecSelection};
+module.exports = {discover, files, writeRuntime, writeChanged, nginxConfig, specPatterns, playwrightSpecMatch, cypressSpecFiles, noSpecsMessage, withThemeRoots, isCoverageExcluded, readCoverageConfig, warmupPaths, playwrightSpecFiles, readSpecSelection};
 
 async function main() {
     const [runner, mode, selectionFile] = process.argv.slice(2);

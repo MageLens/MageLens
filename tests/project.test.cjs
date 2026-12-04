@@ -93,7 +93,6 @@ test('Cypress discovers only its own project and module specs', t => {
         fs.writeFileSync(file, '');
     }
     assert.deepEqual(cypressSpecFiles(), ['cypress/e2e/shop.cy.js']);
-    assert.ok(specPatterns('playwright').includes(`${module}/Test/Playwright/**/*.spec.{js,ts}`));
 });
 
 test('Playwright discovers hidden and configured spec files without loading their fixtures', async t => {

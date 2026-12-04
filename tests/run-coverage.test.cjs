@@ -142,6 +142,25 @@ test('a late Playwright config log leaves prepared demo data available alongside
     assert.doesNotMatch(result.calls, /n98-magerun2|Test\/Playwright\/fixtures\.cjs/);
 });
 
+test('Playwright discovers project and installed module specs without their maintainer fixture copies', t => {
+    const specs = ['playwright/e2e/project.spec.ts', 'src/app/code/Magefan/Blog/Test/Playwright/custom.spec.js'];
+    const result = workflow(t, [], '', false, 'playwright', '6', directory => {
+        demoInstallation(directory, 'playwright', false);
+        for (const spec of specs) {
+            const installed = path.join(directory, spec);
+            fs.mkdirSync(path.dirname(installed), {recursive: true});
+            fs.writeFileSync(installed, '');
+            const fixture = path.join(directory, 'tests/fixtures/blog', spec);
+            fs.mkdirSync(path.dirname(fixture), {recursive: true});
+            fs.writeFileSync(fixture, 'throw new Error("Maintainer fixture cannot run directly");');
+        }
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const selection = JSON.parse(fs.readFileSync(path.join(result.directory, '.runtime/browser-spec-selection.json')));
+    assert.equal(selection.runner, 'playwright');
+    assert.deepEqual(selection.specs.sort(), specs.map(spec => path.join(result.directory, spec)).sort());
+});
+
 function excludeCypressSample(directory) {
     demoInstallation(directory, 'cypress');
     fs.appendFileSync(path.join(directory, 'cypress.config.cjs'),
