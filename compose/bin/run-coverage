@@ -59,13 +59,17 @@ lock_workflow
 # Discover specs before checking fixtures, starting coverage or replacing the previous report.
 discovery=(exec -T)
 if (( start_services )); then discovery=(run --rm --no-deps -T); fi
-selected_suite=$(dc "${discovery[@]}" runner node bin/project.cjs "$runner" --detect-demo) || {
+selection_file=.runtime/browser-spec-selection.json
+rm -f -- "$selection_file"
+dc "${discovery[@]}" runner node bin/project.cjs "$runner" --write-selection "$selection_file" || {
     status=$?
-    [[ -z "$selected_suite" ]] || printf '%s\n' "$selected_suite"
     (( status != 3 && ! start_services )) || exit "$status"
     fail 'Cannot discover tests on the browser runner. If services are stopped, use ./bin/run-coverage --start.'
 }
-selected_suite=${selected_suite##*$'\n'}
+selected_suite=$(dc "${discovery[@]}" runner node bin/project.cjs "$runner" --read-selection "$selection_file") ||
+    fail 'Cannot read the selected browser specs.'
+[[ "$selected_suite" == demo || "$selected_suite" == custom ]] ||
+    fail 'Invalid browser spec selection.'
 if [[ "$selected_suite" == demo ]]; then
     demo_variant=Cypress
     [[ "$runner" != playwright ]] || demo_variant=Playwright
@@ -263,7 +267,9 @@ say "Running the full $runner suite (preparation: ${SECONDS}s)"
 # A failed suite does not stop the remaining tests or the reports; the run still exits non-zero.
 browser_status=0
 measure_event start browser-suite
-dc exec -T runner node "$browser_script" || browser_status=$?
+browser_args=()
+if [[ "$runner" == cypress ]]; then browser_args=(--selection "$selection_file"); fi
+dc exec -T runner node "$browser_script" "${browser_args[@]}" || browser_status=$?
 measure_event end browser-suite "$browser_status"
 (( browser_status == 0 )) || record_failure "$browser_status" "$runner suite"
 say 'Running shared Magento CLI tests'

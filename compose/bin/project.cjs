@@ -66,8 +66,30 @@ function specPatterns(runner = 'cypress') {
 }
 
 function cypressSpecFiles() {
-    return fs.globSync(specPatterns('cypress'), {exclude: ['**/node_modules/**', '**/.runtime/**']})
-        .filter(file => fs.statSync(file).isFile()).sort();
+    const {e2e = {}} = require(path.resolve('cypress.config.cjs'));
+    const patterns = [].concat(e2e.specPattern ?? 'cypress/e2e/**/*.cy.{js,jsx,ts,tsx}');
+    const excludes = [].concat(e2e.excludeSpecPattern ?? '*.hot-update.js');
+    if (!patterns.some(pattern => pattern.includes('node_modules'))) excludes.push('**/node_modules/**');
+    const specs = fs.globSync(patterns, {exclude: excludes})
+        .filter(file => fs.statSync(file).isFile())
+        .map(file => path.relative(process.cwd(), path.resolve(file)).split(path.sep).join('/'));
+    return [...new Set(specs)].sort();
+}
+
+function readSpecSelection(file, runner) {
+    const selection = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (selection?.runner !== runner || !Array.isArray(selection.specs) || !selection.specs.length ||
+        selection.specs.some(spec => typeof spec !== 'string' || !spec.trim() || spec.includes('\0')) ||
+        new Set(selection.specs).size !== selection.specs.length) {
+        throw new Error('Invalid browser spec selection');
+    }
+    return selection.specs;
+}
+
+function selectsDemo(runner, specs) {
+    const demo = 'src/app/code/Magefan/Blog';
+    const sample = path.resolve(demo, runner === 'playwright' ? 'Test/Playwright/blog.spec.js' : 'Test/Cypress/blog.cy.js');
+    return fs.existsSync(path.join(demo, '.magelens-demo')) && specs.some(file => path.resolve(file) === sample);
 }
 
 async function playwrightSpecFiles() {
@@ -152,23 +174,22 @@ function nginxConfig(template, environment = process.env) {
     return ports.reduce((config, [key, value]) => config.replaceAll(`__${key}__`, String(Number(value))), template);
 }
 
-module.exports = {discover, files, writeRuntime, writeChanged, nginxConfig, specPatterns, cypressSpecFiles, noSpecsMessage, withThemeRoots, isCoverageExcluded, readCoverageConfig, warmupPaths, playwrightSpecFiles};
+module.exports = {discover, files, writeRuntime, writeChanged, nginxConfig, specPatterns, cypressSpecFiles, noSpecsMessage, withThemeRoots, isCoverageExcluded, readCoverageConfig, warmupPaths, playwrightSpecFiles, readSpecSelection};
 
 async function main() {
-    const [runner, mode] = process.argv.slice(2);
+    const [runner, mode, selectionFile] = process.argv.slice(2);
     if (!['cypress', 'playwright'].includes(runner)) throw new Error('Expected cypress or playwright');
+    if (mode === '--read-selection') {
+        console.log(selectsDemo(runner, readSpecSelection(selectionFile, runner)) ? 'demo' : 'custom');
+        return;
+    }
     const specs = runner === 'playwright' ? await playwrightSpecFiles() : cypressSpecFiles();
     if (!specs.length) {
         console.log(noSpecsMessage(runner));
         process.exitCode = 3;
         return;
     }
-    if (mode === '--detect-demo') {
-        const demo = 'src/app/code/Magefan/Blog';
-        const sample = path.resolve(demo, runner === 'playwright' ? 'Test/Playwright/blog.spec.js' : 'Test/Cypress/blog.cy.js');
-        const selected = fs.existsSync(path.join(demo, '.magelens-demo')) && specs.some(file => path.resolve(file) === sample);
-        console.log(selected ? 'demo' : 'custom');
-    }
+    if (mode === '--write-selection') fs.writeFileSync(selectionFile, JSON.stringify({runner, specs}), {flag: 'wx'});
 }
 
 if (require.main === module) {

@@ -33,6 +33,7 @@ function cypress(t, tests, args = []) {
         runs: [{spec: {relative: args.includes('--warmup') ? 'cypress/warmup/storefront.cy.js' : 'cypress/e2e/shop.cy.js'}, tests}]};
     return suite(t, 'run-browser.cjs', {
         'cypress/e2e/shop.cy.js': '',
+        'cypress.config.cjs': 'module.exports = {e2e: {specPattern: "cypress/e2e/**/*.cy.js"}};',
         'node_modules/cypress/index.js': `module.exports = {run: async () => (${JSON.stringify(results)})};`,
         'docker/runner/cypress-source/provenance.cjs': 'module.exports = {verifyInstalled: () => null};'
     }, args);
@@ -49,6 +50,24 @@ test('Cypress: a failed test fails the suite', t => {
     const result = cypress(t, [attempt('passes', 'passed'), attempt('fails', 'failed')]);
     assert.equal(result.status, 1);
     assert.match(result.stderr, /The full Cypress suite did not pass/);
+});
+
+test('Cypress executes the preflight selection and verifies the reported spec list', t => {
+    const selected = 'cypress/e2e/custom.cy.js';
+    const result = suite(t, 'run-browser.cjs', {
+        '.runtime/browser-spec-selection.json': JSON.stringify({runner: 'cypress', specs: [selected]}),
+        'cypress.config.cjs': 'throw new Error("Spec discovery should not run again");',
+        'node_modules/cypress/index.js': `
+            const assert = require('node:assert/strict');
+            module.exports.run = async options => {
+                assert.deepEqual(options.spec, [${JSON.stringify(selected)}]);
+                return {status: 'finished', totalTests: 1, totalFailed: 0,
+                    runs: [{spec: {relative: ${JSON.stringify(selected)}}, tests: [{title: ['passes'], state: 'passed'}]}]};
+            };
+        `,
+        'docker/runner/cypress-source/provenance.cjs': 'module.exports = {verifyInstalled: () => null};'
+    }, ['--selection', '.runtime/browser-spec-selection.json']);
+    assert.equal(result.status, 0, result.stderr);
 });
 
 test('Cypress: the warm-up still requires every test to pass', t => {

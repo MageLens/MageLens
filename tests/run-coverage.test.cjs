@@ -41,10 +41,16 @@ dc() {
             if [[ "$TEST_FAILURE" == empty-suite ]]; then
                 echo "No ${runner === "playwright" ? "Playwright" : "Cypress"} tests available"; return 3
             fi
-            if [[ -f src/app/code/Magefan/Blog/.magelens-demo ]]; then
-                if [[ "$1" == run ]]; then shift 5; else shift 3; fi
-                NODE_PATH="$DISCOVERY_NODE_PATH" "$@"
-            fi ;;
+            if [[ "$1" == run ]]; then shift 5; else shift 3; fi
+            if [[ "$4" == --write-selection && ! -f src/app/code/Magefan/Blog/.magelens-demo ]]; then
+                if [[ "$TEST_FAILURE" == invalid-selection ]]; then
+                    printf '{"runner":"%s","specs":[]}' "$3" > "$5"
+                else
+                    printf '{"runner":"%s","specs":["custom-spec.js"]}' "$3" > "$5"
+                fi
+                return
+            fi
+            NODE_PATH="$DISCOVERY_NODE_PATH" "$@" ;;
         *report-url.php) [[ "$TEST_FAILURE" != url ]] || return 1; echo 'http://custom.test:8080/shop/media/coverage/index.html' ;;
         *public-report.cjs) [[ "$TEST_FAILURE" != staging ]] || return 1; node bin/public-report.cjs ;;
         *project-hooks.php\\ cleanup) [[ "$TEST_FAILURE" != cleanup ]] || return 1; [[ "$TEST_FAILURE" != slow-cleanup ]] || sleep 1 ;;
@@ -111,12 +117,15 @@ function demoInstallation(directory, runner, sample = true) {
         fs.mkdirSync(path.join(directory, 'playwright'), {recursive: true});
         fs.copyFileSync(projectFile('playwright/reporter.cjs'), path.join(directory, 'playwright/reporter.cjs'));
         const config = fs.readFileSync(projectFile('playwright.config.cjs'), 'utf8');
-        fs.writeFileSync(path.join(directory, 'playwright.config.cjs'), config + "\nconsole.log('Playwright config loaded');\n");
+        fs.writeFileSync(path.join(directory, 'playwright.config.cjs'), config +
+            "\nprocess.once('beforeExit', () => console.log('Late Playwright config log'));\n");
+    } else {
+        fs.copyFileSync(projectFile('cypress.config.cjs'), path.join(directory, 'cypress.config.cjs'));
     }
     return module;
 }
 
-test('coverage passes prepared demo data to the browser alongside existing project fixtures', t => {
+test('a late Playwright config log leaves prepared demo data available alongside other fixtures', t => {
     const demo = {path: '/blog', warmupPaths: ['/blog']};
     const result = workflow(t, [], '', false, 'playwright', '6', directory => {
         demoInstallation(directory, 'playwright');
@@ -125,11 +134,56 @@ test('coverage passes prepared demo data to the browser alongside existing proje
         fs.writeFileSync(common, fs.readFileSync(common, 'utf8').replace("echo '{}' ;;", "echo '{\"Other_Module\":{\"id\":12}}' ;;"));
     });
     assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Late Playwright config log/);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, 'coverage/project-fixtures.json'))), {
         Other_Module: {id: 12}, Magefan_Blog: demo
     });
     assert.ok(result.calls.indexOf('.runtime/demo-fixtures.json') < result.calls.indexOf('--warmup'));
     assert.doesNotMatch(result.calls, /n98-magerun2|Test\/Playwright\/fixtures\.cjs/);
+});
+
+function excludeCypressSample(directory) {
+    demoInstallation(directory, 'cypress');
+    fs.appendFileSync(path.join(directory, 'cypress.config.cjs'),
+        "\nmodule.exports.e2e.excludeSpecPattern = '**/Test/Cypress/blog.cy.js';\n");
+}
+
+test('Cypress runs the configured custom spec while excluding the installed sample', t => {
+    const result = workflow(t, [], '', false, 'cypress', '6', directory => {
+        excludeCypressSample(directory);
+        const custom = 'custom-tests/shop.cypress.js';
+        fs.mkdirSync(path.join(directory, 'custom-tests'));
+        fs.writeFileSync(path.join(directory, custom), '');
+        fs.appendFileSync(path.join(directory, 'cypress.config.cjs'),
+            "module.exports.e2e.specPattern.push('custom-tests/*.cypress.js');\n");
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, '.runtime/browser-spec-selection.json'))), {
+        runner: 'cypress', specs: ['custom-tests/shop.cypress.js']
+    });
+    assert.match(result.calls, /run-browser\.cjs --selection \.runtime\/browser-spec-selection\.json/);
+    assert.doesNotMatch(result.calls, /\.runtime\/demo-fixtures\.json/);
+});
+
+test('Cypress keeps the previous report when its config excludes every spec', t => {
+    const result = workflow(t, ['--start'], '', false, 'cypress', '6', directory => {
+        excludeCypressSample(directory);
+        fs.writeFileSync(path.join(directory, 'coverage/index.html'), 'previous report');
+    });
+    assert.equal(result.status, 3, result.stderr);
+    assert.match(result.stdout, /No Cypress tests available/);
+    assert.equal(fs.readFileSync(path.join(result.directory, 'coverage/index.html'), 'utf8'), 'previous report');
+    assert.doesNotMatch(result.calls, /up --wait|prepare\.cjs|collection\.php/);
+});
+
+test('an invalid browser spec selection is rejected before touching coverage', t => {
+    const result = workflow(t, [], 'invalid-selection', false, 'playwright', '6', directory => {
+        fs.writeFileSync(path.join(directory, 'coverage/index.html'), 'previous report');
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /Invalid browser spec selection/);
+    assert.equal(fs.readFileSync(path.join(result.directory, 'coverage/index.html'), 'utf8'), 'previous report');
+    assert.doesNotMatch(result.calls, /prepare\.cjs|collection\.php/);
 });
 
 for (const runner of ['cypress', 'playwright']) {

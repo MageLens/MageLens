@@ -82,6 +82,8 @@ test('copied namespaces and both theme areas are discovered without the demonstr
 
 test('Cypress discovers only its own project and module specs', t => {
     workspace(t);
+    fs.writeFileSync('cypress.config.cjs', "module.exports = {e2e: {specPattern: require(" +
+        JSON.stringify(projectFile('bin/project.cjs')) + ").specPatterns()}};");
     const module = 'src/app/code/Acme/Blog';
     fs.mkdirSync(`${module}/etc`, {recursive: true});
     fs.writeFileSync(`${module}/etc/module.xml`, '<config><module name="Acme_Blog"/></config>');
