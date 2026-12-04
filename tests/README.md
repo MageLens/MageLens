@@ -73,13 +73,19 @@ GitHub's [runner specifications](https://docs.github.com/en/actions/reference/ru
 
 Dependabot checks GitHub Actions, npm and the PHP report Composer manifest weekly, with bounded open PR counts. Its npm proposals must keep `compose/dependencies.yaml`, both package manifests and both lockfiles synchronized; existing dependency tests enforce this. Dependabot cannot update the custom `compose/dependencies.yaml` format or Hyvä package manifest automatically. Review those pins against upstream security releases, then qualify updates in CI. Application Composer locks are generated inside isolated installations; installed `src/` locks are never committed by CI.
 
+## Demo reports
+
+The [Demo reports workflow](../.github/workflows/demo-reports.yml) runs both sample journeys in four fresh Mage-OS installations, covering Cypress and Playwright on Luma and Hyvä CSP. Each case uploads its validated HTML coverage report and test summary. The case fails when a journey fails or either targeted storefront controller is missing from the PHP report, or when their combined executable-line coverage falls below 75%.
+
+On updates to `main`, [Prepare demo site publication](../.github/workflows/demo-publish.yml) builds reports from that commit and assembles the validated reports into a `demo-site` artifact. Site deployment is a separate manual handoff. Download and inspect the artifact from that run before updating the live demo.
+
 ## Existing harness
 
 The workflow reuses `tests/e2e-isolated.sh` unchanged in its acceptance behavior. `npm run test:e2e` is available for focused local investigation; the full `npm run test:e2e:matrix` belongs in CI unless explicitly requested locally. Magento uses `MAGELENS_COMPOSER_AUTH_FILE` or `MAGELENS_COMPOSER_AUTH_VOLUME`; Mage-OS never copies those credentials.
 
 Use `MAGELENS_E2E_MODE=production bash tests/e2e-isolated.sh` to run the same acceptance suite against a compiled deployment. The harness deploys the disposable installation with `./bin/deploy-production` and exercises `./bin/run-coverage --refresh-assets`.
 
-By default, the test installs Luma with Cypress using the versions in `compose/dependencies.yaml`, runs the bundled browser suites, and verifies PHP, JavaScript, template and XML coverage reports. It also checks that reports belong to the current run, original source files are unchanged, and test data is cleaned up. The installer uses `--container-only` to generate HTTPS inside Docker; it does not edit host DNS or certificate trust.
+By default, the test installs Luma with Cypress using the versions in `compose/dependencies.yaml`, runs the first-party fixture suites, and verifies PHP, JavaScript, template and XML coverage reports. It also checks that reports belong to the current run, original source files are unchanged, and test data is cleaned up. The installer uses `--container-only` to generate HTTPS inside Docker; it does not edit host DNS or certificate trust.
 
 Each invocation has its own Compose project, image tags, database, credentials, and source. Ports default to **18080**, **18443**, and **16080**. Override `MAGELENS_TEST_PORT`, `MAGELENS_TEST_HTTPS_PORT`, and `MAGELENS_TEST_VIEW_PORT` when those ports are occupied or when running tests concurrently.
 
@@ -89,7 +95,7 @@ For focused local investigation, `MAGELENS_E2E_KEEP_ON_FAILURE=1` retains a fail
 
 Layout CLI proofs in a retained disposable workspace use the harness’s `-d auto_prepend_file=/application/docker/php/e2e/xml-layout-early-hooks.php` option. It installs native observers before application bootstrap; later collector subscribers use the shared dispatcher. The capability tests deliberately omit that prelude to verify that late installation blocks publication.
 
-Use `MAGELENS_E2E_FOCUS=default-coverage bash tests/e2e-isolated.sh` for an isolated Magento Open Source, Luma and Cypress installation with the bundled Blog. It runs `./bin/run-coverage` twice with the installer-selected cache settings. Both runs verify report publication and check that the Blog layouts earn current-run block, template and argument coverage after warm-up.
+Use `MAGELENS_E2E_FOCUS=default-coverage bash tests/e2e-isolated.sh` for an isolated Magento Open Source, Luma and Cypress installation with the first-party Blog fixture. It runs `./bin/run-coverage` twice with the installer-selected cache settings. Both runs verify report publication and check that the Blog layouts earn current-run block, template and argument coverage after warm-up.
 
 The source-attribution fixtures disable block HTML and full-page caches. Dedicated block-cache and built-in full-page-cache fixtures temporarily enable their request-local cache state, use unique keys and remove those entries after cold/warm checks. The full-page fixture also removes its namespaced entries through the existing interruption cleanup lifecycle. Separate native processes also verify cold layout construction, warm package/handle/schedule caches and a stale programmatic provider. Those proofs use isolated native cache keys, remove their entries, and validate bounded source evidence through the report pipeline. Native registry proofs separately exercise cold inputs, warm-cache zero hits, equal-valued replacements and missing-hook failures. The instruction inventory and platform evidence are recorded in [the layout XML inventory](layout-xml-inventory.md).
 

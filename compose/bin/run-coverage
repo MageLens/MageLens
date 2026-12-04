@@ -56,6 +56,16 @@ installed_runtime=$(cat .runtime/installed)
 [[ "$installed_runtime" == 6 ]] \
     || fail 'Rerun ./install.sh with your saved platform, theme and runner flags to install the current browser runner and PHP coverage hooks.'
 lock_workflow
+# Discover specs before starting coverage or replacing the previous report.
+if (( start_services )); then
+    dc run --rm --no-deps runner node bin/project.cjs "$runner"
+else
+    dc exec -T runner node bin/project.cjs "$runner" || {
+        status=$?
+        (( status != 3 )) || exit "$status"
+        fail 'Cannot discover tests on the browser runner. If services are stopped, use ./bin/run-coverage --start.'
+    }
+fi
 report_link=src/pub/media/coverage
 report_target=../../../coverage/.site
 if [[ -L "$report_link" ]]; then

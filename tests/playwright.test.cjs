@@ -10,7 +10,7 @@ const os = require('node:os');
 const path = require('node:path');
 const Reporter = require(projectFile('playwright/reporter.cjs'));
 const {isCoverageExcluded} = require(projectFile('bin/project.cjs'));
-const {observeStorefrontReadiness} = require(projectFile('src/app/code/Application/Blog/Test/storefront-readiness.cjs'));
+const {observeStorefrontReadiness} = require('./fixtures/blog/src/app/code/Application/Blog/Test/storefront-readiness.cjs');
 
 test('storefront readiness observes both real message sources in either order and resets for each document', () => {
     for (const order of [['messages-loaded', 'private-content-loaded'], ['private-content-loaded', 'messages-loaded']]) {

@@ -239,7 +239,7 @@ Modules can provide optional fixture hooks in `Test/MageLens/hooks.php`:
 | `prepare` | Before browser warm-up and coverage collection | One JSON value on stdout; diagnostics on stderr |
 | `cleanup` | When the run exits; also before preparation if a previous run was interrupted | Optional diagnostic output; safe to repeat |
 
-Cypress receives each module's `prepare` result through `Cypress.expose('projectFixtures')[moduleName]`. Playwright tests can read the same data from `coverage/project-fixtures.json`. The [blog hooks](../src/app/code/Application/Blog/Test/MageLens/hooks.php) provide an example of fixture creation and cleanup.
+Cypress receives each module's `prepare` result through `Cypress.expose('projectFixtures')[moduleName]`. Playwright tests can read the same data from `coverage/project-fixtures.json`. The [Magefan Blog sample hook](https://github.com/MageLens/SampleTests) demonstrates this fixture lifecycle.
 
 The result may include `warmupPaths`, an array of HTML page paths such as `["/admin/"]`. Both runners visit these pages after the homepage, before coverage collection. Paths must start with a single `/`; external URLs are not accepted.
 
@@ -348,7 +348,7 @@ Query it read-only with any client based on SQLite 3.37 or newer, or with `node:
 
 ```bash
 sqlite3 -readonly coverage/report.sqlite "SELECT file_path, covered, total, percent FROM file_totals WHERE module_name = 'Application_Blog' AND source_type = 'php' ORDER BY percent LIMIT 5"
-sqlite3 -readonly coverage/report.sqlite "SELECT start_line FROM uncovered_records WHERE file_path = 'app/code/Application/Blog/Model/Posts.php' AND metric = 'lines'"
+sqlite3 -readonly coverage/report.sqlite "SELECT start_line FROM uncovered_records WHERE file_path = 'app/code/Magefan/Blog/Controller/Post/View.php' AND metric = 'lines'"
 ```
 
 The [coverage-database skill](../.agents/skills/coverage-database/SKILL.md) gives coding agents the access rules and more example queries.

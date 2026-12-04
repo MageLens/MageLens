@@ -30,12 +30,13 @@ Run commands from the installed project root. Docker with Compose 2.24.4+, Git, 
 | Hyvä CSP | `--hyva` |
 | Cypress | Default |
 | Playwright | `--playwright` |
+| Magefan Blog and the selected browser sample suite | `--demo` |
 | Automated setup without host DNS or certificate changes | `--container-only [domain]` |
 
 Combine options as needed. For Mage-OS with Hyvä CSP and Playwright:
 
 ```bash
-./install.sh --mageos --hyva --playwright
+./install.sh --mageos --hyva --playwright --demo
 ./bin/run-coverage
 ```
 
@@ -49,7 +50,7 @@ Installation updates application setup, dependencies, configuration and services
 
 ## Work on an application
 
-Application modules belong in `src/app/code/`; local themes belong in `src/app/design/frontend/` or `src/app/design/adminhtml/`. Read any scoped `AGENTS.md` before changing a module. The bundled example is documented in [the Blog README](src/app/code/Application/Blog/README.md).
+Application modules belong in `src/app/code/`; local themes belong in `src/app/design/frontend/` or `src/app/design/adminhtml/`. Read any scoped `AGENTS.md` before changing a module.
 
 To use a complete existing project, copy its `composer.json`, `composer.lock`, `bin/magento`, `app/bootstrap.php` and other application files into `src/` before installation. Use `--mageos` for a Mage-OS project. The copied project's Composer lock controls its dependencies. Supply credentials for its private packages separately, without printing or committing them.
 

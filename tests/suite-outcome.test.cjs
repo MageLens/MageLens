@@ -19,7 +19,7 @@ function suite(t, script, stubs, args = [], env = {}) {
         fs.writeFileSync(path.join(root, file), content);
     };
     write(`bin/${script}`, fs.readFileSync(projectFile('bin', script)));
-    write('bin/project.cjs', `module.exports = {specPatterns: () => ['cypress/e2e/*.cy.js'], warmupPaths: () => ['/']};`);
+    write('bin/project.cjs', fs.readFileSync(projectFile('bin/project.cjs')));
     write('coverage/run.json', JSON.stringify({id: 'current-run'}));
     write('coverage/project-fixtures.json', '{}');
     for (const [file, content] of Object.entries(stubs)) write(file, content);
@@ -59,6 +59,7 @@ test('Cypress: the warm-up still requires every test to pass', t => {
 
 function playwright(t, results, status) {
     return suite(t, 'run-playwright.cjs', {
+        'playwright/e2e/shop.spec.js': '',
         'bin/browser-navigation.cjs': 'module.exports = {};',
         'node_modules/@playwright/test/index.js': 'module.exports = {chromium: null};',
         'node_modules/@playwright/test/cli.js': `require('node:fs').writeFileSync('coverage/playwright-results.json', ${JSON.stringify(JSON.stringify(results))});

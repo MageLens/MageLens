@@ -37,6 +37,7 @@ lock_workflow() { mkdir .runtime/workflow.lock; trap 'rmdir .runtime/workflow.lo
 dc() {
     printf '%s\\n' "$*" >> calls
     case "$*" in
+        *project.cjs*) [[ "$TEST_FAILURE" != empty-suite ]] || { echo "No ${runner === "playwright" ? "Playwright" : "Cypress"} tests available"; return 3; } ;;
         *report-url.php) [[ "$TEST_FAILURE" != url ]] || return 1; echo 'http://custom.test:8080/shop/media/coverage/index.html' ;;
         *public-report.cjs) [[ "$TEST_FAILURE" != staging ]] || return 1; node bin/public-report.cjs ;;
         *project-hooks.php\\ cleanup) [[ "$TEST_FAILURE" != cleanup ]] || return 1; [[ "$TEST_FAILURE" != slow-cleanup ]] || sleep 1 ;;
@@ -88,6 +89,16 @@ dc() {
 }
 
 for (const runner of ['cypress', 'playwright']) {
+
+test(`${runner}: an empty selected suite preserves the previous report and leaves services alone`, t => {
+    const result = workflow(t, ['--start', '--refresh-assets'], 'empty-suite', false, runner, '6', directory => {
+        fs.writeFileSync(path.join(directory, 'coverage/index.html'), 'previous report');
+    });
+    assert.equal(result.status, 3, result.stderr);
+    assert.match(result.stdout, new RegExp(`No ${runner === 'playwright' ? 'Playwright' : 'Cypress'} tests available`));
+    assert.equal(fs.readFileSync(path.join(result.directory, 'coverage/index.html'), 'utf8'), 'previous report');
+    assert.doesNotMatch(result.calls, /up --wait|prepare\.cjs|collection\.php/);
+});
 
 test(`${runner}: README flag reaches preparation and finalization only when requested`, t => {
     const defaultRun = workflow(t, [], '', false, runner);

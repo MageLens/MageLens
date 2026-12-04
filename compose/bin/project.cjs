@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Private Entrepreneur Vitalii Boiko
+// Copyright (c)  MageLens
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
@@ -65,6 +65,15 @@ function specPatterns(runner = 'cypress') {
     return ['cypress/e2e/**/*.cy.js', ...discover().modules.map(module => `src/${module.root}/Test/Cypress/**/*.cy.js`)];
 }
 
+function specFiles(runner) {
+    return fs.globSync(specPatterns(runner), {exclude: ['**/node_modules/**', '**/.runtime/**']})
+        .filter(file => fs.statSync(file).isFile()).sort();
+}
+
+function noSpecsMessage(runner) {
+    return `No ${runner === 'playwright' ? 'Playwright' : 'Cypress'} tests available`;
+}
+
 function isCoverageExcluded(file) {
     const normalized = file.replaceAll('\\', '/');
     return /(?:^|\/)(?:Test|Setup|node_modules|tailwind)\//.test(normalized)
@@ -129,4 +138,13 @@ function nginxConfig(template, environment = process.env) {
     return ports.reduce((config, [key, value]) => config.replaceAll(`__${key}__`, String(Number(value))), template);
 }
 
-module.exports = {discover, files, writeRuntime, writeChanged, nginxConfig, specPatterns, withThemeRoots, isCoverageExcluded, readCoverageConfig, warmupPaths};
+module.exports = {discover, files, writeRuntime, writeChanged, nginxConfig, specPatterns, specFiles, noSpecsMessage, withThemeRoots, isCoverageExcluded, readCoverageConfig, warmupPaths};
+
+if (require.main === module) {
+    const runner = process.argv[2];
+    if (!['cypress', 'playwright'].includes(runner)) throw new Error('Expected cypress or playwright');
+    if (!specFiles(runner).length) {
+        console.log(noSpecsMessage(runner));
+        process.exitCode = 3;
+    }
+}

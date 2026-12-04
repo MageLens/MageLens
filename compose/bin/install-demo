@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Copyright (c)  MageLens
+# SPDX-License-Identifier: Elastic-2.0
+# License: see LICENSE in the repository root.
+
+apply_demo_blog_patch() (
+    local patch="$ROOT/patches/magefan-blog/php-84-nullability.patch"
+    cd "$1"
+    export GIT_CEILING_DIRECTORIES="$ROOT"
+    # A previous installation already has the same compatibility fixes.
+    if ! git apply --no-index --reverse --check "$patch" >/dev/null 2>&1; then
+        git apply --no-index "$patch"
+    fi
+)
+
+install_demo() {
+    # Use the last free development release and a reviewed SampleTests commit.
+    local blog_sha=82c1e1dc5421f7f65aa59c757d6f1e512cdbc439
+    local samples_sha=e8fcd81f56e5696ccb59a296296a610cba199261
+    local stage=.runtime/demo-stage module=src/app/code/Magefan/Blog engine installed directory
+    local marker="$module/.magelens-demo"
+    if [[ -L src/app/code/Magefan || -L "$module" || -d src/vendor/magefan/module-blog ]]; then
+        fail 'An existing Magefan Blog installation occupies the demo source location. Use a separate MageLens project for --demo.'
+    fi
+    if [[ -e "$module" ]]; then
+        [[ -f "$marker" && "$(cat "$marker")" == "$blog_sha" ]] || fail 'Magefan Blog already exists in src/app/code. Use a separate MageLens project for --demo.'
+    else
+        mkdir -p "$stage/blog" src/app/code/Magefan
+        download_with_retry wget -qO "$stage/blog.tar.gz" "https://codeload.github.com/magefan/module-blog/tar.gz/$blog_sha"
+        tar -xzf "$stage/blog.tar.gz" --strip-components=1 -C "$stage/blog"
+        [[ -f "$stage/blog/registration.php" && -f "$stage/blog/composer.json" ]] || fail 'The pinned Magefan Blog archive is incomplete.'
+        apply_demo_blog_patch "$stage/blog"
+        printf '%s\n' "$blog_sha" > "$stage/blog/.magelens-demo"
+        mv "$stage/blog" "$module"
+    fi
+    apply_demo_blog_patch "$module"
+
+    engine=Cypress
+    [[ "$MAGELENS_RUNNER" != playwright ]] || engine=Playwright
+    installed=".runtime/demo-samples-$MAGELENS_RUNNER"
+    for directory in "$module/Test" "$module/Test/$engine" "$module/Test/MageLens"; do
+        [[ ! -L "$directory" ]] || fail "Cannot install sample tests into the symlink $directory."
+    done
+    if [[ ! -f "$installed" || "$(cat "$installed")" != "$samples_sha" ]]; then
+        mkdir -p "$stage/samples"
+        download_with_retry wget -qO "$stage/samples.tar.gz" "https://codeload.github.com/MageLens/SampleTests/tar.gz/$samples_sha"
+        tar -xzf "$stage/samples.tar.gz" --strip-components=1 -C "$stage/samples"
+        [[ -f "$stage/samples/Test/MageLens/hooks.php" && -f "$stage/samples/Test/$engine/support.js" ]] || fail 'The pinned sample suite archive is incomplete.'
+        # Keep user-authored files on reinstall or a runner switch.
+        mkdir -p "$module/Test"
+        cp -Rn "$stage/samples/Test/$engine" "$stage/samples/Test/MageLens" "$module/Test/"
+        printf '%s\n' "$samples_sha" > "$installed"
+    fi
+    rm -rf "$stage"
+}
+
+resolve_demo_dependencies() {
+    local blog_version=2.12.4
+    if ! dc run --rm --no-deps phpfpm php /application/docker/php/demo-composer.php "$blog_version" --check; then
+        dc run --rm --no-deps phpfpm php /application/docker/php/demo-composer.php "$blog_version"
+        dc run --rm --no-deps phpfpm composer update magefan/module-blog --with-dependencies --minimal-changes --prefer-dist --no-interaction --no-progress
+    fi
+}

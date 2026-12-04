@@ -38,6 +38,7 @@
 !/bin/javascript-attempts.cjs
 !/bin/report-attribution.cjs
 !/bin/install
+!/bin/install-demo
 !/bin/image-inputs.cjs
 !/bin/prepare-images
 !/bin/sync-runner-dependencies

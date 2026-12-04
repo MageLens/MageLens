@@ -5,7 +5,7 @@
 const fs = require('node:fs');
 const {spawnSync} = require('node:child_process');
 const {chromium} = require('@playwright/test');
-const {warmupPaths} = require('./project.cjs');
+const {noSpecsMessage, specFiles, warmupPaths} = require('./project.cjs');
 const {disablePageTransitions, installPlaywrightAdminDependencies} = require('./browser-navigation.cjs');
 
 async function main() {
@@ -29,6 +29,7 @@ async function main() {
         } finally { await browser.close(); }
         return;
     }
+    if (!specFiles('playwright').length) throw new Error(noSpecsMessage('playwright'));
     const result = spawnSync(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '--config=playwright.config.cjs'], {stdio: 'inherit'});
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error('Playwright failed. Inspect coverage/playwright-results.json and coverage/playwright-artifacts.');

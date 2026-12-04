@@ -8,7 +8,7 @@ License: see LICENSE in the repository root.
 
 This supplements the project [AGENTS.md](../../../../../AGENTS.md). Paths below are relative to this module unless stated otherwise.
 
-`Application_Blog` is the bundled example for trying PHP, JavaScript, template and XML configuration coverage on Magento Open Source or Mage-OS. Read [README.md](README.md) for behavior and scenarios.
+`Application_Blog` is the CI fixture for validating PHP, JavaScript, template and XML configuration coverage on Magento Open Source or Mage-OS. Read [README.md](README.md) for behavior and scenarios.
 
 From the installed project root, use `./install.sh --mageos` for Mage-OS. Add `--hyva` for Hyvä CSP, and add `--playwright` for Playwright. Omit `--mageos` for Magento Open Source. Run `./bin/run-coverage` to execute the demo scenarios and open `coverage/index.html` afterward. Repeat the same platform, theme and runner flags when reinstalling.
 
