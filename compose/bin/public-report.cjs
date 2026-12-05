@@ -15,7 +15,7 @@ const downloads = new Set([
         .flatMap(directory => ['report.css', 'php-code-coverage.LICENSE'].map(file => `${directory}/${file}`)), 'report.sqlite', 'schema.sql', 'summary.json', 'javascript-summary.json', 'javascript-scope.json',
     'php/clover.xml', 'php/line-coverage.json', 'templates/coverage-summary.json', 'xml/coverage.json',
     'html-validation/results.json',
-    ...['cypress', 'playwright', 'php', 'js', 'templates'].map(name => `badges/${name}.svg`),
+    ...['cypress', 'playwright', 'php', 'js', 'templates', 'xml'].map(name => `badges/${name}.svg`),
     ...['_js/source-view.js', '_js/coverage-table.js', '_css/custom.css', '_css/style.css'].map(name => `php/${name}`),
     ...['js', 'js-application', 'js-libraries'].flatMap(directory =>
         ['coverage-final.json', 'coverage-summary.json'].map(name => `${directory}/${name}`))
