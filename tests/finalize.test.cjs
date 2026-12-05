@@ -88,6 +88,8 @@ for (const covered of [0, 1]) test(`publishes valid ${covered * 100}% coverage w
     const summary = JSON.parse(fs.readFileSync(`${fixture.root}/coverage/summary.json`));
     assert.equal(summary.schemaVersion, 1);
     assert.equal(summary.metrics.php.percent, covered * 100);
+    const xmlBadge = fs.readFileSync(`${fixture.root}/coverage/badges/xml.svg`, 'utf8');
+    assert.ok(xmlBadge.includes(`aria-label="XML configuration lines: ${(covered * 100).toFixed(2)}%"`));
 });
 
 test('language overview totals match their linked trees for a template with only inline JavaScript', t => {
@@ -227,16 +229,19 @@ test('a report from a different run cannot publish passing badges', t => {
     assert.ok(!fs.existsSync(`${fixture.root}/coverage/summary.json`));
 });
 
-test('the main report uses N/A when XML has no measured lines', t => {
+test('the main report, badge and opted-in README use N/A when XML has no measured lines', t => {
     const fixture = reports(t, 1);
     const file = 'coverage/xml/coverage.json';
     const xml = JSON.parse(fs.readFileSync(path.join(fixture.root, file)));
-    fixture.json(file, {...xml, covered: 0, total: 0, percent: null});
-    const result = fixture.run();
+    fixture.json(file, {...xml, covered: 0, total: 0, percent: null, files: []});
+    const result = fixture.run(['--update-readme']);
     assert.equal(result.status, 0, result.stderr);
     const html = fs.readFileSync(path.join(fixture.root, 'coverage/index.html'), 'utf8');
     assert.match(html, /href="combined\/language-xml\.html"[^>]*>XML lines[\s\S]*?<td class="percentage" data-level="">N\/A<\/td>/);
     assert.equal(JSON.parse(fs.readFileSync(path.join(fixture.root, 'coverage/summary.json'))).metrics.xml.percent, null);
+    assert.match(fs.readFileSync(`${fixture.root}/coverage/badges/xml.svg`, 'utf8'), /aria-label="XML configuration lines: N\/A"/);
+    assert.ok(fs.readFileSync(`${fixture.root}/README.md`, 'utf8').includes(
+        '[![XML configuration lines: N/A](coverage/badges/xml.svg)](coverage/xml/index.html)'));
 });
 
 test('unsupported template directives remain visible when scripts and browser tests pass', t => {
@@ -263,7 +268,7 @@ for (const runner of ['cypress', 'playwright']) {
             const result = fixture.run();
             assert.equal(result.status, 0, result.stderr);
             assert.equal(fs.readFileSync(file, 'utf8'), readme);
-            for (const type of [runner, 'php', 'js', 'templates']) {
+            for (const type of [runner, 'php', 'js', 'templates', 'xml']) {
                 assert.match(fs.readFileSync(`${fixture.root}/coverage/badges/${type}.svg`, 'utf8'), /<svg/);
             }
         });
@@ -275,6 +280,7 @@ for (const runner of ['cypress', 'playwright']) {
         const result = fixture.run(['--update-readme']);
         assert.equal(result.status, 0, result.stderr);
         const readme = fs.readFileSync(file, 'utf8');
+        assert.ok(readme.includes('[![XML configuration lines: 100.00%](coverage/badges/xml.svg)](coverage/xml/index.html)'));
         assert.match(readme, new RegExp(`coverage/badges/${runner}\\.svg`));
         assert.match(readme, /Full .* run: `fixture`/);
         assert.doesNotMatch(readme, /Coverage has not completed/);

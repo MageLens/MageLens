@@ -81,11 +81,11 @@ fs.writeFileSync('coverage/summary.json', JSON.stringify(versionReportData({run:
     templateLimitations: limitations}), null, 2));
 fs.mkdirSync('coverage/badges', {recursive: true});
 fs.writeFileSync(`coverage/badges/${runner}.svg`, cypressBadge(tests, runner));
-for (const [type, metric] of Object.entries(metrics).filter(([type]) => type !== 'xml')) {
+for (const [type, metric] of Object.entries(metrics)) {
     fs.writeFileSync(`coverage/badges/${type}.svg`, badge(type, metric.percent));
 }
 const executed = outcomes[runner].passed + outcomes[runner].failed;
-if (process.argv.includes('--update-readme')) setBadgeSection(`[![${label}: ${outcomes[runner].passed}/${executed} passed](coverage/badges/${runner}.svg)](coverage/index.html)\n` + Object.entries(metrics).filter(([type]) => type !== 'xml').map(([type, metric]) =>
+if (process.argv.includes('--update-readme')) setBadgeSection(`[![${label}: ${outcomes[runner].passed}/${executed} passed](coverage/badges/${runner}.svg)](coverage/index.html)\n` + Object.entries(metrics).map(([type, metric]) =>
     `[![${metric.label}: ${formatPercent(metric.percent)}](coverage/badges/${type}.svg)](coverage/${type}/index.html)`
 ).join('\n') + `\n\nFull ${label} run: \`${run.id}\` · ${generatedAt}`);
 fs.rmSync('coverage/.active-run', {force: true});
