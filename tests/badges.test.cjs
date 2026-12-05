@@ -26,6 +26,7 @@ test('missing, duplicate and reversed markers fail without rewriting README', ()
 
 test('SVG values derive from the supplied report and invalid metrics are rejected', () => {
     assert.match(badge('php', 37.125), /37\.13%/);
+    assert.match(badge('xml', 37.125), /aria-label="XML configuration lines: 37\.13%"/);
     assert.match(badge('templates', 0), /0\.00%/);
     assert.match(badge('templates', null), /Template executable lines: N\/A/);
     assert.match(badge('templates', null), /fill="#555"/);

@@ -7,11 +7,12 @@ const path = require('node:path');
 const START = '<!-- coverage-badges:start -->';
 const END = '<!-- coverage-badges:end -->';
 const icons = {
+    xml: {text: 'XML', color: '#a3a7d5', label: 'XML configuration lines'},
     php: {file: 'php', color: '#a3a7d5', label: 'PHP lines'},
     js: {file: 'javascript', color: '#f7df1e', label: 'JavaScript statements'},
     templates: {file: 'html5', color: '#e34f26', label: 'Template executable lines'},
     cypress: {file: 'cypress', color: '#69d3a7', label: 'Cypress'},
-    playwright: {file: null, color: '#69d3a7', label: 'Playwright'}
+    playwright: {text: 'PW', color: '#69d3a7', label: 'Playwright'}
 };
 const escape = value => String(value).replace(/[&<>"']/g, character => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -31,7 +32,8 @@ function renderBadge(type, value, color) {
     const icon = icons[type];
     if (!icon) throw new Error('Unknown badge icon');
     const source = icon.file ? fs.readFileSync(path.join(__dirname, '../assets/badge-icons', `${icon.file}.svg`), 'utf8') : '';
-    const drawing = icon.file ? source.match(/<path\s+d="[^"]+"\s*\/>/g)?.join('') : '<text x="0" y="19" font-family="sans-serif" font-size="14">PW</text>';
+    const drawing = icon.file ? source.match(/<path\s+d="[^"]+"\s*\/>/g)?.join('') :
+        `<text x="0" y="19" font-family="sans-serif" font-size="14">${icon.text}</text>`;
     if (!drawing) throw new Error(`Missing SVG icon: ${type}`);
     const left = 40;
     const right = Math.ceil(value.length * 8.5) + 20;

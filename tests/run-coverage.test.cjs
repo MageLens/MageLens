@@ -607,7 +607,7 @@ test('local web report stages only presentation files and never follows input sy
     const coverage = path.join(root, 'coverage');
     const expected = ['index.html', 'overview.js', 'report.css', 'tests/attempt-1.html', 'combined/index.html', 'combined/source-1.html', 'combined/tree.js', 'combined/report.css',
         'report.sqlite', 'schema.sql', 'summary.json', 'php/clover.xml', 'php/_js/source-view.js',
-        'js/report.css', 'js-application/index.html', 'templates/files/view.html', 'xml/coverage.json', 'badges/php.svg',
+        'js/report.css', 'js-application/index.html', 'templates/files/view.html', 'xml/coverage.json', 'badges/php.svg', 'badges/xml.svg',
         'html-validation/index.html', 'html-validation/results.json'];
     const privateFiles = ['attribution/index.json', 'raw/php/private.json', 'raw/templates/private.html', 'raw/html-validation/private.json', 'project-fixtures.json',
         'php/coverage-summary.json', 'playwright-artifacts/trace.zip', 'share-with-source.html'];
