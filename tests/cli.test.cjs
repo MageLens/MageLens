@@ -24,7 +24,7 @@ set -euo pipefail
 fail() { printf '%s\\n' "$*" >&2; exit 1; }
 dc() {
     case "$*" in
-        'exec -T runner node bin/run-cli.cjs') node bin/run-cli.cjs ;;
+        'exec -T runner bash bin/runner-suite run node bin/run-cli.cjs') node bin/run-cli.cjs ;;
         *'/cli-command.php '*) node bin/fixture.cjs ;;
         *) return 1 ;;
     esac

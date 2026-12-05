@@ -190,6 +190,7 @@ fi
         exit
     fi
     bash tests/runner-container.sh "$(./bin/application-compose images -q runner)"
+    ./bin/runner node --test tests/verify-runner-suite.cjs
     # Verify HTTPS routing through nginx, including the read-only viewer redirect.
     ./bin/application-compose exec -T phpfpm bash -c '
         set -euo pipefail
@@ -278,6 +279,44 @@ fi
     cp .runtime/e2e-installation.json coverage/installation.json
     mkdir -p "$artifacts/$runner"
     cp -a coverage "$artifacts/$runner/"
+    # Ctrl-C during the browser suite must also stop the suite inside the runner container;
+    # the failed run below then shows that the next run starts and publishes normally.
+    # Prints suite processes in the runner: those with the suite marker and any browser runner process.
+    runner_suite_processes() {
+        ./bin/runner bash -c 'for process in /proc/[0-9]*; do
+                [[ "${process#/proc/}" != $$ ]] || continue
+                command=$(tr "\0" " " < "$process/cmdline" 2>/dev/null) || continue
+                if tr "\0" "\n" < "$process/environ" 2>/dev/null | grep -qx MAGELENS_RUNNER_SUITE=1; then printf "%s\n" "$command"; continue; fi
+                case "${command,,}" in *run-browser.cjs*|*run-playwright.cjs*|*/chrome*|*cypress*) printf "%s\n" "$command" ;; esac
+            done'
+    }
+    interrupted_log=.runtime/coverage-interrupted.log
+    # Job control gives the run its own process group, which Ctrl-C in a terminal signals as a whole.
+    set -m
+    MAGELENS_MAGERUN_OFFLINE=1 ./bin/run-coverage > "$interrupted_log" 2>&1 &
+    interrupted=$!
+    set +m
+    # Interrupt once the suite has opened its browser.
+    browser_open=0
+    for (( second = 0; second < 900 && !browser_open; second++ )); do
+        kill -0 "$interrupted" 2>/dev/null || break
+        # Not a pipe into grep -q: with pipefail, its early exit would fail the scan on long output.
+        if grep -qF "Running the full $runner suite" "$interrupted_log" && [[ -f .runtime/runner-suite ]] \
+            && [[ "$(runner_suite_processes)" == */chrome* ]]; then
+            browser_open=1
+        else
+            sleep 1
+        fi
+    done
+    (( browser_open )) || { cat "$interrupted_log" >&2; fail 'The run ended or timed out before its browser suite opened a browser.'; }
+    kill -INT -- "-$interrupted"
+    interrupted_status=0
+    wait "$interrupted" || interrupted_status=$?
+    cp "$interrupted_log" "$artifacts/coverage-interrupted.log"
+    (( interrupted_status == 130 )) || fail "The interrupted run exited with $interrupted_status instead of 130."
+    [[ ! -e .runtime/runner-suite ]] || fail 'The interrupted run left its suite record.'
+    leftover=$(runner_suite_processes)
+    [[ -z "$leftover" ]] || { printf 'Still running:\n%s\n' "$leftover" >&2; fail 'The interrupted suite still runs in the runner container.'; }
     # A failed test must not prevent coverage publication. This runs after the compared report
     # is saved, with one disposable spec in place of the acceptance specs, which are restored after.
     specs=.runtime/acceptance-specs
