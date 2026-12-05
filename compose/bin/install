@@ -6,9 +6,10 @@
 source "$(dirname "$0")/common"
 container_only=0
 build_from_source=0
+demo=0
 requested_domain=''
 requested_project=''
-usage='Usage: ./install.sh [--build-from-source] [--project-name NAME] [--mageos] [--hyva] [--playwright] [--container-only] [domain]'
+usage='Usage: ./install.sh [--build-from-source] [--project-name NAME] [--mageos] [--hyva] [--playwright] [--demo] [--container-only] [domain]'
 previous_platform=$MAGELENS_PLATFORM
 export MAGELENS_THEME=luma MAGELENS_RUNNER=cypress MAGELENS_PLATFORM=magento
 while (( $# )); do
@@ -23,6 +24,7 @@ while (( $# )); do
             [[ -n "$requested_project" ]] || fail '--project-name requires a name, for example: --project-name client-shop.' ;;
         --container-only) container_only=1 ;;
         --build-from-source) build_from_source=1 ;;
+        --demo) demo=1 ;;
         --mageos) MAGELENS_PLATFORM=mageos ;;
         --hyva) MAGELENS_THEME=hyva ;;
         --nocsp|-nocsp) unsupported_legacy_hyva ;;
@@ -30,6 +32,7 @@ while (( $# )); do
         --help|-h)
             printf '%s\n' "$usage"
             printf 'Default: Magento Open Source, Luma and Cypress. --mageos selects Mage-OS; --hyva selects Hyva CSP; --playwright selects Playwright. Legacy non-CSP Hyva is no longer supported.\n'
+            printf 'Demo: --demo installs Magefan Blog and the selected browser sample suite.\n'
             printf 'Images: pull compatible, digest-pinned release images by default; --build-from-source builds locally. Missing compatible release images fall back to source builds.\n'
             printf 'Project name: --project-name NAME > COMPOSE_PROJECT_NAME environment > saved .env > magelens. Saved for all commands; an existing installation cannot change projects. Domain and ports are independent.\n'
             exit 0 ;;
@@ -107,6 +110,12 @@ fi
 dc stop -t 60 app phpfpm
 say "Preparing local $MAGELENS_PLATFORM_NAME source in src/ (preserving an existing installation)"
 dc run --rm --no-deps workspace
+mkdir -p src/app/code
+if (( demo )); then
+    say 'Installing Magefan Blog and sample tests'
+    source "$ROOT/bin/install-demo"
+    install_demo
+fi
 if [[ "$MAGELENS_THEME" == hyva ]]; then
     say "Installing Hyva $HYVA_VERSION"
     if ! dc run --rm --no-deps phpfpm php /application/docker/php/install-hyva.php --check; then
@@ -115,10 +124,16 @@ if [[ "$MAGELENS_THEME" == hyva ]]; then
     fi
 fi
 dc run --rm --no-deps runner node bin/prepare.cjs --plain
+if (( demo )); then resolve_demo_dependencies; fi
 say 'Starting the application database and search services'
 start_dependencies
 say "Installing/configuring $MAGELENS_PLATFORM_NAME and discovered custom modules"
 dc run --rm --no-deps --user root phpfpm bash /application/docker/php/install-magento.sh
+if (( demo )) && [[ ! -f .runtime/demo-enabled ]]; then
+    dc run --rm --no-deps phpfpm php bin/magento config:set mfblog/general/enabled 1
+    dc run --rm --no-deps phpfpm php bin/magento cache:clean config full_page
+    touch .runtime/demo-enabled
+fi
 dc run --rm --no-deps phpfpm php /application/docker/php/theme-scope.php > .runtime/active-themes.json
 dc exec -T runner node bin/prepare.cjs --runtime-only --theme-roots .runtime/active-themes.json
 if (( container_only )); then
@@ -148,4 +163,14 @@ dc exec -T app sh -c 'curl --fail --silent --show-error --insecure --retry 30 --
 printf '6\n' > .runtime/installed
 say "MageLens is ready. Open $(dc exec -T phpfpm bash /application/docker/php/base-url.sh --print)"
 say "Watch tests at $(dc exec -T phpfpm bash /application/docker/php/base-url.sh --print-viewer)"
-printf 'Installed %s %s, %s with %s. Run ./bin/run-coverage (no host Node required).\n' "$MAGELENS_PLATFORM_NAME" "$MAGELENS_PLATFORM_VERSION" "$MAGELENS_THEME" "$MAGELENS_RUNNER"
+printf 'Installed %s %s, %s with %s.\n' "$MAGELENS_PLATFORM_NAME" "$MAGELENS_PLATFORM_VERSION" "$MAGELENS_THEME" "$MAGELENS_RUNNER"
+spec_status=0
+dc exec -T runner node bin/project.cjs "$MAGELENS_RUNNER" || spec_status=$?
+case "$spec_status" in
+    0) if (( demo )); then
+           printf 'Prepare sample data using the demo instructions in docs/coverage.md.\n'
+       fi
+       printf 'Run ./bin/run-coverage (no host Node required).\n' ;;
+    3) ;; # The discovery command already printed the empty-suite message.
+    *) exit "$spec_status" ;;
+esac

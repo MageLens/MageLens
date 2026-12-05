@@ -1,12 +1,12 @@
-// SPDX-FileCopyrightText: Private Entrepreneur Vitalii Boiko
+// Copyright (c)  MageLens
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
 const {defineConfig} = require('@playwright/test');
-const {specPatterns} = require('./bin/project.cjs');
+const {playwrightSpecMatch} = require('./bin/project.cjs');
 module.exports = defineConfig({
     testDir: '.',
-    testMatch: specPatterns('playwright'),
+    testMatch: playwrightSpecMatch(),
     testIgnore: ['**/node_modules/**', '**/.runtime/**'],
     workers: 1,
     retries: 0,

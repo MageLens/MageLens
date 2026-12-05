@@ -21,7 +21,7 @@ const browserVersions = {
     ISTANBUL_LIB_REPORT_VERSION: '3.0.1',
     ISTANBUL_REPORTS_VERSION: '3.2.0',
     PLAYWRIGHT_VERSION: '1.64.1',
-    CYPRESS_VERSION: '16.2.0', TEMPLATE_COVERAGE_VERSION: '1.5.2',
+    CYPRESS_VERSION: '16.2.0', CYPRESS_GLOBBY_VERSION: '11.1.0', TEMPLATE_COVERAGE_VERSION: '1.5.2',
     CYPRESS_CODE_COVERAGE_VERSION: '4.1.0', ISTANBUL_LIB_COVERAGE_VERSION: '3.2.3',
     ISTANBUL_LIB_INSTRUMENT_VERSION: '6.0.4', NYC_VERSION: '18.0.1', HTML_VALIDATE_VERSION: '11.21.0',
     MUSTACHE_VERSION: '4.2.0', CORE_VERSION: '0.1.0-test.1'
@@ -30,14 +30,26 @@ const browserPackages = {
     ISTANBUL_LIB_REPORT_VERSION: 'istanbul-lib-report',
     ISTANBUL_REPORTS_VERSION: 'istanbul-reports',
     PLAYWRIGHT_VERSION: '@playwright/test',
-    CYPRESS_VERSION: 'cypress', TEMPLATE_COVERAGE_VERSION: '@magelens/magento-template-coverage',
+    CYPRESS_VERSION: 'cypress', CYPRESS_GLOBBY_VERSION: '@magelens/cypress-globby', TEMPLATE_COVERAGE_VERSION: '@magelens/magento-template-coverage',
     CYPRESS_CODE_COVERAGE_VERSION: '@cypress/code-coverage', ISTANBUL_LIB_COVERAGE_VERSION: 'istanbul-lib-coverage',
     ISTANBUL_LIB_INSTRUMENT_VERSION: 'istanbul-lib-instrument', NYC_VERSION: 'nyc', HTML_VALIDATE_VERSION: 'html-validate',
     MUSTACHE_VERSION: 'mustache', CORE_VERSION: '@magelens/core'
 };
-const manifestPin = (key, version) => key === 'CORE_VERSION' ? 'https://codeload.github.com/MageLens/Core/tar.gz/refs/tags/v' + version : version;
-const lockedPin = version => version.startsWith('https://codeload.github.com/')
-    ? {resolved: version, version: version.split('/').at(-1).slice(1), integrity: 'sha512-fixture'} : {version};
+const manifestPin = (key, version) => {
+    if (key === 'CORE_VERSION') return 'https://codeload.github.com/MageLens/Core/tar.gz/refs/tags/v' + version;
+    if (key === 'CYPRESS_GLOBBY_VERSION') return 'npm:globby@' + version;
+    return version;
+};
+const lockedPin = pin => {
+    if (pin.startsWith('https://codeload.github.com/')) {
+        return {resolved: pin, version: pin.split('/').at(-1).slice(1), integrity: 'sha512-fixture'};
+    }
+    if (pin.startsWith('npm:')) {
+        const separator = pin.lastIndexOf('@');
+        return {name: pin.slice(4, separator), version: pin.slice(separator + 1)};
+    }
+    return {version: pin};
+};
 const select = (content, values) => Object.entries(values).reduce((text, [key, value]) =>
     text.replace(new RegExp(`^${key}:.*$`, 'm'), `${key}: \"${value}\"`), content);
 
@@ -46,7 +58,11 @@ function checkDependencyContext(directory, runner) {
     const lock = JSON.parse(fs.readFileSync(path.join(directory, 'package-lock.json')));
     assert.equal(lock.version, manifest.version, 'Release versions must match');
     assert.equal(lock.packages[''].version, manifest.version, 'Root package versions must match');
-    const selected = Object.entries(browserPackages).filter(([key]) => runner === 'cypress' ? key !== 'PLAYWRIGHT_VERSION' : !['CYPRESS_VERSION', 'CYPRESS_CODE_COVERAGE_VERSION'].includes(key));
+    const selected = Object.entries(browserPackages).filter(([key]) => {
+        if (runner === 'contributor') return true;
+        if (runner === 'cypress') return key !== 'PLAYWRIGHT_VERSION';
+        return !['CYPRESS_VERSION', 'CYPRESS_CODE_COVERAGE_VERSION', 'CYPRESS_GLOBBY_VERSION'].includes(key);
+    });
     assert.deepEqual(Object.keys(manifest.devDependencies).sort(), selected.map(([, name]) => name).sort());
     assert.deepEqual(lock.packages[''].devDependencies, manifest.devDependencies);
     for (const [key, name] of selected) {
@@ -58,6 +74,9 @@ function checkDependencyContext(directory, runner) {
             assert.equal(entry.resolved, expected);
             assert.equal(entry.version, configured(key));
             assert.match(entry.integrity, /^sha512-/);
+        } else if (key === 'CYPRESS_GLOBBY_VERSION') {
+            assert.equal(entry.name, 'globby');
+            assert.equal(entry.version, configured(key));
         } else if (local) {
             assert.ok(fs.existsSync(path.join(directory, '.runtime/template-coverage.tgz')));
         } else {
@@ -67,9 +86,9 @@ function checkDependencyContext(directory, runner) {
     return {manifest, lock};
 }
 function checkContributorDependencies(contributorRoot, runtimeRoot, runner) {
-    const contributor = checkDependencyContext(contributorRoot, 'cypress');
+    const contributor = checkDependencyContext(contributorRoot, 'contributor');
     const runtime = checkDependencyContext(runtimeRoot, runner);
-    const runnerPackages = new Set(['cypress', '@cypress/code-coverage', '@playwright/test']);
+    const runnerPackages = new Set(['cypress', '@cypress/code-coverage', '@playwright/test', '@magelens/cypress-globby']);
     for (const [name, version] of Object.entries(contributor.manifest.devDependencies)) {
         if (runnerPackages.has(name)) continue;
         assert.equal(version, runtime.manifest.devDependencies[name], name);
@@ -90,11 +109,12 @@ test('contributor tooling and the selected runtime validate their own runner and
     if (contributorRoot === root) return; // E2E runs in a standalone copy.
     checkContributorDependencies(contributorRoot, root, runtimeRunner());
 });
-test('E2E verifies installed versions and the locked source of pinned tarballs', t => {
+test('E2E verifies installed versions and the identities of pinned tarballs and aliases', t => {
     const directory = workspace(t);
     const dependencies = {
         'html-validate': '11.24.0',
         '@magelens/core': manifestPin('CORE_VERSION', '0.1.0'),
+        '@magelens/cypress-globby': manifestPin('CYPRESS_GLOBBY_VERSION', '11.1.0'),
         '@magelens/magento-template-coverage': 'file:.runtime/template-coverage.tgz',
     };
     const packages = {'': {devDependencies: dependencies}};
@@ -102,16 +122,27 @@ test('E2E verifies installed versions and the locked source of pinned tarballs',
     for (const [name, entry] of Object.entries({
         'html-validate': {version: dependencies['html-validate']},
         '@magelens/core': lockedPin(dependencies['@magelens/core']),
+        '@magelens/cypress-globby': lockedPin(dependencies['@magelens/cypress-globby']),
         '@magelens/magento-template-coverage': {version: '2.1.5', resolved: dependencies['@magelens/magento-template-coverage']},
     })) {
         const key = `node_modules/${name}`;
         packages[key] = entry;
         fs.mkdirSync(path.join(directory, key), {recursive: true});
-        fs.writeFileSync(path.join(directory, key, 'package.json'), JSON.stringify({version: entry.version}));
+        fs.writeFileSync(path.join(directory, key, 'package.json'), JSON.stringify({name: entry.name ?? name, version: entry.version}));
     }
     const lockPath = path.join(directory, 'package-lock.json');
     fs.writeFileSync(lockPath, JSON.stringify({packages}));
     assert.doesNotThrow(() => verifyInstalledDependencies(directory));
+
+    const alias = 'node_modules/@magelens/cypress-globby';
+    const installedAlias = path.join(directory, alias, 'package.json');
+    fs.writeFileSync(installedAlias, JSON.stringify({name: 'wrong-package', version: '11.1.0'}));
+    assert.throws(() => verifyInstalledDependencies(directory), /Installed package name differs: @magelens\/cypress-globby/);
+    fs.writeFileSync(installedAlias, JSON.stringify({name: 'globby', version: '11.1.0'}));
+    packages[alias].name = 'wrong-package';
+    fs.writeFileSync(lockPath, JSON.stringify({packages}));
+    assert.throws(() => verifyInstalledDependencies(directory), /Locked dependency differs: @magelens\/cypress-globby/);
+    packages[alias].name = 'globby';
 
     const core = packages['node_modules/@magelens/core'];
     core.resolved = manifestPin('CORE_VERSION', '0.0.9');
@@ -126,27 +157,30 @@ test('E2E verifies installed versions and the locked source of pinned tarballs',
 for (const runner of ['cypress', 'playwright']) {
     test(`contributor checks accept a synchronized ${runner} runtime and reject stale shared pins`, t => {
         const directory = workspace(t);
-        const createContext = (name, selectedRunner) => {
+        const pins = Object.fromEntries(Object.keys(browserPackages).map(key => [key, configured(key)]));
+        const fixture = {
+            name: 'dependency-context-fixture',
+            version: '1.0.0',
+            devDependencies: Object.fromEntries(Object.entries(browserPackages).map(([key, name]) => [name, manifestPin(key, pins[key])]))
+        };
+        const writeLock = (context, {version, devDependencies}) => {
+            fs.writeFileSync(path.join(context, 'package-lock.json'), JSON.stringify({version, lockfileVersion: 3, packages: {
+                '': {version, devDependencies},
+                ...Object.fromEntries(Object.entries(devDependencies).map(([name, pin]) => ['node_modules/' + name, lockedPin(pin)]))
+            }}));
+        };
+        const createContext = name => {
             const context = path.join(directory, name);
             fs.mkdirSync(context);
-            for (const file of ['package.json', 'package-lock.json']) fs.copyFileSync(path.join(root, file), path.join(context, file));
-            const pins = Object.fromEntries([...yaml.matchAll(/^(\w+): "([^"]+)"$/gm)].map(m => [m[1], m[2]]));
-            syncDependencies(context, {...pins, MAGELENS_RUNNER: selectedRunner}, (command, args, {cwd}) => {
-                const manifest = JSON.parse(fs.readFileSync(path.join(cwd, 'package.json')));
-                const original = JSON.parse(fs.readFileSync(path.join(cwd, 'package-lock.json')));
-                fs.writeFileSync(path.join(cwd, 'package-lock.json'), JSON.stringify({version: manifest.version, lockfileVersion: 3, packages: {
-                    '': {version: manifest.version, devDependencies: manifest.devDependencies},
-                    ...Object.fromEntries(Object.entries(manifest.devDependencies).map(([name, version]) => {
-                        const key = `node_modules/${name}`;
-                        const prior = original.packages[key];
-                        return [key, prior?.version === version || prior?.resolved === version ? prior : lockedPin(version)];
-                    }))
-                }}));
-            });
+            fs.writeFileSync(path.join(context, 'package.json'), JSON.stringify(fixture));
+            writeLock(context, fixture);
             return context;
         };
-        const contributor = createContext('contributor', 'cypress');
-        const runtime = createContext('runtime', runner);
+        const contributor = createContext('contributor');
+        const runtime = createContext('runtime');
+        syncDependencies(runtime, {...pins, MAGELENS_RUNNER: runner}, (_command, _args, {cwd}) => {
+            writeLock(cwd, JSON.parse(fs.readFileSync(path.join(cwd, 'package.json'))));
+        });
         checkContributorDependencies(contributor, runtime, runner);
         assert.throws(() => checkDependencyContext(runtime, runner === 'cypress' ? 'playwright' : 'cypress'));
         const manifestFile = path.join(runtime, 'package.json');

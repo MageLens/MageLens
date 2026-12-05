@@ -40,7 +40,6 @@ for kind in php runner-cypress runner-playwright; do
         docker run --rm --network none --memory 256m --cpus 1 --user root --entrypoint sh \
             --mount "type=bind,source=$TESTS_ROOT,target=/workspace/tests,readonly" \
             --mount "type=bind,source=$ROOT/docker/php,target=/workspace/docker/php,readonly" \
-            --mount "type=bind,source=$ROOT/src/app/code/Application/Blog/Test/Configuration,target=/workspace/src/app/code/Application/Blog/Test/Configuration,readonly" \
             "$image" -c 'php /workspace/tests/xml.test.php && php /workspace/tests/xml-hooks.test.php'
     else
         runner=${kind#runner-}

@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {discover, specPatterns, writeRuntime, withThemeRoots, isCoverageExcluded, warmupPaths} = require(projectFile('bin/project.cjs'));
+const {discover, specPatterns, cypressSpecFiles, writeRuntime, withThemeRoots, isCoverageExcluded, warmupPaths, playwrightSpecFiles} = require(projectFile('bin/project.cjs'));
 const {sourceHashes} = require(projectFile('bin/prepare.cjs'));
 
 test('warm-up visits the homepage and each fixture page once, without assuming an Admin path', () => {
@@ -78,6 +78,36 @@ test('copied namespaces and both theme areas are discovered without the demonstr
     fs.rmSync('src/app/code', {recursive: true});
     writeRuntime(discover());
     assert.ok(!fs.readFileSync('.runtime/compose.sources.json', 'utf8').includes('app/code'));
+});
+
+test('Cypress discovers only its own project and module specs', t => {
+    workspace(t);
+    fs.writeFileSync('cypress.config.cjs', "module.exports = {e2e: {specPattern: require(" +
+        JSON.stringify(projectFile('bin/project.cjs')) + ").specPatterns()}};");
+    const module = 'src/app/code/Acme/Blog';
+    fs.mkdirSync(`${module}/etc`, {recursive: true});
+    fs.writeFileSync(`${module}/etc/module.xml`, '<config><module name="Acme_Blog"/></config>');
+    assert.deepEqual(cypressSpecFiles(), []);
+    for (const file of ['cypress/e2e/shop.cy.js', `${module}/Test/Playwright/blog.spec.ts`]) {
+        fs.mkdirSync(path.dirname(file), {recursive: true});
+        fs.writeFileSync(file, '');
+    }
+    assert.deepEqual(cypressSpecFiles(), ['cypress/e2e/shop.cy.js']);
+});
+
+test('Playwright discovers hidden and configured spec files without loading their fixtures', async t => {
+    workspace(t);
+    fs.writeFileSync('playwright.config.cjs', "module.exports = {testDir: '.', projects: [{name: 'sample', " +
+        "testMatch: '**/*.check.ts', testIgnore: '**/ignored.check.ts'}]};");
+    fs.mkdirSync('playwright/e2e/.hidden', {recursive: true});
+    fs.writeFileSync('playwright/e2e/ignored.check.ts', 'throw new Error("Ignore this spec");');
+    fs.writeFileSync('playwright/e2e/unmatched.spec.ts', 'throw new Error("Ignore this spec");');
+    assert.deepEqual(await playwrightSpecFiles(), []);
+    fs.writeFileSync('playwright/e2e/.hidden/fixture.check.ts',
+        "require('node:fs').readFileSync('coverage/project-fixtures.json');");
+    assert.deepEqual((await playwrightSpecFiles()).map(file => path.relative(process.cwd(), file)),
+        [path.join('playwright', 'e2e', '.hidden', 'fixture.check.ts')]);
+    assert.equal(fs.existsSync('coverage/project-fixtures.json'), false);
 });
 
 test('all app/code files participate in source fingerprints regardless of namespace or purpose', t => {

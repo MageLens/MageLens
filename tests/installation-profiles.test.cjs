@@ -10,25 +10,28 @@ const os = require('node:os');
 const path = require('node:path');
 const {spawnSync} = require('node:child_process');
 const {syncDependencies} = require(projectFile('bin/sync-dependencies.cjs'));
-const versions = {CYPRESS_VERSION: '16.2.0', PLAYWRIGHT_VERSION: '1.64.1',
+const versions = {CYPRESS_VERSION: '16.2.0', CYPRESS_GLOBBY_VERSION: '11.1.0', PLAYWRIGHT_VERSION: '1.64.1',
     ISTANBUL_LIB_REPORT_VERSION: '3.0.1', ISTANBUL_REPORTS_VERSION: '3.2.0',
     TEMPLATE_COVERAGE_VERSION: '1.1.2', CYPRESS_CODE_COVERAGE_VERSION: '4.0.3',
     ISTANBUL_LIB_COVERAGE_VERSION: '3.2.2', ISTANBUL_LIB_INSTRUMENT_VERSION: '6.0.3', NYC_VERSION: '18.0.0',
     HTML_VALIDATE_VERSION: '11.21.1', MUSTACHE_VERSION: '4.2.0', CORE_VERSION: '0.1.0-test.1'};
 
-test('switching installers selects one runner and prunes the old runner from manifests and lock', t => {
+test('switching runners prunes only runner dependencies and preserves Globby brought in by del', t => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-profile-'));
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
-    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({name: 'profile-fixture', devDependencies: {unrelated: '1.0.0'}}));
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({name: 'profile-fixture', devDependencies: {unrelated: '1.0.0', del: '6.1.1'}}));
     let resolutions = 0;
     const resolve = (_command, _args, {cwd}) => {
         resolutions++;
         const manifest = JSON.parse(fs.readFileSync(path.join(cwd, 'package.json')));
         fs.writeFileSync(path.join(cwd, 'package-lock.json'), JSON.stringify({lockfileVersion: 3, packages: {
             '': {devDependencies: manifest.devDependencies},
+            'node_modules/globby': {version: '11.1.0'},
             ...Object.fromEntries(Object.entries(manifest.devDependencies).map(([name, version]) => [
                 `node_modules/${name}`, name === '@magelens/core'
-                    ? {version: versions.CORE_VERSION, resolved: version, integrity: 'sha512-fixture'} : {version}
+                    ? {version: versions.CORE_VERSION, resolved: version, integrity: 'sha512-fixture'}
+                    : name === '@magelens/cypress-globby' ? {name: 'globby', version: versions.CYPRESS_GLOBBY_VERSION}
+                    : {version}
             ]))
         }}));
     };
@@ -36,12 +39,19 @@ test('switching installers selects one runner and prunes the old runner from man
         syncDependencies(root, {...versions, MAGELENS_RUNNER: runner}, resolve);
         const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json')));
         const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json')));
-        for (const name of ['cypress', '@cypress/code-coverage', '@playwright/test']) {
+        for (const name of ['cypress', '@cypress/code-coverage', '@playwright/test', '@magelens/cypress-globby']) {
             const expected = runner === 'playwright' ? name === '@playwright/test' : name !== '@playwright/test';
             assert.equal(name in manifest.devDependencies, expected, `${runner}: ${name}`);
             assert.equal(`node_modules/${name}` in lock.packages, expected, `${runner} lock: ${name}`);
         }
         assert.equal(manifest.devDependencies.unrelated, '1.0.0');
+        assert.equal(manifest.devDependencies.del, '6.1.1');
+        assert.equal(lock.packages['node_modules/del'].version, '6.1.1');
+        assert.equal(lock.packages['node_modules/globby'].version, '11.1.0');
+        assert.equal(manifest.devDependencies.globby, undefined, 'Globby is a transitive project dependency');
+        if (runner === 'cypress') {
+            assert.equal(manifest.devDependencies['@magelens/cypress-globby'], 'npm:globby@11.1.0');
+        }
         const core = 'https://codeload.github.com/MageLens/Core/tar.gz/refs/tags/v' + versions.CORE_VERSION;
         assert.equal(manifest.devDependencies['@magelens/core'], core);
         assert.equal(lock.packages['node_modules/@magelens/core'].resolved, core);

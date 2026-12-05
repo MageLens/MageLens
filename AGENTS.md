@@ -6,6 +6,10 @@ License: see LICENSE in the repository root.
 
 # Maintain MageLens
 
+## Test data and coverage
+
+The test suite owns its data. Run fixture setup as an explicit step before a native browser runner or MageLens coverage. MageLens installs the demo and collects coverage from prepared data. It does not create sample records.
+
 This guide is for contributors maintaining MageLens. The installable project is in [compose/](compose/); application development and LLM-to-TDD instructions live in [compose/AGENTS.md](compose/AGENTS.md).
 
 Repository commands run from this directory. Run installation, application and coverage commands from `compose/`. Keep the standalone project usable after it is copied out of this repository: do not add dependencies on repository-level `tests/`, `.github/` or maintainer skills.

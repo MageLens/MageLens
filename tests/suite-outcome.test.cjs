@@ -19,7 +19,7 @@ function suite(t, script, stubs, args = [], env = {}) {
         fs.writeFileSync(path.join(root, file), content);
     };
     write(`bin/${script}`, fs.readFileSync(projectFile('bin', script)));
-    write('bin/project.cjs', `module.exports = {specPatterns: () => ['cypress/e2e/*.cy.js'], warmupPaths: () => ['/']};`);
+    write('bin/project.cjs', fs.readFileSync(projectFile('bin/project.cjs')));
     write('coverage/run.json', JSON.stringify({id: 'current-run'}));
     write('coverage/project-fixtures.json', '{}');
     for (const [file, content] of Object.entries(stubs)) write(file, content);
@@ -33,9 +33,10 @@ function cypress(t, tests, args = []) {
         runs: [{spec: {relative: args.includes('--warmup') ? 'cypress/warmup/storefront.cy.js' : 'cypress/e2e/shop.cy.js'}, tests}]};
     return suite(t, 'run-browser.cjs', {
         'cypress/e2e/shop.cy.js': '',
+        'cypress.config.cjs': 'module.exports = {e2e: {specPattern: "cypress/e2e/**/*.cy.js"}};',
         'node_modules/cypress/index.js': `module.exports = {run: async () => (${JSON.stringify(results)})};`,
         'docker/runner/cypress-source/provenance.cjs': 'module.exports = {verifyInstalled: () => null};'
-    }, args);
+    }, args, {NODE_PATH: path.resolve(require.resolve('@magelens/cypress-globby/package.json'), '../../..')});
 }
 
 const attempt = (title, state) => ({title: [title], state});
@@ -51,14 +52,65 @@ test('Cypress: a failed test fails the suite', t => {
     assert.match(result.stderr, /The full Cypress suite did not pass/);
 });
 
+test('Cypress launches a large suite from its config and verifies the reported spec list', t => {
+    const specs = Array.from({length: 1000}, (_, index) =>
+        'src/app/code/Acme/Storefront' + String(index).padStart(4, '0') +
+        '/Test/Cypress/' + 'extended-storefront-scenarios/'.repeat(5) + 'shop.cy.js');
+    assert.ok(Buffer.byteLength(specs.join(',')) > 128 * 1024);
+    function run(reported) {
+        return suite(t, 'run-browser.cjs', {
+            '.runtime/browser-spec-selection.json': JSON.stringify({runner: 'cypress', specs}),
+            'reported-specs.json': JSON.stringify(reported),
+            'cypress.config.cjs': 'module.exports = {e2e: {specPattern: "src/app/code/**/Test/Cypress/**/*.cy.js"}};',
+            'node_modules/cypress/index.js': `
+                const assert = require('node:assert/strict');
+                const fs = require('node:fs');
+                module.exports.run = async options => {
+                    assert.ok(options.spec === undefined, 'Cypress must discover specs from its config');
+                    assert.ok(options.config?.specPattern === undefined, 'Keep the configured spec patterns');
+                    const specs = JSON.parse(fs.readFileSync('reported-specs.json', 'utf8'));
+                    return {status: 'finished', totalTests: specs.length, totalFailed: 0,
+                        runs: specs.map(relative => ({spec: {relative}, tests: [{title: ['passes'], state: 'passed'}]}))};
+                };
+            `,
+            'docker/runner/cypress-source/provenance.cjs': 'module.exports = {verifyInstalled: () => null};'
+        }, ['--selection', '.runtime/browser-spec-selection.json']);
+    }
+    const matched = run([...specs].reverse());
+    assert.equal(matched.status, 0, matched.stderr);
+
+    const mismatched = run([...specs.slice(1), 'cypress/e2e/unexpected.cy.js']);
+    assert.equal(mismatched.status, 1, mismatched.stderr);
+    assert.match(mismatched.stderr, /The full Cypress suite did not pass/);
+});
+
 test('Cypress: the warm-up still requires every test to pass', t => {
     const result = cypress(t, [attempt('warms', 'passed'), attempt('is skipped', 'pending')], ['--warmup']);
     assert.equal(result.status, 1);
     assert.match(result.stderr, /Browser warm-up did not pass/);
 });
 
+test('Playwright preflight distinguishes discovered files, an empty suite and config errors', t => {
+    const config = {'playwright.config.cjs': 'module.exports = {testDir: "playwright", testMatch: "**/*.spec.js"};'};
+    const list = files => suite(t, 'project.cjs', files, ['playwright'], {
+        NODE_PATH: path.dirname(path.dirname(require.resolve('playwright/package.json')))
+    });
+    const withSpec = list({...config, 'playwright/e2e/.hidden/demo.spec.js':
+        'require("node:fs").readFileSync("coverage/not-prepared.json");'});
+    assert.equal(withSpec.status, 0, withSpec.stderr);
+
+    const empty = list(config);
+    assert.equal(empty.status, 3, empty.stderr);
+    assert.match(empty.stdout, /No Playwright tests available/);
+
+    const error = list({'playwright.config.cjs': 'throw new Error("Cannot load config");'});
+    assert.equal(error.status, 1);
+    assert.match(error.stderr, /Cannot load config/);
+});
+
 function playwright(t, results, status) {
     return suite(t, 'run-playwright.cjs', {
+        'playwright/e2e/shop.spec.js': '',
         'bin/browser-navigation.cjs': 'module.exports = {};',
         'node_modules/@playwright/test/index.js': 'module.exports = {chromium: null};',
         'node_modules/@playwright/test/cli.js': `require('node:fs').writeFileSync('coverage/playwright-results.json', ${JSON.stringify(JSON.stringify(results))});

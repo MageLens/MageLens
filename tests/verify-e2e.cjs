@@ -17,8 +17,11 @@ function verifyInstalledDependencies(directory) {
         assert.ok(locked?.version, `Missing locked version: ${name}`);
         assert.equal(packages[''].devDependencies[name], pin, `Locked dependency pin differs: ${name}`);
         const tarball = pin.startsWith('file:') || pin.startsWith('https://');
-        assert.equal(tarball ? locked.resolved : locked.version, pin, `Locked dependency differs: ${name}`);
+        const alias = pin.startsWith('npm:');
+        const lockedPin = alias ? 'npm:' + locked.name + '@' + locked.version : tarball ? locked.resolved : locked.version;
+        assert.equal(lockedPin, pin, `Locked dependency differs: ${name}`);
         const installed = read(path.join(directory, packagePath, 'package.json'));
+        if (alias) assert.equal(installed.name, locked.name, `Installed package name differs: ${name}`);
         assert.equal(installed.version, locked.version, `Installed version differs: ${name}`);
     }
 }

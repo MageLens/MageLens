@@ -14,9 +14,13 @@ const {createHash} = require('node:crypto');
 function syncDependencies(root, env = process.env, execute = execFileSync) {
     const runner = env.MAGELENS_RUNNER || 'cypress';
     if (!['cypress', 'playwright'].includes(runner)) throw new Error(`Unknown browser runner: ${runner}`);
-    const excluded = runner === 'cypress' ? ['@playwright/test', 'playwright', 'playwright-core'] : ['cypress', '@cypress/code-coverage'];
+    const matcher = '@magelens/cypress-globby';
+    const excluded = runner === 'cypress' ? ['@playwright/test', 'playwright', 'playwright-core'] : ['cypress', '@cypress/code-coverage', matcher];
     const requested = {
-        ...(runner === 'cypress' ? {cypress: env.CYPRESS_VERSION, '@cypress/code-coverage': env.CYPRESS_CODE_COVERAGE_VERSION}
+        ...(runner === 'cypress' ? {
+            cypress: env.CYPRESS_VERSION, '@cypress/code-coverage': env.CYPRESS_CODE_COVERAGE_VERSION,
+            [matcher]: env.CYPRESS_GLOBBY_VERSION
+        }
             : {'@playwright/test': env.PLAYWRIGHT_VERSION}),
         '@magelens/magento-template-coverage': env.TEMPLATE_COVERAGE_VERSION,
         'istanbul-lib-coverage': env.ISTANBUL_LIB_COVERAGE_VERSION,
@@ -32,6 +36,7 @@ function syncDependencies(root, env = process.env, execute = execFileSync) {
             throw new Error(`Missing or invalid configured version for ${name}`);
         }
     }
+    if (runner === 'cypress') requested[matcher] = 'npm:globby@' + requested[matcher];
     const coreVersion = env.CORE_VERSION;
     if (!/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(coreVersion || '')) {
         throw new Error('Missing or invalid configured Core version');
@@ -45,6 +50,7 @@ function syncDependencies(root, env = process.env, execute = execFileSync) {
     if (localPackage) requested[library] = `file:${localPackage}`;
     const matchesPackage = (lock, name, version) => {
         const resolved = lock?.packages?.[`node_modules/${name}`];
+        if (name === matcher) return resolved?.name === 'globby' && 'npm:globby@' + resolved.version === version;
         if (name === core) return resolved?.resolved === version && resolved.version === coreVersion && Boolean(resolved.integrity);
         if (name === library && localPackage) return resolved?.integrity === integrity;
         return resolved?.version === version;

@@ -85,7 +85,7 @@ checkXml($matches->invoke(null, $streamIdentity, $stream), 'Open resource identi
 fclose($stream);
 checkXml(!$matches->invoke(null, $streamIdentity, $stream) && $fingerprint->invoke(null, $stream) === null,
     'Closed resources cannot retain a live argument identity');
-$config = (require __DIR__ . '/project-root.php') . '/src/app/code/Application/Blog/Test/Configuration/fixtures/etc/config.xml';
+$config = __DIR__ . '/fixtures/blog/src/app/code/Application/Blog/Test/Configuration/fixtures/etc/config.xml';
 $source = file_get_contents($config);
 $items = Xml::declarations('app/code/Application/Blog/etc/config.xml', $source, 'config');
 checkXml(count($items) === 13, 'Inventory all default, website and store leaves');
@@ -102,7 +102,7 @@ foreach (['<!DOCTYPE x [<!ENTITY x SYSTEM "file:///etc/passwd">]><x>&x;</x>', '<
     try { Xml::document($invalid); throw new LogicException('Invalid input accepted'); }
     catch (RuntimeException $expected) {}
 }
-$system = file_get_contents((require __DIR__ . '/project-root.php') . '/src/app/code/Application/Blog/Test/Configuration/fixtures/etc/adminhtml/system.xml');
+$system = file_get_contents(__DIR__ . '/fixtures/blog/src/app/code/Application/Blog/Test/Configuration/fixtures/etc/adminhtml/system.xml');
 $fields = Xml::declarations('app/code/Application/Blog/etc/adminhtml/system.xml', $system, 'system');
 checkXml(count($fields) === 5, 'Inventory hidden and unopened fields as well as rendered fields');
 checkXml(count(array_unique(array_column($fields, 'id'))) === 5, 'Shared config_path does not collapse fields');

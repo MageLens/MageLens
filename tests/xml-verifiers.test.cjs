@@ -26,7 +26,7 @@ test('Admin navigation verifier checks original source and evidence in an oversi
     const xmlFile = (file, declarations) => {
         const source = fs.readFileSync(file.startsWith(fixture)
             ? path.join(__dirname, 'fixtures/admin-navigation/module/etc', file.slice(fixture.length))
-            : projectFile('src', file));
+            : path.join(__dirname, 'fixtures/blog/src', file));
         write('src/' + file, source);
         return {path: file, sourceHash: createHash('sha256').update(source).digest('hex'), declarations};
     };

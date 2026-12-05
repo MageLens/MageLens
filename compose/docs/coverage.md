@@ -231,7 +231,31 @@ For Playwright, install with `./install.sh --playwright` (add `--hyva` for Hyvä
 
 Rerun `./install.sh` with the same platform, theme and runner flags after adding modules or themes, changing setup code, or updating dependencies. Selecting another installed theme updates the next run's scope automatically. Coverage commands and report locations are the same on Magento Open Source and Mage-OS.
 
-Modules can provide optional fixture hooks in `Test/MageLens/hooks.php`:
+### Prepare browser fixtures
+
+Keep Cypress and Playwright specs and support files in JavaScript or TypeScript where supported. Keep fixture setup in the test suite as a JavaScript command and run it explicitly before `./bin/run-coverage`. Use Magento or extension Web APIs for operations they support. When an API cannot provide the required access, use an existing JavaScript database helper or `./bin/n98-magerun2` against the local test database. Verify the fixture state before the suite starts.
+
+Keep fixture requests and commands outside the coverage window. Setup can execute application code, and collecting those hits can make the report overstate what the browser journeys exercised. Avoid custom PHP scripts in Cypress and Playwright setup, specs, and support files. See [Best Practices](https://github.com/MageLens/MageLens/wiki/Best-Practices#15-prepare-browser-fixtures-outside-coverage).
+
+When running the bundled Blog demo, run the selected variant’s JavaScript seeder from the installed project. Set `variant` to `Cypress` for a Cypress installation.
+
+```bash
+set -o pipefail
+variant=Playwright
+MAGELENS_MAGERUN_PREPARE=1 ./bin/n98-magerun2 </dev/null
+shop=$(./bin/application-compose exec -T phpfpm bash /application/docker/php/base-url.sh --print)
+./bin/application-compose exec -T app cat /etc/nginx/certs/nginx.crt |
+  ./bin/application-compose exec -T -e MAGENTO_BASE_URL="$shop" -e MAGENTO_DB_HOST=db \
+    -e MAGENTO_CA_FILE=- -e SAMPLE_FIXTURES_FILE=/coverage/.demo-fixtures.json phpfpm \
+    node "/source/app/code/Magefan/Blog/Test/$variant/fixtures.cjs" --write &&
+  mv coverage/.demo-fixtures.json .runtime/demo-fixtures.json
+```
+
+Run `./bin/run-coverage` after the seeder succeeds. If the local Admin username differs from `application`, pass it to the seeder with `-e MAGENTO_ADMIN_USER=<username>`.
+
+### Optional legacy PHP fixture hooks
+
+MageLens still supports `Test/MageLens/hooks.php` for existing integrations. This optional hook is deprecated for new browser test setup. MageLens runs its preparation actions in the application container before warm-up and coverage collection.
 
 | Action | When it runs | Expected output |
 | --- | --- | --- |
@@ -239,7 +263,7 @@ Modules can provide optional fixture hooks in `Test/MageLens/hooks.php`:
 | `prepare` | Before browser warm-up and coverage collection | One JSON value on stdout; diagnostics on stderr |
 | `cleanup` | When the run exits; also before preparation if a previous run was interrupted | Optional diagnostic output; safe to repeat |
 
-Cypress receives each module's `prepare` result through `Cypress.expose('projectFixtures')[moduleName]`. Playwright tests can read the same data from `coverage/project-fixtures.json`. The [blog hooks](../src/app/code/Application/Blog/Test/MageLens/hooks.php) provide an example of fixture creation and cleanup.
+Cypress receives each module's `prepare` result through `Cypress.expose('projectFixtures')[moduleName]`. Playwright tests can read the same data from `coverage/project-fixtures.json`.
 
 The result may include `warmupPaths`, an array of HTML page paths such as `["/admin/"]`. Both runners visit these pages after the homepage, before coverage collection. Paths must start with a single `/`; external URLs are not accepted.
 
@@ -255,7 +279,7 @@ Keep the full `coverage/` directory private. It contains local debugging artifac
 
 ## XML configuration coverage
 
-Open `coverage/xml/index.html` and follow the original source directories down to a file. For an example, [browse XML in the live demo](https://magelens-coverage-demo.vitaliyboykostarkon.chatgpt.site/xml/index.html). Existing installations must rerun `./install.sh` with their saved platform, theme and runner flags to install the OpenTelemetry PHP extension used for runtime observations.
+Open `coverage/xml/index.html` and follow the original source directories down to a file. For an example, [open a report from the live demo](https://magelens.github.io/MageLens/). Existing installations must rerun `./install.sh` with their saved platform, theme and runner flags to install the OpenTelemetry PHP extension used for runtime observations.
 
 Line totals include every measured XML file, including layouts and DI. A line counts as covered when at least one declaration on it was observed. Amber highlights lines with both covered and missed declarations. Unmeasured lines are outside the percentage, and N/A means there are no measured lines. Open **Declaration details** below a file's source to inspect its outcomes. The XML index links to detailed coverage data and counts by declaration type where available.
 
@@ -348,7 +372,7 @@ Query it read-only with any client based on SQLite 3.37 or newer, or with `node:
 
 ```bash
 sqlite3 -readonly coverage/report.sqlite "SELECT file_path, covered, total, percent FROM file_totals WHERE module_name = 'Application_Blog' AND source_type = 'php' ORDER BY percent LIMIT 5"
-sqlite3 -readonly coverage/report.sqlite "SELECT start_line FROM uncovered_records WHERE file_path = 'app/code/Application/Blog/Model/Posts.php' AND metric = 'lines'"
+sqlite3 -readonly coverage/report.sqlite "SELECT start_line FROM uncovered_records WHERE file_path = 'app/code/Magefan/Blog/Controller/Post/View.php' AND metric = 'lines'"
 ```
 
 The [coverage-database skill](../.agents/skills/coverage-database/SKILL.md) gives coding agents the access rules and more example queries.

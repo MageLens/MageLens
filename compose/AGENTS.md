@@ -6,6 +6,10 @@ License: see LICENSE in the repository root.
 
 # Use MageLens for test-driven development
 
+## Test data and coverage
+
+The test suite owns its data. Run fixture setup as an explicit step before a native browser runner or MageLens coverage. MageLens installs the demo and collects coverage from prepared data. It does not create sample records.
+
 MageLens provides a local Magento Open Source or Mage-OS environment with Cypress or Playwright and PHP, JavaScript, template and XML configuration coverage. Commands in this guide run from the installed project root, which is `compose/` in a MageLens contributor checkout. Use [README.md](README.md) for installation and daily commands and [docs/coverage.md](docs/coverage.md) for coverage configuration.
 
 ## LLM-to-TDD workflow
@@ -30,12 +34,18 @@ Run commands from the installed project root. Docker with Compose 2.24.4+, Git, 
 | Hyvä CSP | `--hyva` |
 | Cypress | Default |
 | Playwright | `--playwright` |
+| Magefan Blog and the selected browser sample suite | `--demo` |
 | Automated setup without host DNS or certificate changes | `--container-only [domain]` |
 
 Combine options as needed. For Mage-OS with Hyvä CSP and Playwright:
 
 ```bash
-./install.sh --mageos --hyva --playwright
+./install.sh --mageos --hyva --playwright --demo
+```
+
+Follow [Prepare browser fixtures](docs/coverage.md#prepare-browser-fixtures) to run the Playwright sample suite’s seeder before collecting coverage.
+
+```bash
 ./bin/run-coverage
 ```
 
@@ -49,7 +59,7 @@ Installation updates application setup, dependencies, configuration and services
 
 ## Work on an application
 
-Application modules belong in `src/app/code/`; local themes belong in `src/app/design/frontend/` or `src/app/design/adminhtml/`. Read any scoped `AGENTS.md` before changing a module. The bundled example is documented in [the Blog README](src/app/code/Application/Blog/README.md).
+Application modules belong in `src/app/code/`; local themes belong in `src/app/design/frontend/` or `src/app/design/adminhtml/`. Read any scoped `AGENTS.md` before changing a module.
 
 To use a complete existing project, copy its `composer.json`, `composer.lock`, `bin/magento`, `app/bootstrap.php` and other application files into `src/` before installation. Use `--mageos` for a Mage-OS project. The copied project's Composer lock controls its dependencies. Supply credentials for its private packages separately, without printing or committing them.
 
@@ -62,6 +72,8 @@ Edit original application files in `src/`, rather than generated files in `.runt
 ## Run scenarios and inspect coverage
 
 Add Cypress scenarios in `cypress/e2e/` or module `Test/Cypress/` directories. Add Playwright scenarios in `playwright/e2e/` or module `Test/Playwright/` directories, importing `test` and `expect` from `playwright/support.cjs` to enable coverage collection.
+
+Keep each browser suite’s test setup in JavaScript or TypeScript and run it before coverage collection. Use Web APIs where available, with an existing JavaScript database helper or `n98-magerun2` for gaps on the local test database. Avoid custom PHP scripts in Cypress and Playwright. Reserve `Test/MageLens/hooks.php` for existing integrations. See [browser fixture setup](docs/coverage.md#prepare-browser-fixtures).
 
 | Command | Purpose |
 | --- | --- |

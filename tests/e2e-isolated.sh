@@ -113,17 +113,15 @@ cp "$TESTS_ROOT"/fixtures/compatibility/*.php "$scratch/docker/php/e2e/"
 cp -a "$TESTS_ROOT/fixtures/compatibility/invalid-layout" "$scratch/docker/php/e2e/"
 cp "$TESTS_ROOT/php-report.test.php" "$scratch/docker/php/e2e/"
 stage_xml_proofs "$scratch/docker/php/e2e"
-# Exercise the bundled demo only; existing Magento data and third-party modules
-# are not fixtures. Composer downloads a clean source tree into this workspace.
-mkdir -p "$scratch/src/app/code" "$scratch/src/app/design/frontend"
-cp -a src/app/code/Application "$scratch/src/app/code/"
-cp -a src/app/design/frontend/Application "$scratch/src/app/design/frontend/"
+# Stage the first-party Blog fixture in the disposable installation.
+blog_fixture="$TESTS_ROOT/fixtures/blog/src"
+cp -a "$blog_fixture" "$scratch/"
 if [[ -z "$focus" ]]; then
     # XML acceptance declarations/routes exist only in this disposable demo checkout.
-    cp -a src/app/code/Application/Blog/Test/Configuration/fixtures/. "$scratch/src/app/code/Application/Blog/"
+    cp -a "$blog_fixture"/app/code/Application/Blog/Test/Configuration/fixtures/. "$scratch/src/app/code/Application/Blog/"
     touch "$scratch/src/app/code/Application/Blog/Test/Configuration/.enabled"
-    cp src/app/code/Application/Blog/Test/Configuration/Cypress/settings.cy.js "$scratch/src/app/code/Application/Blog/Test/Cypress/"
-    cp src/app/code/Application/Blog/Test/Configuration/Playwright/settings.spec.js "$scratch/src/app/code/Application/Blog/Test/Playwright/"
+    cp "$blog_fixture"/app/code/Application/Blog/Test/Configuration/Cypress/settings.cy.js "$scratch/src/app/code/Application/Blog/Test/Cypress/"
+    cp "$blog_fixture"/app/code/Application/Blog/Test/Configuration/Playwright/settings.spec.js "$scratch/src/app/code/Application/Blog/Test/Playwright/"
 
     mkdir -p "$scratch/src/app/code/MageLens"
     cp -a "$TESTS_ROOT/fixtures/compatibility/module" "$scratch/src/app/code/MageLens/Compatibility"

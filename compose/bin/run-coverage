@@ -56,6 +56,30 @@ installed_runtime=$(cat .runtime/installed)
 [[ "$installed_runtime" == 6 ]] \
     || fail 'Rerun ./install.sh with your saved platform, theme and runner flags to install the current browser runner and PHP coverage hooks.'
 lock_workflow
+# Discover specs before checking fixtures, starting coverage or replacing the previous report.
+discovery=(exec -T)
+if (( start_services )); then discovery=(run --rm --no-deps -T); fi
+selection_file=.runtime/browser-spec-selection.json
+rm -f -- "$selection_file"
+dc "${discovery[@]}" runner node bin/project.cjs "$runner" --write-selection "$selection_file" || {
+    status=$?
+    (( status != 3 && ! start_services )) || exit "$status"
+    fail 'Cannot discover tests on the browser runner. If services are stopped, use ./bin/run-coverage --start.'
+}
+demo_selected=0
+if dc "${discovery[@]}" runner node bin/project.cjs "$runner" --read-selection "$selection_file"; then
+    demo_selected=1
+else
+    (( $? == 4 )) || fail 'Cannot read the selected browser specs.'
+fi
+if (( demo_selected )); then
+    demo_variant=Cypress
+    [[ "$runner" != playwright ]] || demo_variant=Playwright
+    [[ -f "src/app/code/Magefan/Blog/Test/$demo_variant/fixtures.cjs" ]] ||
+        fail 'Rerun ./install.sh --demo with your saved platform, theme and runner flags to upgrade the demo fixtures.'
+    [[ -s .runtime/demo-fixtures.json ]] ||
+        fail 'Prepare the sample data using docs/coverage.md before running demo coverage.'
+fi
 report_link=src/pub/media/coverage
 report_target=../../../coverage/.site
 if [[ -L "$report_link" ]]; then
@@ -211,6 +235,17 @@ fi
 touch .runtime/hooks-active
 dc exec -T phpfpm php /application/docker/php/project-hooks.php before
 dc exec -T phpfpm php /application/docker/php/project-hooks.php prepare > coverage/project-fixtures.json
+if (( demo_selected )); then
+    dc exec -T runner node -e '
+        const { readFileSync, writeFileSync } = require("node:fs");
+        const output = "coverage/project-fixtures.json";
+        const read = path => JSON.parse(readFileSync(path, "utf8"));
+        const project = read(output);
+        const { Magefan_Blog } = read(".runtime/demo-fixtures.json");
+        if (!Magefan_Blog || !Magefan_Blog.warmupPaths?.length) throw new Error("Prepare the Blog sample data before running coverage.");
+        writeFileSync(output, JSON.stringify({ ...project, Magefan_Blog }) + "\n");
+    '
+fi
 dc exec -T phpfpm php /application/docker/php/xml-manifest.php
 measure_event end preparation
 measure_event start warm-up
@@ -234,7 +269,9 @@ say "Running the full $runner suite (preparation: ${SECONDS}s)"
 # A failed suite does not stop the remaining tests or the reports; the run still exits non-zero.
 browser_status=0
 measure_event start browser-suite
-dc exec -T runner node "$browser_script" || browser_status=$?
+browser_args=()
+if [[ "$runner" == cypress ]]; then browser_args=(--selection "$selection_file"); fi
+dc exec -T runner node "$browser_script" "${browser_args[@]}" || browser_status=$?
 measure_event end browser-suite "$browser_status"
 (( browser_status == 0 )) || record_failure "$browser_status" "$runner suite"
 say 'Running shared Magento CLI tests'

@@ -14,11 +14,11 @@ License: see LICENSE in the repository root.
 
 **[Website](https://magelens.dev/)** · [Real-world Magento E2E coverage guide](https://magelens.dev/guides/parallel-magento-e2e-coverage/)
 
-> **[View the live Playwright demo report](https://magelens-coverage-demo.vitaliyboykostarkon.chatgpt.site/)** or [open its XML source tree](https://magelens-coverage-demo.vitaliyboykostarkon.chatgpt.site/xml/index.html) to explore covered, uncovered and unmeasured lines.
+> **[View the live demo reports](https://magelens.github.io/MageLens/)** to explore covered, uncovered and unmeasured lines on Luma and Hyvä CSP with Cypress and Playwright.
 
 Run the installer, run the tests, and open one report to see which parts of your application executed. PHP, Composer, Node, the selected browser runner, and reporting tools run in containers.
 
-The included [blog module](compose/src/app/code/Application/Blog/README.md) provides an optional demonstration application with equivalent Cypress and Playwright suites for Luma and Hyvä.
+Add `--demo` to install Magefan Blog with [two sample browser tests](https://github.com/MageLens/SampleTests) for the selected runner and storefront. Follow the [demo fixture setup instructions](compose/docs/coverage.md#prepare-browser-fixtures) before `./bin/run-coverage`.
 
 <!-- coverage-badges:start -->
 <!-- coverage-badges:end -->
@@ -98,7 +98,7 @@ Legacy non-CSP Hyvä is no longer supported. `--nocsp` and saved `hyva-legacy` p
 
 See the [release notes](CHANGELOG.md) for changes in this version.
 
-Then generate coverage reports:
+Add your own browser specs or install with `--demo`, then generate coverage reports:
 
 ```bash
 ./bin/run-coverage
@@ -114,11 +114,11 @@ With the default domain and ports:
 | --- | --- |
 | Magento storefront | https://magelens.test/ |
 | Magento Admin | https://magelens.test/admin/ |
-| Demonstration blog | https://magelens.test/blog/ |
+| Blog with `--demo` | https://magelens.test/blog/ |
 | Live test runner (Cypress or Playwright) | https://magelens.test:6080/ |
 | Combined coverage report, after a coverage run | https://magelens.test/media/coverage/index.html |
 
-Fresh installations create the Admin account `application` / `ApplicationOnly123456!`. Demo features and usage are documented in the [blog README](compose/src/app/code/Application/Blog/README.md).
+Fresh installations create the Admin account `application` / `ApplicationOnly123456!`.
 
 Open the live runner before starting `./bin/run-coverage` to watch either runner's browser through noVNC. The viewer is read-only. Use your selected domain in these URLs if you changed it during setup.
 
@@ -213,7 +213,7 @@ Select Playwright during installation with `./install.sh --playwright`, then use
 
 For installations created by MageLens, changing `MAGENTO_VERSION` updates Magento Open Source; changing `MAGEOS_VERSION` updates Mage-OS when installed with `--mageos`. Updates preserve client modules, configuration, media, and the database. Installation stops if an update conflicts with local edits. Back up the database before upgrading; application setup can change its schema. Downgrades and switching platforms require a separate checkout and database.
 
-For a copied project, manage Magento dependencies through its own `composer.json` and `composer.lock`. Review the demo's [Cypress patches](compose/patches/cypress/README.md) when changing Magento versions.
+For a copied project, manage Magento dependencies through its own `composer.json` and `composer.lock`. Review the [Cypress compatibility patches](compose/patches/cypress/README.md) when changing Magento versions.
 
 ## Work with the source
 
@@ -234,7 +234,7 @@ Fresh installations select Luma by default and Hyvä CSP with `--hyva`. Installa
 
 ### Copy a complete Magento project
 
-Before the first installation, place your complete Magento or Mage-OS project in `src/`, including `composer.json`, `composer.lock`, `bin/magento`, and `app/bootstrap.php`. Add `--mageos` when installing a copied Mage-OS project. Remove the bundled example module and theme if you do not want them in your project. MageLens installs dependencies from your `composer.lock` and adds the development 2FA module if it is missing. Provide credentials for any private Composer repositories your project uses.
+Before the first installation, place your complete Magento or Mage-OS project in `src/`, including `composer.json`, `composer.lock`, `bin/magento`, and `app/bootstrap.php`. Add `--mageos` when installing a copied Mage-OS project. MageLens installs dependencies from your `composer.lock` and adds the development 2FA module if it is missing. Provide credentials for any private Composer repositories your project uses.
 
 For a fresh local database, omit the copied `app/etc/env.php`. To use existing data, import your database into the local `db` service and configure `env.php` for the local services before running `./install.sh`. The database host must be `db`.
 
@@ -291,7 +291,6 @@ Avoid changing application data while the tests run. See the [coverage guide](co
 | `cypress/`, module `Test/Cypress/` directories | Project scenarios and browser coverage collectors |
 | `playwright/`, module `Test/Playwright/` directories | Playwright scenarios and coverage fixtures |
 | `coverage/` | Generated reports and badges |
-| [Blog demo](compose/src/app/code/Application/Blog/README.md) | Example application with PHP, JavaScript, template and XML coverage |
 | [Coverage guide](compose/docs/coverage.md) | Collector details and customization |
 
 ## FAQ
