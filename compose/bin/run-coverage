@@ -101,6 +101,10 @@ if (( restart_php )); then
     dc up -d --wait --wait-timeout 60 phpfpm
 fi
 dc exec -T runner true || fail 'Cannot access the browser runner. Check the diagnostics above; if services are stopped, use ./bin/run-coverage --start.'
+# A suite left running by an interrupted run would add its records to this run's coverage.
+if [[ -f .runtime/runner-suite ]]; then
+    dc exec -T runner bash bin/runner-suite check || fail 'Coverage did not start. See the message above.'
+fi
 if [[ "$runner" == playwright ]]; then
     dc exec -T runner node -e "require.resolve('@magelens/magento-template-coverage/playwright')" >/dev/null \
         || fail 'Playwright coverage requires template coverage 1.2 or newer. Update dependencies.yaml and rerun ./install.sh --playwright.'
@@ -113,6 +117,7 @@ cleanup_hooks() {
     fi
 }
 report_ready=0
+suite_started=0
 report_url=''
 # With --measure one writer process in the runner records each stage as the run goes on
 # (bin/measure.cjs); events reach it through a FIFO, so a stage costs no extra docker exec.
@@ -177,10 +182,19 @@ cleanup() {
     trap - EXIT
     # Stages still running end here, so the cleanup below counts only in the run stage.
     measure_event stop "$exit_code"
+    # A second Ctrl-C must not skip stopping the suite, the collection and the fixtures.
+    trap '' INT TERM
+    # docker exec does not pass the interrupt on: stop a suite that still runs in the runner,
+    # also when the run ended before the suite wrote its record.
+    if [[ -f .runtime/runner-suite ]] || (( suite_started && exit_code )); then
+        dc exec -T runner bash bin/runner-suite stop || result=1
+    fi
     if [[ -f coverage/.active-run ]]; then
         dc exec -T phpfpm php /application/docker/php/collection.php stop || result=1
     fi
     cleanup_hooks || result=1
+    trap 'exit 130' INT
+    trap - TERM
     # A failed cleanup fails the run, so the run stage ends only after it.
     (( exit_code )) || exit_code=$result
     finish_measuring "$exit_code"
@@ -252,7 +266,8 @@ measure_event start warm-up
 say 'Warming the storefront and fixture pages in a separate browser (up to 10 minutes)'
 browser_script=bin/run-browser.cjs
 [[ "$runner" == playwright ]] && browser_script=bin/run-playwright.cjs
-if dc exec -T runner timeout --signal=TERM --kill-after=10s 600s node "$browser_script" --warmup; then
+suite_started=1
+if dc exec -T runner bash bin/runner-suite run timeout --signal=TERM --kill-after=10s 600s node "$browser_script" --warmup; then
     say 'Browser warm-up completed; starting fresh coverage collection'
 else
     result=$?
@@ -271,7 +286,7 @@ browser_status=0
 measure_event start browser-suite
 browser_args=()
 if [[ "$runner" == cypress ]]; then browser_args=(--selection "$selection_file"); fi
-dc exec -T runner node "$browser_script" "${browser_args[@]}" || browser_status=$?
+dc exec -T runner bash bin/runner-suite run node "$browser_script" "${browser_args[@]}" || browser_status=$?
 measure_event end browser-suite "$browser_status"
 (( browser_status == 0 )) || record_failure "$browser_status" "$runner suite"
 say 'Running shared Magento CLI tests'

@@ -59,6 +59,7 @@
 !/bin/run-playwright.cjs
 !/bin/run-coverage
 !/bin/runner
+!/bin/runner-suite
 !/bin/share-report-data.cjs
 !/bin/share-report-source.cjs
 !/bin/sync-dependencies.cjs

@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# Copyright (c)  MageLens
+# SPDX-License-Identifier: Elastic-2.0
+# License: see LICENSE in the repository root.
+
+# Runs inside the runner container. docker exec does not pass a signal to the command it started,
+# so ./bin/run-coverage starts each suite through this script and stops it after an interruption.
+#   run COMMAND...  run COMMAND as the suite; .runtime/runner-suite exists while a suite process runs
+#   check           fail while a suite still runs, naming its processes
+#   stop            stop the suite: TERM to every suite process, KILL after 10 seconds
+# Suite processes are found by the marker in their environment, which every descendant inherits,
+# also after its parent ended or when it starts its own session as Playwright does with Chrome;
+# by the suite's own session, for processes that replace their environment; and as descendants
+# of the running wrapper, for processes that do both. A process that does both and outlives its
+# parent is not found.
+set -uo pipefail
+state=.runtime/runner-suite
+marker=MAGELENS_RUNNER_SUITE=1
+
+# Fields of /proc/PID/stat after the command name, which may contain spaces:
+# $1 is the state, $2 the parent, $4 the session, $20 the start time.
+stat_fields() {
+    local stat
+    { stat=$(< "/proc/$1/stat"); } 2>/dev/null || return 1
+    printf '%s\n' "${stat##*) }"
+}
+
+start_time() {
+    local fields
+    fields=$(stat_fields "$1") || return 1
+    set -- $fields
+    printf '%s\n' "${20}"
+}
+
+# Zombies have ended; only their parent has not collected them yet.
+alive() {
+    local fields
+    fields=$(stat_fields "$1") || return 1
+    [[ "$fields" != Z* ]]
+}
+
+marked() {
+    local entry
+    { while IFS= read -r -d '' entry; do
+        [[ "$entry" != "$marker" ]] || return 0
+    done < "/proc/$1/environ"; } 2>/dev/null
+    return 1
+}
+
+# The record holds the start time of the container's first process, the wrapper with its start time
+# and the suite session. Ignored after the container restarted, so recorded IDs belong to this container.
+# Prints the wrapper, or "-" when it ended or its ID was reused, and the session. Linux does not reuse
+# a session ID while a process of that session runs, and check and stop remove the record of an empty session.
+recorded() {
+    local boot wrapper started session
+    [[ -f "$state" ]] || return 1
+    read -r boot wrapper started session < "$state" || [[ -n "${boot:-}" ]] || return 1
+    [[ "$boot" == "$(start_time 1)" && "$wrapper" =~ ^[0-9]+$ ]] || return 1
+    [[ "$(start_time "$wrapper")" == "$started" ]] || wrapper=-
+    [[ "${session:-}" =~ ^[0-9]+$ ]] || session=''
+    printf '%s %s\n' "$wrapper" "$session"
+}
+
+# Every live suite process, without the wrapper itself. With "walk", also descendants of the wrapper.
+suite_processes() {
+    local -A children=()
+    local mode=${1:-} file pid fields wrapper='' session='' queue=()
+    if [[ -f "$state" ]]; then read -r wrapper session <<< "$(recorded)"; fi
+    for file in /proc/[0-9]*/stat; do
+        pid=${file#/proc/}; pid=${pid%/stat}
+        fields=$(stat_fields "$pid") || continue
+        set -- $fields
+        children[$2]+=" $pid"
+        [[ "$1" != Z ]] || continue
+        if [[ -n "$session" && "$4" == "$session" ]] || marked "$pid"; then printf '%s\n' "$pid"; fi
+    done
+    if [[ "$mode" == walk && "$wrapper" =~ ^[0-9]+$ ]] && alive "$wrapper"; then
+        queue=(${children[$wrapper]:-})
+        while (( ${#queue[@]} )); do
+            pid=${queue[0]}; queue=("${queue[@]:1}")
+            alive "$pid" && printf '%s\n' "$pid"
+            queue+=(${children[$pid]:-})
+        done
+    fi
+    return 0
+}
+
+# Signals the current suite processes; fails when none is left.
+signal_suite() {
+    local pids
+    pids=($(suite_processes walk | sort -un))
+    (( ${#pids[@]} )) || return 1
+    kill "-$1" "${pids[@]}" 2>/dev/null
+    return 0
+}
+
+case "${1:-}" in
+    run)
+        shift
+        boot=$(start_time 1) && started=$(start_time "$$") && printf '%s %s %s' "$boot" "$$" "$started" > "$state" || exit 1
+        # The suite leads its own session and completes the record with it.
+        MAGELENS_RUNNER_SUITE=1 setsid -w bash -c 'printf " %s\n" "$$" >> "$0" && exec "$@"' "$state" "$@"
+        status=$?
+        # Keep the record while a suite process outlives the command, so the cleanup and the next run find it.
+        # Without "walk": the children of this shell are no suite processes.
+        if [[ "$(recorded)" == "$$ "* && -z "$(suite_processes)" ]]; then rm -f "$state"; fi
+        exit "$status"
+        ;;
+    check)
+        pids=($(suite_processes walk | sort -un))
+        if (( ${#pids[@]} )); then
+            printf 'A suite from an earlier run is still running in the runner container:\n' >&2
+            for pid in "${pids[@]}"; do
+                printf '  process %s: %s\n' "$pid" "$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)" >&2
+            done
+            printf 'Wait for it to finish or stop it with ./bin/runner bash bin/runner-suite stop, then start the run again.\n' >&2
+            exit 1
+        fi
+        rm -f "$state"
+        ;;
+    stop)
+        # Processes that start during the shutdown get KILL with the rest.
+        if signal_suite TERM; then
+            for (( round = 0; round < 20; round++ )); do
+                signal_suite 0 || break
+                sleep 0.5
+            done
+        fi
+        for (( round = 0; round < 10; round++ )); do
+            signal_suite KILL || break
+            sleep 0.2
+        done
+        if signal_suite 0; then
+            printf 'Cannot stop the suite in the runner container.\n' >&2
+            exit 1
+        fi
+        rm -f "$state"
+        ;;
+    *)
+        printf 'Usage: bin/runner-suite run COMMAND... | check | stop\n' >&2
+        exit 2
+        ;;
+esac

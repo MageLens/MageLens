@@ -63,6 +63,13 @@ dc() {
         *report-browser.cjs*) [[ "$TEST_FAILURE" != browser-report && "$TEST_FAILURE" != xml-report && "$TEST_FAILURE" != finalize && "$TEST_FAILURE" != tests+finalize ]] || return 1
             printf '<html>current</html>' > coverage/index.html; echo '{}' > coverage/summary.json ;;
         *theme-scope.php) echo '[]' ;;
+        # These fakes stand in for bin/runner-suite, whose own behaviour tests/verify-runner-suite.cjs checks in the runner:
+        # check fails while a suite still runs and removes a stale record; stop removes the record.
+        *runner-suite\\ check) [[ "$TEST_FAILURE" != leftover ]] || { printf 'A suite from an earlier run is still running in the runner container:\\n  process 7: node bin/run-browser.cjs\\n' >&2; return 1; }
+            rm -f .runtime/runner-suite ;;
+        *runner-suite\\ stop) [[ "$TEST_FAILURE" != stop ]] || return 1
+            [[ "$TEST_FAILURE" != second-interrupt ]] || kill -INT $$
+            rm -f .runtime/runner-suite ;;
         *project-hooks.php\\ prepare) echo '{}' ;;
         *".runtime/demo-fixtures.json"*) shift 3; "$@" ;;
         *collection.php\\ start) touch coverage/.active-run ;;
@@ -72,9 +79,13 @@ dc() {
         *app\\ test*) [[ "$TEST_FAILURE" != publish && "$TEST_FAILURE" != tests+publish ]] || return 1 ;;
         *app\\ sh*) [[ "$TEST_FAILURE" != mount ]] || return 1 ;;
         *run-browser.cjs\\ --warmup|*run-playwright.cjs\\ --warmup) [[ "$TEST_FAILURE" != warmup ]] || return 124 ;;
-        *run-browser.cjs\\ --selection\\ *|*run-playwright.cjs) case "$TEST_FAILURE" in
+        *run-browser.cjs\\ --selection\\ *|*run-playwright.cjs)
+            # docker exec returns on an interrupt while the suite and its record stay in the runner;
+            # an early interrupt can return before the record exists.
+            case "$TEST_FAILURE" in interrupt|terminate|signal|slow-cleanup|term-signal|stop|second-interrupt) echo '7 1' > .runtime/runner-suite ;; esac
+            case "$TEST_FAILURE" in
             tests|both|tests+finalize|tests+publish) return 23 ;;
-            interrupt) return 130 ;;
+            interrupt|stop|early-interrupt|second-interrupt) return 130 ;;
             terminate) return 143 ;;
             signal|slow-cleanup) kill -INT $$; return 1 ;;
             term-signal) sh -c 'echo $$ > term-child; sleep 0.2; kill -TERM $PPID; exec sleep 30' </dev/null >/dev/null 2>&1; return 1 ;;
@@ -429,6 +440,10 @@ for (const failure of ['mount', 'warmup', 'interrupt', 'terminate', 'signal', 't
             if (failure === 'term-signal') assert.ok(result.duration < 15000 && (result.status === 143 || result.signal === 'SIGTERM'), `${result.status} ${result.signal} ${result.duration}ms`);
             else assert.equal(result.status, failure === 'terminate' ? 143 : 130, result.stderr);
             assert.doesNotMatch(result.calls, /cli-relay|report.php|finalize.cjs/, 'An interrupted run must not continue');
+            // The suite keeps running in the runner after docker exec returned; cleanup stops it before collection stops.
+            assert.ok(result.calls.includes('exec -T runner bash bin/runner-suite stop\n'), 'An interrupted run must stop its suite');
+            assert.ok(result.calls.indexOf('runner-suite stop') < result.calls.lastIndexOf('collection.php stop'));
+            assert.equal(fs.existsSync(path.join(result.directory, '.runtime/runner-suite')), false);
         }
         if (failure === 'run-id') assert.match(result.stderr, /Cannot read the current run ID/);
         if (failure === 'url') assert.doesNotMatch(result.calls, /app test -r/, 'Invalid URL must stop publication');
@@ -469,9 +484,10 @@ test(`${runner}: default run preserves running services, configuration and cache
     assert.match(result.calls, /finalize.cjs/);
     const ordered = ['prepare.cjs', 'project-hooks.php before', 'project-hooks.php prepare', 'xml-manifest.php\n',
         `timeout --signal=TERM --kill-after=10s 600s node bin/${browserScript} --warmup`,
-        '/php/manifest.php', 'collection.php start', `runner node bin/${browserScript}${browserSelection}\n`, 'cli-relay', 'report.php',
+        '/php/manifest.php', 'collection.php start', `runner bash bin/runner-suite run node bin/${browserScript}${browserSelection}\n`, 'cli-relay', 'report.php',
         'xml-manifest.php check', 'report-xml.cjs', 'finalize.cjs', 'project-hooks.php cleanup', 'report-url.php'];
     for (const command of ordered) assert.ok(result.calls.includes(command), `Missing command: ${command}`);
+    assert.doesNotMatch(result.calls, /runner-suite (check|stop)/, 'A run without a leftover suite needs no extra runner commands');
     for (let index = 1; index < ordered.length; index++) {
         assert.ok(result.calls.indexOf(ordered[index - 1]) < result.calls.indexOf(ordered[index]), `${ordered[index - 1]} must precede ${ordered[index]}`);
     }
@@ -497,7 +513,7 @@ for (const [failure, suites] of [['tests', `the ${runner} suite`], ['cli', 'the 
         assert.equal(result.status, 1, result.stderr);
         assert.equal((result.calls.match(/project-hooks.php cleanup/g) || []).length, 2, 'Recover interrupted fixtures and clean current fixtures');
         assert.equal((result.calls.match(/collection.php stop/g) || []).length, 2);
-        const ordered = [`runner node bin/${runner === 'cypress' ? 'run-browser' : 'run-playwright'}.cjs\n`, 'cli-relay', 'report.php',
+        const ordered = [`runner bash bin/runner-suite run node bin/${runner === 'cypress' ? 'run-browser' : 'run-playwright'}.cjs\n`, 'cli-relay', 'report.php',
             'finalize.cjs "$@" sh --update-readme', 'project-hooks.php cleanup', 'report-url.php'];
         for (let index = 1; index < ordered.length; index++) {
             assert.ok(result.calls.lastIndexOf(ordered[index - 1]) < result.calls.lastIndexOf(ordered[index]), `${ordered[index - 1]} must precede ${ordered[index]}`);
@@ -517,6 +533,58 @@ for (const failure of ['tests+finalize', 'tests+publish']) test(`${runner}: ${fa
     assert.equal(fs.existsSync(path.join(result.directory, 'src/pub/media/coverage')), false);
     assert.match(result.stderr, /The (cypress|playwright) suite failed\. No report was published\./);
     assert.doesNotMatch(result.stderr, /include their results/);
+});
+
+test(`${runner}: a suite still running from an interrupted run blocks a new run before coverage is touched`, t => {
+    const result = workflow(t, [], 'leftover', false, runner, '6', directory => {
+        fs.writeFileSync(path.join(directory, '.runtime/runner-suite'), '7 1\n');
+        fs.writeFileSync(path.join(directory, 'coverage/index.html'), 'old report');
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Coverage did not start\. See the message above\./);
+    assert.match(result.calls, /exec -T runner bash bin\/runner-suite check\n/);
+    assert.doesNotMatch(result.calls, /prepare.cjs|collection.php start|runner-suite stop|project-hooks.php/);
+    assert.equal(fs.readFileSync(path.join(result.directory, 'coverage/index.html'), 'utf8'), 'old report');
+    assert.ok(fs.existsSync(path.join(result.directory, '.runtime/runner-suite')), 'The record of the running suite stays');
+});
+
+test(`${runner}: a stale suite record does not block the run`, t => {
+    const result = workflow(t, [], '', false, runner, '6', directory => {
+        fs.writeFileSync(path.join(directory, '.runtime/runner-suite'), '7 1\n');
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(result.calls.indexOf('runner-suite check') < result.calls.indexOf('prepare.cjs'));
+    assert.doesNotMatch(result.calls, /runner-suite stop/);
+});
+
+test(`${runner}: an interrupt before the suite wrote its record still stops the suite`, t => {
+    const result = workflow(t, [], 'early-interrupt', false, runner);
+    assert.equal(result.status, 130, result.stderr);
+    assert.ok(result.calls.indexOf('runner-suite stop') > result.calls.indexOf('runner-suite run node'));
+    assert.ok(result.calls.indexOf('runner-suite stop') < result.calls.lastIndexOf('collection.php stop'));
+});
+
+test(`${runner}: a run that fails before the warm-up does not touch the runner suites`, t => {
+    const result = workflow(t, [], 'mount', false, runner);
+    assert.notEqual(result.status, 0);
+    assert.doesNotMatch(result.calls, /runner-suite/);
+});
+
+test(`${runner}: a second interrupt during the cleanup still stops collection and cleans fixtures`, t => {
+    const result = workflow(t, [], 'second-interrupt', false, runner);
+    assert.equal(result.status, 130, result.stderr);
+    const stop = result.calls.indexOf('runner-suite stop');
+    assert.ok(stop > 0);
+    assert.ok(result.calls.indexOf('collection.php stop', stop) > stop, 'Collection must stop after the second interrupt');
+    assert.ok(result.calls.indexOf('project-hooks.php cleanup', stop) > stop, 'Fixtures must be cleaned after the second interrupt');
+    assert.equal(fs.existsSync(path.join(result.directory, '.runtime/hooks-active')), false);
+});
+
+test(`${runner}: a suite that cannot be stopped fails the cleanup and keeps its record`, t => {
+    const result = workflow(t, [], 'stop', false, runner);
+    assert.equal(result.status, 1, result.stderr);
+    assert.ok(fs.existsSync(path.join(result.directory, '.runtime/runner-suite')), 'The next run must still see the suite');
+    assert.match(result.calls, /collection.php stop\n(.|\n)*project-hooks.php cleanup/, 'The remaining cleanup still runs');
 });
 
 test(`${runner}: warm-up timeout cleans hooks before collection and does not run tests or reports`, t => {
@@ -562,7 +630,7 @@ test('coverage uses the installed Playwright runner without a command-line overr
     const result = workflow(t, [], '', false, 'playwright');
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.calls, /run-playwright.cjs --warmup/);
-    assert.match(result.calls, /runner node bin\/run-playwright.cjs\n/);
+    assert.match(result.calls, /runner bash bin\/runner-suite run node bin\/run-playwright.cjs\n/);
     assert.doesNotMatch(result.calls, /run-browser.cjs/);
 });
 
