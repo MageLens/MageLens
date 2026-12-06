@@ -5,24 +5,40 @@
 name: Prepare demo reports
 on:
   pull_request:
-    paths:
-      - 'compose/**'
-      - '.github/workflows/demo-*.yml'
-      - 'tests/demo/**'
+    types: [opened, reopened, synchronize, labeled, edited]
   workflow_call:
 
 permissions:
   contents: read
 
-concurrency:
-  group: demo-reports-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: true
-
 jobs:
+  trigger:
+    name: Decide whether to prepare demo reports
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tests/demo
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - id: decide
+        run: node tests/demo/trigger.cjs
   report:
     name: Mage-OS · ${{ matrix.theme }} · ${{ matrix.runner }}
+    needs: trigger
+    if: ${{ needs.trigger.outputs.run == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
+    # Job-level, so an ignored event, such as an unrelated label, cannot cancel a running preparation.
+    concurrency:
+      group: demo-reports-${{ github.event.pull_request.number || github.sha }}-${{ matrix.theme }}-${{ matrix.runner }}
+      cancel-in-progress: true
     strategy:
       fail-fast: false
       matrix:
