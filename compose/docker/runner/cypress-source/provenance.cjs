@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {createHash} = require('node:crypto');
 const assert = require('node:assert/strict');
-const source = {version: '16.4.0', commit: '5a30d970af1b90446eb618c85453c29696fd8ad9', buildNode: 'v24.22.3'};
+const source = {version: '16.5.0', commit: '7efbe02616865e4b5ca79d8b25c6d19e9f52b999', buildNode: 'v24.22.3'};
 function provenance(architecture = process.arch) {
     return {...source, distribution: 'MageLens source build', repository: 'https://github.com/cypress-io/cypress', architecture,
         patchSha256: createHash('sha256').update(fs.readFileSync(path.join(__dirname, 'runner-fixes.patch'))).digest('hex')};
