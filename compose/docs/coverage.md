@@ -253,6 +253,8 @@ shop=$(./bin/application-compose exec -T phpfpm bash /application/docker/php/bas
 
 Run `./bin/run-coverage` after the seeder succeeds. If the local Admin username differs from `application`, pass it to the seeder with `-e MAGENTO_ADMIN_USER=<username>`.
 
+To run the optional Blog Admin spec, supply `MAGENTO_ADMIN_USER` and `MAGENTO_ADMIN_PASSWORD` through Compose `runner.environment` and recreate the runner. Both runners read the same variables. Cypress receives their literal strings through its runner config.
+
 ### Optional legacy PHP fixture hooks
 
 MageLens still supports `Test/MageLens/hooks.php` for existing integrations. This optional hook is deprecated for new browser test setup. MageLens runs its preparation actions in the application container before warm-up and coverage collection.

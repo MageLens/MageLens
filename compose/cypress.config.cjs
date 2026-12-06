@@ -71,6 +71,11 @@ module.exports = defineConfig({
                     }
                 });
             } else {
+                // CYPRESS_ environment values may already have been coerced by Cypress.
+                for (const name of ['MAGENTO_ADMIN_USER', 'MAGENTO_ADMIN_PASSWORD']) {
+                    const value = process.env[name] ?? process.env['CYPRESS_' + name];
+                    if (value !== undefined) config.env[name] = value;
+                }
                 require('@cypress/code-coverage/task')(on, config);
                 const {captureHtml} = require('./bin/html-validation.cjs');
                 const {startAttempt, finishAttempt, recordJavascript} = require('./bin/test-attempts.cjs');
