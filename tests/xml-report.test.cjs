@@ -434,6 +434,23 @@ test('XML reporting rejects a symlink to an otherwise identical layout source', 
     assert.match(result.stderr, /Symlinked XML source/);
 });
 
+test('XML reporting refuses a run in which a request kept its PHP coverage but failed XML collection', t => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-xml-failed-request-'));
+    t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+    const raw = path.join(root, 'coverage/raw/php/fresh');
+    fs.mkdirSync(raw, {recursive: true});
+    fs.writeFileSync(path.join(root, 'coverage/run.json'), JSON.stringify({id: 'fresh'}));
+    fs.writeFileSync(path.join(root, 'coverage/xml-manifest.json'), JSON.stringify({run: 'fresh', files: []}));
+    fs.writeFileSync(path.join(raw, 'request.pcov'), 'pcov');
+    fs.writeFileSync(path.join(raw, 'request.json'), JSON.stringify({run: 'fresh', xml: null}));
+    fs.writeFileSync(path.join(raw, 'request.xml-error'), 'Cannot attribute configuration read');
+    const {spawnSync} = require('node:child_process');
+    const result = spawnSync(process.execPath, [projectFile('bin/report-xml.cjs')], {cwd: root, encoding: 'utf8'});
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Failed XML collection\. The PHP report printed the reasons/);
+    assert.equal(fs.existsSync(path.join(root, 'coverage/xml')), false);
+});
+
 test('reference target observations retain zero hits and require independent native effects', () => {
     for (const kind of ['reference', 'reference-name']) {
         const {manifest, record, sources} = fixture();
