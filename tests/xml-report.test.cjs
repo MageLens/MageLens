@@ -69,7 +69,9 @@ test('XML reads in an added scope limit only the declarations that can supply th
         declarations: scopes.map(([type, code], index) => ({id: id(type, code), path: 'blog/display/heading', family: 'config',
             declaredScope: {type, code}, startLine: index + 2, endLine: index + 2, supported: true}))}],
     // Run-start scopes; db_website takes its value from the database, so it has no XML origin.
-    scopes: {default: {'': ''}, websites: {1: 'base', 2: 'other_website', 3: 'db_website'}, stores: {1: 'existing_store'}},
+    scopes: {default: {'': ''}, websites: {1: 'base', 2: 'other_website', 3: 'db_website'}, stores: {1: 'existing_store', 2: 'db_store'}},
+    // db_store belongs to the base website and takes its value from the database, so it has no XML origin either.
+    storeWebsites: {1: '1', 2: '1'},
     // Run-start origins as the platform fallback resolves them: websites and stores take their own value.
     origins: {'default/blog/display/heading': id('default', ''), 'websites/base/blog/display/heading': id('websites', 'base'),
         'websites/other_website/blog/display/heading': id('websites', 'other_website'),
@@ -100,6 +102,41 @@ test('XML reads in an added scope limit only the declarations that can supply th
     const result = merge(manifest, [{...read, addedScopes: [{path: 'blog/display', scope: {type: 'stores', code: 'new_store', website: 'base'}}]}], sources);
     assert.equal(result.total, 4);
     assert.equal(result.warnings.length, 1);
+    // A changed value limits only the run-start origin of the scope it was read in.
+    const changed = scope => merge(manifest, [{...read, changedValues: [{path: 'blog/display', scope}]}], sources)
+        .files[0].declarations.filter(item => item.state === 'unmeasured').map(item => item.id);
+    assert.deepEqual(changed({type: 'stores', code: 'existing_store'}), [id('stores', 'existing_store')]);
+    assert.deepEqual(changed({type: 'websites', code: 'other_website'}), [id('websites', 'other_website')]);
+    assert.deepEqual(changed({type: 'default', code: ''}), [id('default', '')]);
+    // Removing a database override can expose any declaration along the scope's fallback chain, and no other.
+    assert.deepEqual(changed({type: 'stores', code: 'db_store'}), [id('default', ''), id('websites', 'base')]);
+    assert.deepEqual(changed({type: 'stores', code: '2'}), [id('default', ''), id('websites', 'base')]);
+    assert.deepEqual(changed({type: 'websites', code: 'db_website'}), [id('default', '')]);
+});
+test('XML reads after a value changed during collection are unmeasured, not failures (#139)', () => {
+    const {manifest, record, sources} = fixture();
+    manifest.origins = {'default/blog/display/first': 'first', 'default/blog/display/second': 'second',
+        'stores/reading/blog/display/second': 'second'};
+    const changed = {...record, request: 'changed', events: [], changedValues: [
+        {path: 'blog/display/first', scope: {type: 'default', code: ''}},
+        {path: 'blog/display/second', scope: {type: 'stores', code: 'reading'}},
+    ]};
+    const added = {...record, request: 'added', events: [], addedScopes: [
+        {path: 'blog/display/second', scope: {type: 'stores', code: 'added_during_test'}},
+    ]};
+    const result = merge(manifest, [record, changed, added], sources);
+    const [first, second] = result.files[0].declarations;
+    assert.equal(first.state, 'covered');
+    assert.match(first.reason, /changed during collection/);
+    assert.equal(second.state, 'unmeasured');
+    assert.match(second.reason, /changed during collection.*\. Used in a store or website scope that was not present/);
+    assert.deepEqual([result.total, result.covered], [1, 1]);
+    assert.deepEqual(result.warnings.filter(warning => /changed during collection/.test(warning.reason)).map(warning => warning.declaration), ['first', 'second']);
+    for (const entry of [{path: '', scope: {type: 'default', code: ''}}, {path: 'blog', scope: {type: 'group', code: 'a'}},
+        {path: 'blog', scope: {type: 'stores', id: '1'}}, {path: 'blog', scope: {type: 'default', code: ''}, family: 'config'},
+        {path: 'blog', scope: {type: 'default', code: 'reading'}}, {path: 'blog', scope: {type: 'stores', code: ''}}]) {
+        assert.throws(() => merge(manifest, [record, {...changed, changedValues: [entry]}], sources), /Invalid changed-value read/);
+    }
 });
 test('XML reports reject stale, unknown, incomplete and changed-source evidence', () => {
     const {manifest, record, sources} = fixture();

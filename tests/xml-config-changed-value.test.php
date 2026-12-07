@@ -1,0 +1,224 @@
+<?php
+/*
+ * Copyright (c)  MageLens
+ * SPDX-License-Identifier: Elastic-2.0
+ * License: see LICENSE in the repository root.
+ */
+declare(strict_types=1);
+namespace Magento\Framework\App {
+    // Stored configuration rows as the runtime comparison reads them.
+    class ResourceConnection {
+        public static array $rows = [];
+        public static array $queries = [];
+        public function getTableName(string $table): string { return 'prefix_' . $table; }
+        public function getConnection(): self { return $this; }
+        public function fetchAll(string $sql, array $bind): array
+        {
+            self::$queries[] = [$sql, $bind];
+            // Rows below the leaf name their own path.
+            return array_map(static fn(array $row) => $row + ['path' => $bind[0]], self::$rows[$bind[0]] ?? []);
+        }
+    }
+    class ObjectManager {
+        // $finish() treats an uninitialized object manager as a CLI
+        // command without DI hooks; stored-value queries need an initialized one.
+        public static bool $initialized = true;
+        public static function getInstance(): self
+        {
+            if (!self::$initialized) throw new \RuntimeException('ObjectManager isn\'t initialized');
+            return new self();
+        }
+        public function get(string $class): object { return new $class(); }
+    }
+}
+namespace {
+    $hooks = dirname(getenv('MAGELENS_XML_HOOKS') ?: (require __DIR__ . '/project-root.php') . '/docker/php/xml-hooks.php');
+    require_once $hooks . '/xml-data.php';
+    require_once $hooks . '/xml-recorder.php';
+
+    use Magento\Framework\App\ResourceConnection;
+    use MageLens\XmlCoverage\{Recorder, Xml};
+
+    // A value a test changed during collection is unmeasured; a value that
+    // differs while the stored rows are unchanged remains a stale cache (#139).
+    $path = 'catalog/frontend/grid_per_page';
+    $start = [['scope' => 'default', 'scope_id' => '0', 'value' => '12']];
+    $values = static fn(array $rows): array => Xml::storedValues(array_map(static fn(array $row) => $row + ['path' => $path], $rows));
+    $manifest = [
+        'run' => 'example',
+        'id' => 'example',
+        'paths' => ['catalog' => false, 'catalog/frontend' => false, $path => true, 'design/theme' => true, 'design' => false],
+        'scopes' => ['default' => ['' => ''], 'websites' => ['1' => 'base', '2' => 'second'], 'stores' => ['1' => 'existing_store', '2' => 'other_store']],
+        'scopeCodes' => ['stores' => ['existing_store' => true, 'other_store' => true]],
+        'storeWebsites' => ['1' => '1', '2' => '2'],
+        'originScopes' => ['default' => [$path => 'example-origin'], 'stores/existing_store' => [$path => 'example-origin']],
+        'valueHashes' => ['default' => [$path => hash('sha256', json_encode('12'))], 'stores/existing_store' => [$path => hash('sha256', json_encode('12'))]],
+        'storedValues' => [$path => $values($start)],
+    ];
+    $reset = static function (array $manifest, array $rows): void {
+        foreach (['events', 'errors', 'addedScopes', 'changedValues', 'writtenRows', 'storedLookups'] as $property) {
+            if (property_exists(Recorder::class, $property)) (new ReflectionProperty(Recorder::class, $property))->setValue(null, []);
+        }
+        (new ReflectionProperty(Recorder::class, 'manifest'))->setValue(null, $manifest);
+        ResourceConnection::$rows = $rows;
+        ResourceConnection::$queries = [];
+    };
+    $finish = static function (): array {
+        \Magento\Framework\App\ObjectManager::$initialized = false;
+        try { return Recorder::finish(true); } finally { \Magento\Framework\App\ObjectManager::$initialized = true; }
+    };
+    $check = static function (bool $condition, string $message): void { if (!$condition) throw new RuntimeException($message); };
+    $fails = static function (string $expected, string $message) use ($finish): void {
+        try {
+            $finish();
+            throw new LogicException($message);
+        } catch (RuntimeException $error) {
+            if ($error->getMessage() !== $expected) throw $error;
+        }
+    };
+    $stale = static fn(string $message) => $fails('Cached configuration differs from current provenance; use --refresh-cache', $message);
+
+    // A matching value with unchanged stored rows keeps its evidence; the rows
+    // are read once per request.
+    $reset($manifest, [$path => $start]);
+    Recorder::read('12', $path, 'default', null);
+    Recorder::read('12', $path, 'default', null);
+    $data = $finish();
+    $check(count($data['events']) === 1 && $data['events'][0]['hits'] === 2 && !isset($data['changedValues']),
+        'A matching value must stay a config-read hit');
+    $check(ResourceConnection::$queries === [['SELECT path, scope, scope_id, value FROM prefix_core_config_data WHERE path = ? OR path LIKE ?',
+        [$path, 'catalog/frontend/grid\\_per\\_page/%']]], 'Stored rows of the leaf and below it are read once: ' . json_encode(ResourceConnection::$queries));
+
+    // A fixture stored the same value as XML: the database now supplies it.
+    $reset($manifest, [$path => array_merge($start, [['scope' => 'stores', 'scope_id' => '1', 'value' => '12']])]);
+    Recorder::read('12', $path, 'store', 'existing_store');
+    Recorder::read('12', $path, 'default', null);
+    $data = $finish();
+    $check(($data['changedValues'] ?? null) === [['path' => $path, 'scope' => ['type' => 'stores', 'code' => 'existing_store']]]
+        && count($data['events']) === 1, 'An equal value stored during collection is a changed value: ' . json_encode($data));
+
+    // A row below the leaf can replace the scalar with a subtree.
+    $reset($manifest, [$path => array_merge($start, [['path' => "$path/nested", 'scope' => 'default', 'scope_id' => '0', 'value' => '1']])]);
+    Recorder::read(['grid_per_page' => ['nested' => '1']], 'catalog/frontend', 'default', null);
+    $check(isset($finish()['changedValues']), 'A row stored below the leaf during collection is a change, not a stale cache');
+
+    // A fixture stored a new value after the snapshot.
+    $reset($manifest, [$path => [['scope' => 'default', 'scope_id' => '0', 'value' => '24']]]);
+    Recorder::read('24', $path, 'default', null);
+    Recorder::read('24', $path, 'default', null);
+    Recorder::read(['grid_per_page' => '24'], 'catalog/frontend', 'store', 'existing_store');
+    $data = $finish();
+    $check(($data['changedValues'] ?? null) === [
+        ['path' => $path, 'scope' => ['type' => 'default', 'code' => '']],
+        ['path' => $path, 'scope' => ['type' => 'stores', 'code' => 'existing_store']],
+    ] && !$data['events'], 'Values changed during collection must be recorded once per path and scope: ' . json_encode($data));
+
+    // A fixture added a row for a path that had none when the run started.
+    $reset(['storedValues' => []] + $manifest, [$path => [['scope' => 'stores', 'scope_id' => '1', 'value' => '24']]]);
+    Recorder::read('24', $path, 'store', 'existing_store');
+    $check(isset($finish()['changedValues']), 'A row added during collection must count as a change');
+
+    // Unchanged stored rows with a different value: the cache is stale. The
+    // driver may return scope_id as an integer.
+    $reset($manifest, [$path => [['scope' => 'default', 'scope_id' => 0, 'value' => '12']]]);
+    Recorder::read('24', $path, 'default', null);
+    $stale('A stale cache must still fail XML collection');
+
+    // A store row added during collection cannot explain a different default value.
+    $reset($manifest, [$path => array_merge($start, [['scope' => 'stores', 'scope_id' => '1', 'value' => '24']])]);
+    Recorder::read('24', $path, 'default', null);
+    $stale('A default read must compare only default rows');
+
+    // A store row of another website cannot explain a different value in this store.
+    $reset($manifest, [$path => array_merge($start, [['scope' => 'stores', 'scope_id' => '2', 'value' => '24'],
+        ['scope' => 'websites', 'scope_id' => '2', 'value' => '24']])]);
+    Recorder::read('24', $path, 'store', 'existing_store');
+    $stale('A store read must compare only the rows it falls back through');
+
+    // A database override removed during collection: the store now takes an XML value (#139).
+    $external = $manifest + ['externalValueHashes' => ['stores/other_store' => [$path => hash('sha256', json_encode('30'))]]];
+    $external['storedValues'][$path] = $values(array_merge($start, [['scope' => 'stores', 'scope_id' => '2', 'value' => '30']]));
+    $reset($external, [$path => array_merge($start, [['scope' => 'stores', 'scope_id' => '2', 'value' => '30']])]);
+    Recorder::read('30', $path, 'store', 'other_store');
+    $data = $finish();
+    $check(!isset($data['changedValues']) && !$data['events'], 'An unchanged database value is neither XML evidence nor a change');
+    $reset($external, [$path => $start]);
+    Recorder::read('12', $path, 'store', 'other_store');
+    $check(($finish()['changedValues'] ?? null) === [['path' => $path, 'scope' => ['type' => 'stores', 'code' => 'other_store']]],
+        'A removed database override is a changed value');
+    $reset($external, [$path => array_merge($start, [['scope' => 'stores', 'scope_id' => '2', 'value' => '30']])]);
+    Recorder::read('31', $path, 'store', 'other_store');
+    $check(!isset($finish()['changedValues']), 'A different database value with unchanged rows is not attributed to XML');
+
+    // A store added during collection falls back to default here (its website is
+    // unknown): a changed default row can expose another XML declaration.
+    $reset($manifest, [$path => [['scope' => 'default', 'scope_id' => '0', 'value' => '24']]]);
+    Recorder::read('24', $path, 'store', 'added_store');
+    $data = $finish();
+    $check(($data['changedValues'] ?? null) === [['path' => $path, 'scope' => ['type' => 'default', 'code' => '']]]
+        && ($data['addedScopes'] ?? null) === [['path' => $path, 'scope' => ['type' => 'stores', 'code' => 'added_store']]],
+        'A read in an added store records a changed parent value: ' . json_encode($data));
+    $reset($manifest, [$path => $start]);
+    Recorder::read('24', $path, 'store', 'added_store');
+    $check(!isset($finish()['changedValues']), 'An unchanged parent adds no changed value');
+
+    // Without the object manager the stored rows cannot be read: even a matching
+    // value cannot be credited, because the database may supply it now.
+    foreach (['24', '12'] as $value) {
+        $reset($manifest, [$path => $start]);
+        \Magento\Framework\App\ObjectManager::$initialized = false;
+        try { Recorder::read($value, $path, 'default', null); } finally { \Magento\Framework\App\ObjectManager::$initialized = true; }
+        $fails('Cannot compare stored configuration with the run start', "A read of $value without stored rows must fail XML collection");
+    }
+
+    // A write of another tracked path keeps the rows already read for this one.
+    $reset(array_replace_recursive($manifest, ['paths' => ['catalog/frontend/other' => true]]), [$path => $start]);
+    Recorder::read('12', $path, 'default', null);
+    Recorder::mutation('catalog/frontend/other');
+    Recorder::read('12', $path, 'default', null);
+    $check(count(ResourceConnection::$queries) === 1, 'An unrelated write must not repeat the stored-row query');
+
+    // Manifests without a snapshot keep the stale-cache failure.
+    $old = $manifest;
+    unset($old['storedValues']);
+    $reset($old, [$path => [['scope' => 'default', 'scope_id' => '0', 'value' => '24']]]);
+    Recorder::read('24', $path, 'default', null);
+    $stale('A manifest without a stored-value snapshot must not accept changed values');
+
+    // A Writer save in the same request: later reads may still return the old cached value.
+    $reset($manifest, [$path => $start]);
+    Recorder::mutation('catalog/frontend/grid_per_page/');
+    Recorder::read('12', $path, 'default', null);
+    $data = $finish();
+    $check(($data['changedValues'] ?? null) === [['path' => $path, 'scope' => ['type' => 'default', 'code' => '']]] && !$data['events'],
+        'A read after a Writer save of its path must not credit the XML origin');
+    $reset($manifest, [$path => $start]);
+    Recorder::mutation($path, 'stores', '2');
+    Recorder::read('12', $path, 'store', 'existing_store');
+    $data = $finish();
+    $check(!isset($data['changedValues']) && count($data['events']) === 1, 'A write to another store leaves this store\'s read XML evidence');
+    $reset($manifest, [$path => $start]);
+    Recorder::mutation($path, 'websites', '1');
+    Recorder::read('12', $path, 'store', 'existing_store');
+    $check(isset($finish()['changedValues']), 'A write to the store\'s website marks its read changed');
+    $reset($manifest, [$path => $start]);
+    Recorder::mutation('catalog');
+    Recorder::mutation('unrelated/path');
+    Recorder::read('12', $path, 'default', null);
+    $check(isset($finish()['changedValues']), 'A Writer delete of an ancestor marks its leaves changed');
+
+    // Theme selection decides layout and source scope, so changing it, or writing
+    // an ancestor of it, still fails.
+    $manifest['paths'] += ['admin' => false, 'admin/system_admin_design' => false, 'admin/system_admin_design/active_theme' => true];
+    foreach (['design/theme/theme_id', 'design', 'admin/system_admin_design', 'admin/system_admin_design/active_theme'] as $theme) {
+        $reset($manifest, [$path => $start]);
+        Recorder::mutation($theme);
+        try {
+            $finish();
+            throw new LogicException("A write of $theme during collection must fail XML collection");
+        } catch (RuntimeException $error) {
+            if ($error->getMessage() !== 'Configuration changed during collection') throw $error;
+        }
+    }
+    echo "Configuration values changed during collection passed.\n";
+}

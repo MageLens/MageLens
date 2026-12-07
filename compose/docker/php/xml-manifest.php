@@ -79,7 +79,7 @@ function xmlManifestUnchanged(array $start, array $now): bool
 
 function xmlManifestWithoutStoredData(array $manifest): array
 {
-    unset($manifest['id'], $manifest['configuration'], $manifest['scopes'], $manifest['scopeCodes'],
+    unset($manifest['id'], $manifest['configuration'], $manifest['scopes'], $manifest['scopeCodes'], $manifest['storeWebsites'],
         $manifest['origins'], $manifest['valueHashes']);
     // Which config declarations are effective follows from the stored values.
     foreach ($manifest['files'] as &$file) foreach ($file['declarations'] as &$item) {
@@ -191,6 +191,14 @@ function prepareXmlManifests($om, array $run): array
     foreach ($origins as $key => $id) {
         $valueHashes[$key] = hash('sha256', json_encode($freshLeaves[$key] ?? null, JSON_THROW_ON_ERROR));
     }
+    // Values the database or env.php supplied: a test that removes such an
+    // override during collection can expose an XML declaration.
+    $externalValueHashes = [];
+    $tracked = Xml::configurationPaths($files);
+    foreach (array_diff_key($freshLeaves, $origins) as $key => $value) {
+        $leaf = preg_replace('~^(?:default|(?:websites|stores)/[^/]+)/~', '', $key);
+        if (!empty($tracked[$leaf])) $externalValueHashes[$key] = hash('sha256', json_encode($value, JSON_THROW_ON_ERROR));
+    }
 
     $fields = []; $activeSystem = [];
     foreach (['global', 'adminhtml'] as $scope) foreach ($originalResolver->get('system.xml', $scope) as $file => $source) {
@@ -243,7 +251,11 @@ function prepareXmlManifests($om, array $run): array
     }
     ksort($themes);
     foreach ($stores->getWebsites(true) as $website) $scopes['websites'][(string) $website->getId()] = $website->getCode();
-    foreach ($stores->getStores(true) as $store) $scopes['stores'][(string) $store->getId()] = $store->getCode();
+    $storeWebsites = [];
+    foreach ($stores->getStores(true) as $store) {
+        $scopes['stores'][(string) $store->getId()] = $store->getCode();
+        $storeWebsites[(string) $store->getId()] = (string) $store->getWebsiteId();
+    }
     $scopeCodes = [];
     foreach (['websites', 'stores'] as $type) $scopeCodes[$type] = array_fill_keys(array_keys($fresh[$type] ?? []), true);
     [$preferences, $snapshots] = PreferenceManifest::prepare($om, $files, $areas);
@@ -261,6 +273,14 @@ function prepareXmlManifests($om, array $run): array
         \Magento\Config\Block\System\Config\Form\Field::class => ['render']] as $class => $methods) {
         foreach ($methods as $method) if (!(new ReflectionMethod($class, $method))->isPublic()) throw new RuntimeException('Unsupported XML hook method');
     }
+    // Run-start snapshot of stored values: a later read that differs from the
+    // manifest is a change during collection only if these rows changed.
+    $resource = $om->get(\Magento\Framework\App\ResourceConnection::class);
+    $stored = [];
+    foreach ($resource->getConnection()->fetchAll('SELECT path, scope, scope_id, value FROM '
+        . $resource->getTableName('core_config_data') . ' ORDER BY path, scope, scope_id') as $row) {
+        $stored[$row['path']][] = ['scope' => $row['scope'], 'scope_id' => $row['scope_id'], 'value' => $row['value']];
+    }
     return xmlManifestPayloads(
         [
             'run' => $run['id'],
@@ -270,6 +290,7 @@ function prepareXmlManifests($om, array $run): array
             'layoutSources' => LayoutManifest::targets($files),
             'scopes' => $scopes,
             'scopeCodes' => $scopeCodes,
+            'storeWebsites' => $storeWebsites,
             'fieldHashes' => $fieldHashes,
             'familyTargets' => $familyTargets,
             'familyContracts' => $familyContracts,
@@ -283,11 +304,13 @@ function prepareXmlManifests($om, array $run): array
             'providers' => $providers,
             'valueHashes' => $valueHashes,
             'configuration' => xmlFingerprintParts($om, $files) + ['themes' => array_keys($themes)],
-        ]
+        ],
+        $stored,
+        $externalValueHashes
     );
 }
 
-function xmlManifestPayloads(array $shared, array $report): array
+function xmlManifestPayloads(array $shared, array $report, array $stored = [], array $externalValueHashes = []): array
 {
     $manifest = $shared + $report;
     $id = hash('sha256', json_encode($manifest, JSON_THROW_ON_ERROR));
@@ -307,14 +330,30 @@ function xmlManifestPayloads(array $shared, array $report): array
             }
         }
     }
-    foreach ($report['origins'] as $key => $originId) {
+    // Stored rows of tracked leaves and of paths below them; a missing entry means no rows.
+    $rowsByLeaf = [];
+    foreach ($stored as $path => $rows) {
+        $leaf = Xml::trackedLeaf($collector['paths'], (string) $path);
+        if ($leaf !== null) foreach ($rows as $row) $rowsByLeaf[$leaf][] = ['path' => $path] + $row;
+    }
+    $collector['storedValues'] = array_map([Xml::class, 'storedValues'], $rowsByLeaf);
+    $scopeAndLeaf = static function (string $key): array {
         [$scope, $leaf] = explode('/', $key, 2);
         if ($scope !== 'default') {
             [$code, $leaf] = explode('/', $leaf, 2);
             $scope .= '/' . $code;
         }
+        return [$scope, $leaf];
+    };
+    foreach ($report['origins'] as $key => $originId) {
+        [$scope, $leaf] = $scopeAndLeaf($key);
         $collector['originScopes'][$scope][$leaf] = $originId;
         $collector['valueHashes'][$scope][$leaf] = $report['valueHashes'][$key];
+    }
+    $collector['externalValueHashes'] = [];
+    foreach ($externalValueHashes as $key => $hash) {
+        [$scope, $leaf] = $scopeAndLeaf($key);
+        if (!empty($collector['paths'][$leaf])) $collector['externalValueHashes'][$scope][$leaf] = $hash;
     }
 
     return [$manifest, $collector];

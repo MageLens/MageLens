@@ -141,6 +141,45 @@ final class Xml
         return false;
     }
 
+    // Stored rows of a tracked leaf and of the paths below it, which can replace
+    // a scalar leaf with a subtree. Bind with storedRowsBind().
+    public const STORED_ROWS = 'SELECT path, scope, scope_id, value FROM %s WHERE path = ? OR path LIKE ?';
+
+    public static function storedRowsBind(string $leaf): array
+    {
+        return [$leaf, addcslashes($leaf, '\\%_') . '/%'];
+    }
+
+    // The tracked leaf a stored row belongs to: its own path or the nearest
+    // ancestor that is a tracked leaf; null for rows that no XML leaf depends on.
+    public static function trackedLeaf(array $paths, string $path): ?string
+    {
+        while (empty($paths[$path])) {
+            $separator = strrpos($path, '/');
+            if ($separator === false) return null;
+            $path = substr($path, 0, $separator);
+        }
+        return $path;
+    }
+
+    // One hash per "scope/scope_id" of the stored rows of one leaf, so that a read
+    // compares only the rows it falls back through. Database drivers may return
+    // scope_id as an integer, and stored values need not be valid UTF-8.
+    public static function storedValues(array $rows): array
+    {
+        $values = [];
+        foreach ($rows as $row) {
+            $values[$row['scope'] . '/' . $row['scope_id']][(string) $row['path']] = $row['value'] === null ? null : (string) $row['value'];
+        }
+        foreach ($values as &$paths) {
+            ksort($paths);
+            $paths = hash('sha256', serialize($paths));
+        }
+        unset($paths);
+        ksort($values);
+        return $values;
+    }
+
     public static function canonical(array $data): string
     {
         ksort($data);

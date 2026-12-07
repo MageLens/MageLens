@@ -15,6 +15,9 @@ final class Recorder
     private static array $errors = [];
     private static array $addedScopes = [];
     private static array $addedLookups = [];
+    private static array $changedValues = [];
+    private static array $writtenRows = [];
+    private static array $storedLookups = [];
     private static array $fieldSources = [];
     private static array $accessors = [];
     private static bool $busy = false;
@@ -147,11 +150,20 @@ final class Recorder
         self::$references = $references;
     }
 
-    public static function mutation(string $path): void
+    public static function mutation(string $path, string $scope = 'default', string $scopeId = '0'): void
     {
-        if (Xml::configurationAffects(self::$manifest['paths'] ?? [], $path)) {
+        if (!Xml::configurationAffects(self::$manifest['paths'] ?? [], $path)) return;
+        // Theme selection also decides layout and source scope; it cannot be
+        // narrowed to configuration reads.
+        if (Xml::configurationAffects(Xml::configurationPaths([]), $path)) {
             self::$errors['configuration-mutation'] = 'Configuration changed during collection';
+            return;
         }
+        // Later reads of this path in the request may return the old cached value.
+        $scope = ['store' => 'stores', 'website' => 'websites'][$scope] ?? $scope;
+        $path = trim($path, '/');
+        self::$writtenRows[$path]["$scope/$scopeId"] = true;
+        foreach (self::$storedLookups as $leaf => $unused) if (self::samePath($leaf, $path)) unset(self::$storedLookups[$leaf]);
     }
     // Returns ['added' => scope] for a store or website that is not in the
     // run-start manifest, such as one a test created during collection.
@@ -213,14 +225,117 @@ final class Recorder
         self::$events[$key] ??= ['id' => $id, 'type' => $type, 'requestedScope' => $scope, 'hits' => 0];
         self::$events[$key]['hits']++;
     }
+    // A read of a run-start XML origin: a hit when its value is unchanged, unmeasured
+    // when a test changed it during collection, a stale cache otherwise.
     private static function observe(string $id, array $scope, string $prefix, string $leaf, $value): void
     {
         $expected = self::$manifest['valueHashes'][$prefix][$leaf] ?? null;
-        if ($expected !== hash('sha256', json_encode($value, JSON_THROW_ON_ERROR))) {
-            self::$errors[] = 'Cached configuration differs from current provenance; use --refresh-cache';
-            return;
+        match (self::valueState($scope, $leaf, $expected, $value)) {
+            'unchanged' => self::event($id, 'config-read', $scope),
+            'changed' => self::changed($leaf, $scope),
+            'stale' => self::$errors[] = 'Cached configuration differs from current provenance; use --refresh-cache',
+            'unverified' => self::$errors[] = 'Cannot compare stored configuration with the run start',
+        };
+    }
+    // A read whose run-start value came from the database or env.php. If a test
+    // removed that override, the value can now come from an XML declaration.
+    private static function observeExternal(array $scope, string $prefix, string $leaf, $value): void
+    {
+        $expected = self::$manifest['externalValueHashes'][$prefix][$leaf] ?? null;
+        match (self::valueState($scope, $leaf, $expected, $value)) {
+            'changed' => self::changed($leaf, $scope),
+            'unverified' => self::$errors[] = 'Cannot compare stored configuration with the run start',
+            'unchanged', 'stale' => null,
+        };
+    }
+    // 'changed' when the stored rows the read falls back through were written in
+    // this request or differ from the run-start snapshot, even if the value is the
+    // same; 'unverified' when those rows cannot be read; else 'unchanged' when the
+    // value matches the run start and 'stale' when it does not.
+    private static function valueState(array $scope, string $leaf, ?string $expected, $value): string
+    {
+        $rows = self::fallbackRows($scope);
+        if (self::writtenInRequest($leaf, $rows)) return 'changed';
+        $stored = self::storedRowsChanged($leaf, $rows);
+        if ($stored === null) return 'unverified';
+        if ($stored) return 'changed';
+        return $expected === hash('sha256', json_encode($value, JSON_THROW_ON_ERROR)) ? 'unchanged' : 'stale';
+    }
+    // A store or website added during collection falls back to a run-start scope: a
+    // store to its run-start website, otherwise to default. If a test changed that
+    // scope's stored rows, another XML declaration can supply the value; record it
+    // as a changed value of that scope.
+    private static function changedParent(string $path, array $added): void
+    {
+        $website = $added['type'] === 'stores' ? ($added['website'] ?? null) : null;
+        $parent = $website !== null && in_array($website, self::$manifest['scopes']['websites'] ?? [], true)
+            ? ['type' => 'websites', 'code' => $website] : ['type' => 'default', 'code' => ''];
+        $rows = self::fallbackRows($parent);
+        foreach (self::$manifest['paths'] as $leaf => $tracked) {
+            if (!$tracked || ($path !== '' && $leaf !== $path && !str_starts_with($leaf, $path . '/'))) continue;
+            // Rows that cannot be read may have changed as well.
+            if (self::writtenInRequest($leaf, $rows) || self::storedRowsChanged($leaf, $rows) !== false) self::changed($leaf, $parent);
         }
-        self::event($id, 'config-read', $scope);
+    }
+    private static function changed(string $leaf, array $scope): void
+    {
+        $entry = ['path' => $leaf, 'scope' => $scope];
+        self::$changedValues[json_encode($entry, JSON_THROW_ON_ERROR)] = $entry;
+    }
+    // The stored rows ("scope/scope_id") a value in this scope falls back through:
+    // the default row, a store's website row and the scope's own row. Null when the
+    // run-start manifest cannot place the scope; then every row counts.
+    private static function fallbackRows(array $scope): ?array
+    {
+        if ($scope['type'] === 'default') return ['default/0'];
+        $id = null;
+        foreach (self::$manifest['scopes'][$scope['type']] ?? [] as $scopeId => $code) {
+            if ((string) $scopeId === $scope['code'] || strtolower($code) === strtolower($scope['code'])) $id = (string) $scopeId;
+        }
+        if ($id === null) return null;
+        if ($scope['type'] === 'websites') return ['default/0', "websites/$id"];
+        $website = self::$manifest['storeWebsites'][$id] ?? null;
+        return $website === null ? null : ['default/0', "websites/$website", "stores/$id"];
+    }
+    private static function writtenInRequest(string $leaf, ?array $rows): bool
+    {
+        foreach (self::$writtenRows as $path => $written) {
+            if (self::samePath($leaf, $path) && ($rows === null || array_intersect_key($written, array_flip($rows)))) return true;
+        }
+        return false;
+    }
+    // A write of $path affects $leaf when either contains the other.
+    private static function samePath(string $leaf, string $path): bool
+    {
+        return $path === '' || $leaf === $path || str_starts_with($leaf, $path . '/') || str_starts_with($path, $leaf . '/');
+    }
+    // Null when the current rows cannot be read. A manifest without a snapshot
+    // predates this check: false, so a different value stays a stale cache.
+    private static function storedRowsChanged(string $leaf, ?array $rows): ?bool
+    {
+        if (!isset(self::$manifest['storedValues'])) return false;
+        $current = self::currentStoredValues($leaf);
+        if ($current === null) return null;
+        $start = self::$manifest['storedValues'][$leaf] ?? [];
+        if ($rows !== null) {
+            $current = array_intersect_key($current, array_flip($rows));
+            $start = array_intersect_key($start, array_flip($rows));
+        }
+        return $current !== $start;
+    }
+    // The current stored rows of a leaf, read once per request.
+    private static function currentStoredValues(string $leaf): ?array
+    {
+        if (!array_key_exists($leaf, self::$storedLookups)) {
+            try {
+                $resource = \Magento\Framework\App\ObjectManager::getInstance()->get(\Magento\Framework\App\ResourceConnection::class);
+                $sql = sprintf(Xml::STORED_ROWS, $resource->getTableName('core_config_data'));
+                self::$storedLookups[$leaf] = Xml::storedValues($resource->getConnection()->fetchAll($sql, Xml::storedRowsBind($leaf)));
+            } catch (\Throwable $error) {
+                self::$storedLookups[$leaf] = null;
+            }
+        }
+        return self::$storedLookups[$leaf];
     }
     public static function enterAccessor($path): void
     {
@@ -257,6 +372,19 @@ final class Recorder
             self::read($result, $parts[2] ?? '', $parts[0], $parts[1]);
         }
     }
+    // The value of a tracked leaf in what a read of $path returned: the scalar
+    // itself, or the leaf inside a returned subtree.
+    private static function valueAt($result, string $path, string $leaf): array
+    {
+        if (!is_array($result)) return [$leaf === $path, $result];
+        if ($path !== '' && !str_starts_with($leaf, $path . '/')) return [false, null];
+        $value = $result;
+        foreach (explode('/', $path === '' ? $leaf : substr($leaf, strlen($path) + 1)) as $part) {
+            if (!is_array($value) || !array_key_exists($part, $value)) return [false, null];
+            $value = $value[$part];
+        }
+        return [true, $value];
+    }
     public static function read($result, $path, $scope, $code): void
     {
         if (!self::$manifest || self::$busy) return;
@@ -266,21 +394,20 @@ final class Recorder
         self::$busy = true;
         try {
             $requested = self::scope($scope, $code);
-            if (isset($requested['added'])) { self::added($path, $requested['added']); return; }
+            if (isset($requested['added'])) {
+                self::added($path, $requested['added']);
+                self::changedParent($path, $requested['added']);
+                return;
+            }
             $prefix = $requested['type'] . ($requested['type'] === 'default' ? '' : '/' . $requested['code']);
             $origins = self::$manifest['originScopes'][$prefix] ?? [];
-            if (is_array($result)) {
-                foreach ($origins as $leaf => $id) {
-                    if ($path !== '' && !str_starts_with($leaf, $path . '/')) continue;
-                    $relative = $path === '' ? $leaf : substr($leaf, strlen($path) + 1);
-                    $value = $result; $present = true;
-                    foreach (explode('/', $relative) as $part) {
-                        if (!is_array($value) || !array_key_exists($part, $value)) { $present = false; break; }
-                        $value = $value[$part];
-                    }
-                    if ($present) self::observe($id, $requested, $prefix, $leaf, $value);
-                }
-            } elseif (isset($origins[$path])) self::observe($origins[$path], $requested, $prefix, $path, $result);
+            $external = self::$manifest['externalValueHashes'][$prefix] ?? [];
+            foreach ($origins + $external as $leaf => $unused) {
+                [$present, $value] = self::valueAt($result, $path, $leaf);
+                if (!$present) continue;
+                if (isset($origins[$leaf])) self::observe($origins[$leaf], $requested, $prefix, $leaf, $value);
+                else self::observeExternal($requested, $prefix, $leaf, $value);
+            }
         } catch (\Throwable $error) { self::$errors[] = 'Cannot attribute configuration read'; }
         finally { self::$busy = false; }
     }
@@ -341,6 +468,7 @@ final class Recorder
         $data = ['run' => self::$manifest['run'], 'manifest' => self::$manifest['id'], 'readHook' => self::$readHook,
             'renderHook' => self::$renderHook, 'observerHook' => $checkDi && Observers::finish(), 'events' => array_values(self::$events)];
         if (self::$addedScopes) $data['addedScopes'] = array_values(self::$addedScopes);
+        if (self::$changedValues) $data['changedValues'] = array_values(self::$changedValues);
         if (self::$menuLinks) $data['menuLinks'] = array_filter(self::$menuLinks);
         [$data['pluginHook'], $data['ambiguousPlugins']] = $checkDi && class_exists(Plugins::class, false) ? Plugins::finish() : [false, []];
         $data['preferenceHook'] = $checkDi && class_exists(Preferences::class, false) && Preferences::finish();
