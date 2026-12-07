@@ -152,6 +152,8 @@ prove_added_store_is_unmeasured() (
     sql "INSERT INTO store (code, website_id, group_id, name, sort_order, is_active) SELECT '$code', website_id, group_id, 'Added during collection', 0, 1 FROM store WHERE store_id = (SELECT MIN(store_id) FROM store WHERE store_id > 0)"
     id=$(sql "SELECT store_id FROM store WHERE code = '$code'")
     [[ "$id" =~ ^[0-9]+$ ]]
+    website=$(sql "SELECT website.code FROM store JOIN store_website website ON website.website_id = store.website_id WHERE store.code = '$code'")
+    [[ -n "$website" && "$website" != journal_website ]]
     ./bin/application-compose exec -T phpfpm php bin/magento cache:clean config
     # The case reads the tracked heading by store code, numeric ID, store object and current store.
     ./bin/application-compose exec -T -e TOKEN="$token" phpfpm bash -c '
@@ -167,7 +169,7 @@ prove_added_store_is_unmeasured() (
         curl --fail --silent --show-error --insecure --output /dev/null --header "X-Application-Coverage: $TOKEN" "${shop%/}/checkout/cart/"
     '
     ./bin/application-compose exec -T phpfpm php /application/docker/php/collection.php stop
-    ./bin/application-compose exec -T -e TOKEN="$token" -e CODE="$code" phpfpm bash -c '
+    ./bin/application-compose exec -T -e TOKEN="$token" -e CODE="$code" -e WEBSITE="$website" phpfpm bash -c '
         set -euo pipefail
         cd "/coverage/raw/php/$TOKEN"
         trap '\''printf "Unexpected raw PHP records:\n" >&2; ls -1 >&2'\'' ERR
@@ -176,11 +178,11 @@ prove_added_store_is_unmeasured() (
         ! compgen -G "*.error" > /dev/null
         ! compgen -G "*.xml-error" > /dev/null
         # Magento resolves the code, ID, object and current-store reads to one native read by store code.
-        # Only the added-store request records added scopes.
+        # Only the added-store request records added scopes, with its website.
         php -r '\''$added = array_map(static fn($file) => json_decode(file_get_contents($file), true, flags: JSON_THROW_ON_ERROR)["xml"]["addedScopes"] ?? null, array_slice($argv, 1));
             sort($added);
             exit($added === [null, [["family" => "config", "path" => "application_blog/display/heading",
-                "scope" => ["type" => "stores", "code" => getenv("CODE")]]]] ? 0 : 1);'\'' "${records[@]}"
+                "scope" => ["type" => "stores", "code" => getenv("CODE"), "website" => getenv("WEBSITE")]]]] ? 0 : 1);'\'' "${records[@]}"
     '
     ./bin/application-compose exec -T phpfpm php /application/docker/php/report.php
     ./bin/runner node bin/report-xml.cjs > /dev/null
@@ -193,6 +195,13 @@ prove_added_store_is_unmeasured() (
         assert.equal(heading?.state, "unmeasured");
         assert.match(heading.reason, /not present when collection started/);
         assert.ok(report.warnings.some(warning => warning.declaration === heading.id && warning.reason === heading.reason));
+        // The new store is not in the journal website: the journal website and store declarations cannot supply its value.
+        for (const scope of ["websites", "stores"]) {
+            const other = declarations.find(item => item.family === "config" && item.path === "application_blog/display/heading"
+                && item.declaredScope.type === scope);
+            assert.ok(other, `No ${scope} heading declaration`);
+            assert.doesNotMatch(other.reason || "", /not present when collection started/);
+        }
         const unused = declarations.find(item => item.family === "config" && item.path === "application_blog/display/unused");
         assert.equal(unused?.state, "uncovered");
     '

@@ -16,6 +16,31 @@ const {writeXmlPages} = require('./report-views/xml.cjs');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const callbackKey = ({subject, method, phase}) => hash(JSON.stringify([subject, method, phase]));
 const ADDED_SCOPE_REASON = 'Used in a store or website scope that was not present when collection started; its XML origin in that scope is unmeasured.';
+const leavesUnder = (configs, read) => [...configs.keys()].filter(leaf => read === '' || leaf === read || leaf.startsWith(`${read}/`));
+// The supported config declarations (by path in `configs`) that can supply a value read under `read` in a
+// store or website added during collection. Like Magento's fallback, the scope takes its own declaration,
+// else its website's value, else the default one; store and website codes compare case-insensitively.
+// A run-start website supplies its run-start origin, none when the database or env.php set the value.
+// An unknown code or website widens the candidates, so nothing is credited wrongly.
+function addedScopeOrigins(manifest, configs, read, scope) {
+    const origins = manifest.origins || {};
+    const startCodes = type => Object.values(manifest.scopes?.[type] || {});
+    const isStartCode = (type, code) => startCodes(type).some(start => start.toLowerCase() === code.toLowerCase());
+    const origin = key => origins[key] ? [origins[key]] : [];
+    // XML declarations of the leaf for a scope that did not exist when collection started.
+    const declared = (type, code, leaf) => (configs.get(leaf) || []).filter(item => item.declaredScope.type === type
+        && (code === undefined ? !isStartCode(type, item.declaredScope.code) : item.declaredScope.code.toLowerCase() === code.toLowerCase()));
+    const added = (type, code, leaf, parent) => {
+        const own = declared(type, code, leaf).map(item => item.id);
+        return code !== undefined && own.length ? own : [...own, ...parent(leaf)];
+    };
+    const website = (code, leaf) => code !== undefined && isStartCode('websites', code)
+        ? origin(`websites/${code}/${leaf}`) : added('websites', code, leaf, leaf => origin(`default/${leaf}`));
+    const parent = scope.type === 'websites' ? leaf => origin(`default/${leaf}`)
+        : scope.website ? leaf => website(scope.website, leaf)
+        : leaf => [...startCodes('websites').flatMap(code => website(code, leaf)), ...website(undefined, leaf)];
+    return new Set(leavesUnder(configs, read).flatMap(leaf => added(scope.type, scope.code, leaf, parent)));
+}
 function pluginCallback(item, area, key) {
     assert.equal(item?.family, 'plugins');
     const outcome = item.areas[area];
@@ -71,7 +96,15 @@ function merge(manifest, records, sources, browserObservations = []) {
     assert.ok(!layoutMeasurement || layoutHook || records.every(record => record.layoutRequired === false),
         'No functioning XML layout hook observed');
     const requestLimitations = new Set();
-    const addedScopeReads = {config: new Set(), system: new Set()};
+    const configs = new Map();
+    for (const {item} of declarations.values()) if (item.family === 'config' && item.supported) {
+        if (!configs.has(item.path)) configs.set(item.path, []);
+        configs.get(item.path).push(item);
+    }
+    const addedScopeIds = new Set();
+    const addedScopeFields = new Set();
+    // Added-scope reads limit only the declarations that can supply their value, not every declaration of the path.
+    const usedInAddedScope = item => item.family === 'system' ? addedScopeFields.has(item.path) : addedScopeIds.has(item.id);
     const requests = [];
     const commands = new Map();
     const warnings = [];
@@ -107,10 +140,14 @@ function merge(manifest, records, sources, browserObservations = []) {
             }
         }
         for (const {family, path: read, scope} of record.addedScopes || []) {
-            assert.ok(Object.hasOwn(addedScopeReads, family) && typeof read === 'string', 'Invalid added-scope read');
-            assert.ok(['websites', 'stores'].includes(scope?.type)
-                && Object.keys(scope).length === 2 && (typeof scope.code === 'string' && scope.code !== '' || /^\d+$/.test(scope.id)), 'Invalid added scope');
-            addedScopeReads[family].add(read);
+            assert.ok(['config', 'system'].includes(family) && typeof read === 'string', 'Invalid added-scope read');
+            const {type, code, id, website, ...rest} = scope || {};
+            assert.ok(['websites', 'stores'].includes(type) && !Object.keys(rest).length
+                && (code === undefined) !== (id === undefined) && (code === undefined || typeof code === 'string' && code !== '')
+                && (id === undefined || /^\d+$/.test(id))
+                && (website === undefined || type === 'stores' && typeof website === 'string' && website !== ''), 'Invalid added scope');
+            if (family === 'system') addedScopeFields.add(read);
+            else for (const origin of addedScopeOrigins(manifest, configs, read, scope)) addedScopeIds.add(origin);
         }
         for (const [id, areas] of Object.entries(record.ambiguousPlugins || {})) {
             assert.equal(record.pluginHook, true);
@@ -294,8 +331,7 @@ function merge(manifest, records, sources, browserObservations = []) {
                         warnings.push({path: file.path, declaration: item.id, area, reason: outcome.reason});
                     }
                 }
-            } else if (item.supported && [...addedScopeReads[item.family] || []].some(read => item.family === 'system' ? read === item.path
-                : read === '' || item.path === read || item.path.startsWith(read + '/'))) {
+            } else if (item.supported && usedInAddedScope(item)) {
                 // The run-start manifest has no origins for the added scope; covered declarations keep their own evidence.
                 item.reason = ADDED_SCOPE_REASON;
                 if (!item.hits) item.state = 'unmeasured';

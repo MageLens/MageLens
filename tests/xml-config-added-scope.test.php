@@ -5,9 +5,40 @@
  * License: see LICENSE in the repository root.
  */
 declare(strict_types=1);
-$hooks = dirname(getenv('MAGELENS_XML_HOOKS') ?: (require __DIR__ . '/project-root.php') . '/docker/php/xml-hooks.php');
+namespace Magento\Framework\App {
+    // Stores in the database as the recorder looks up an added store's website.
+    class ResourceConnection {
+        public static ?array $stores = null;
+        public static array $websites = [];
+        public static array $queries = [];
+        public function getTableName(string $table): string { return 'prefix_' . $table; }
+        public function getConnection(): self { return $this; }
+        public function fetchRow(string $sql, array $bind): array|false
+        {
+            self::$queries[] = [$sql, $bind];
+            if (self::$stores === null) throw new \RuntimeException('No database');
+            if (str_starts_with($sql, 'SELECT code FROM prefix_store_website WHERE website_id = ?')) return self::$websites[$bind[0]] ?? false;
+            foreach (self::$stores as $id => $row) if ($bind[0] === (str_contains($sql, 'store.store_id') ? (string) $id : $row['code'])) return $row;
+            return false;
+        }
+    }
+    class ObjectManager {
+        // $finish() treats an uninitialized object manager as a CLI
+        // command without DI hooks; the store lookup needs an initialized one.
+        public static bool $initialized = true;
+        public static function getInstance(): self
+        {
+            if (!self::$initialized) throw new \RuntimeException('ObjectManager isn\'t initialized');
+            return new self();
+        }
+        public function get(string $class): object { return new $class(); }
+    }
+}
+namespace {
+    $hooks = dirname(getenv('MAGELENS_XML_HOOKS') ?: (require __DIR__ . '/project-root.php') . '/docker/php/xml-hooks.php');
 require $hooks . '/xml-recorder.php';
 
+use Magento\Framework\App\ResourceConnection;
 use MageLens\XmlCoverage\Recorder;
 
 // A store or website created during collection is not in the run-start
@@ -24,18 +55,23 @@ $manifest = [
     'valueHashes' => [$key => [$path => hash('sha256', json_encode('12'))]],
 ];
 $reset = static function () use ($manifest): void {
-    foreach (['events', 'errors', 'addedScopes'] as $property) {
+    foreach (['events', 'errors', 'addedScopes', 'addedLookups'] as $property) {
         // Before the fix the recorder has no addedScopes; the test then fails on the read itself.
         if (property_exists(Recorder::class, $property)) (new ReflectionProperty(Recorder::class, $property))->setValue(null, []);
     }
     (new ReflectionProperty(Recorder::class, 'manifest'))->setValue(null, $manifest);
 };
 
+$finish = static function (): array {
+    \Magento\Framework\App\ObjectManager::$initialized = false;
+    try { return Recorder::finish(true); } finally { \Magento\Framework\App\ObjectManager::$initialized = true; }
+};
+
 $reset();
 Recorder::read('12', $path, 'store', 'existing_store');
 Recorder::read('12', $path, 'store', 1);
 Recorder::read('12', $path, 'store', new class { public function getCode(): string { return 'existing_store'; } });
-$data = Recorder::finish(true);
+$data = $finish();
 if (count($data['events']) !== 1 || $data['events'][0]['hits'] !== 3 || $data['events'][0]['type'] !== 'config-read' || isset($data['addedScopes'])) {
     throw new RuntimeException('Reads in a run-start store by code, ID and object must stay config-read hits without added scopes');
 }
@@ -49,7 +85,7 @@ Recorder::read('12', $path, 'website', 'added_website');
 Recorder::read('12', $path, 'website', '9');
 Recorder::read('12', $path, 'store', new class { public function getCode(): string { return 'added_object'; } });
 Recorder::read('12', $path, 'store', 'existing_store');
-$data = Recorder::finish(true);
+$data = $finish();
 $expected = [
     ['family' => 'config', 'path' => $path, 'scope' => ['type' => 'stores', 'code' => 'added_during_test']],
     ['family' => 'config', 'path' => 'catalog/frontend', 'scope' => ['type' => 'stores', 'code' => 'added_during_test']],
@@ -69,9 +105,39 @@ if (count($data['events']) !== 1 || $data['events'][0]['requestedScope'] !== ['t
 $reset();
 Recorder::read('12', $path, 'group', 'added_during_test');
 try {
-    Recorder::finish(true);
+    $finish();
     throw new LogicException('An unknown scope type must fail XML collection');
 } catch (RuntimeException $error) {
     if ($error->getMessage() !== 'Cannot attribute configuration read') throw $error;
 }
+
+// An added store found in the database is recorded with its code and website,
+// and a website read by ID with its code, each looked up once; without a
+// result the scope keeps what the read named.
+ResourceConnection::$stores = [7 => ['code' => 'added_by_id', 'website' => 'base'], 8 => ['code' => 'added_during_test', 'website' => 'added_website']];
+ResourceConnection::$websites = ['9' => ['code' => 'added_by_id_website']];
+ResourceConnection::$queries = [];
+$reset();
+Recorder::read('12', $path, 'store', 'added_during_test');
+Recorder::read('12', $path, 'store', 'added_during_test');
+Recorder::read('12', $path, 'store', 7);
+Recorder::read('12', $path, 'store', 'missing_store');
+Recorder::read('12', $path, 'website', 'added_website');
+Recorder::read('12', $path, 'website', '9');
+$data = $finish();
+$expected = [
+    ['family' => 'config', 'path' => $path, 'scope' => ['type' => 'stores', 'code' => 'added_during_test', 'website' => 'added_website']],
+    ['family' => 'config', 'path' => $path, 'scope' => ['type' => 'stores', 'code' => 'added_by_id', 'website' => 'base']],
+    ['family' => 'config', 'path' => $path, 'scope' => ['type' => 'stores', 'code' => 'missing_store']],
+    ['family' => 'config', 'path' => $path, 'scope' => ['type' => 'websites', 'code' => 'added_website']],
+    ['family' => 'config', 'path' => $path, 'scope' => ['type' => 'websites', 'code' => 'added_by_id_website']],
+];
+if (($data['addedScopes'] ?? null) !== $expected) {
+    throw new RuntimeException('Added stores must carry their code and website: ' . json_encode($data['addedScopes'] ?? null));
+}
+if (count(ResourceConnection::$queries) !== 4 || ResourceConnection::$queries[1] !== [
+    'SELECT store.code, website.code AS website FROM prefix_store store JOIN prefix_store_website website ON website.website_id = store.website_id WHERE store.store_id = ?', ['7']]) {
+    throw new RuntimeException('Each added store must be looked up once by code or ID: ' . json_encode(ResourceConnection::$queries));
+}
 echo "Configuration reads in added store scopes passed.\n";
+}

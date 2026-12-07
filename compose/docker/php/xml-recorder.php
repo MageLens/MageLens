@@ -14,6 +14,7 @@ final class Recorder
     private static array $menuLinks = [];
     private static array $errors = [];
     private static array $addedScopes = [];
+    private static array $addedLookups = [];
     private static array $fieldSources = [];
     private static array $accessors = [];
     private static bool $busy = false;
@@ -164,15 +165,42 @@ final class Recorder
         elseif (is_numeric($code)) {
             $id = (string) $code;
             $code = self::$manifest['scopes'][$scope][$id] ?? null;
-            if ($code === null && $added) return ['added' => ['type' => $scope, 'id' => $id]];
+            if ($code === null && $added) return ['added' => self::addedScope(['type' => $scope, 'id' => $id])];
         }
         if ($code === null) throw new \RuntimeException('Unknown XML request scope');
         if (!isset(self::$manifest['scopeCodes'][$scope][(string) $code])
             && !in_array($code, self::$manifest['scopes'][$scope] ?? [], true)) {
-            if ($added) return ['added' => ['type' => $scope, 'code' => (string) $code]];
+            if ($added) return ['added' => self::addedScope(['type' => $scope, 'code' => (string) $code])];
             throw new \RuntimeException('Unknown XML request scope');
         }
         return ['type' => $scope, 'code' => (string) $code];
+    }
+    // An added store's website decides which website declarations it falls back
+    // to; a store or website read by ID also gets its code. Plain SQL, so the
+    // lookup cannot reach the configuration hooks again. Without a result the
+    // report treats every candidate as possible.
+    private static function addedScope(array $scope): array
+    {
+        if ($scope['type'] === 'websites' && !isset($scope['id'])) return $scope;
+        $key = json_encode($scope, JSON_THROW_ON_ERROR);
+        if (!array_key_exists($key, self::$addedLookups)) {
+            try {
+                $resource = \Magento\Framework\App\ObjectManager::getInstance()->get(\Magento\Framework\App\ResourceConnection::class);
+                $website = $resource->getTableName('store_website');
+                $row = $resource->getConnection()->fetchRow($scope['type'] === 'websites'
+                    ? sprintf('SELECT code FROM %s WHERE website_id = ?', $website)
+                    : sprintf('SELECT store.code, website.code AS website FROM %s store JOIN %s website ON website.website_id = store.website_id WHERE store.%s = ?',
+                        $resource->getTableName('store'), $website, isset($scope['id']) ? 'store_id' : 'code'),
+                    [$scope['id'] ?? $scope['code']]);
+            } catch (\Throwable) {
+                $row = null;
+            }
+            $valid = static fn($value) => is_string($value) && $value !== '';
+            self::$addedLookups[$key] = !is_array($row) || !$valid($row['code'] ?? null) ? $scope
+                : ($scope['type'] === 'websites' ? ['type' => 'websites', 'code' => $row['code']]
+                : ($valid($row['website'] ?? null) ? ['type' => 'stores', 'code' => $row['code'], 'website' => $row['website']] : $scope));
+        }
+        return self::$addedLookups[$key];
     }
     private static function added(string $family, string $path, array $scope): void
     {
