@@ -15,6 +15,7 @@ const {assertSourcePath, readSources} = require('./xml-report/source-files.cjs')
 const {writeXmlPages} = require('./report-views/xml.cjs');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const callbackKey = ({subject, method, phase}) => hash(JSON.stringify([subject, method, phase]));
+const ADDED_SCOPE_REASON = 'Used in a store or website scope that was not present when collection started; its XML origin in that scope is unmeasured.';
 function pluginCallback(item, area, key) {
     assert.equal(item?.family, 'plugins');
     const outcome = item.areas[area];
@@ -70,6 +71,7 @@ function merge(manifest, records, sources, browserObservations = []) {
     assert.ok(!layoutMeasurement || layoutHook || records.every(record => record.layoutRequired === false),
         'No functioning XML layout hook observed');
     const requestLimitations = new Set();
+    const addedScopeReads = {config: new Set(), system: new Set()};
     const requests = [];
     const commands = new Map();
     const warnings = [];
@@ -103,6 +105,12 @@ function merge(manifest, records, sources, browserObservations = []) {
                 if (!limitedHandles.has(key)) limitedHandles.set(key, new Set());
                 limitedHandles.get(key).add(reason);
             }
+        }
+        for (const {family, path: read, scope} of record.addedScopes || []) {
+            assert.ok(Object.hasOwn(addedScopeReads, family) && typeof read === 'string', 'Invalid added-scope read');
+            assert.ok(['websites', 'stores'].includes(scope?.type)
+                && Object.keys(scope).length === 2 && (typeof scope.code === 'string' && scope.code !== '' || /^\d+$/.test(scope.id)), 'Invalid added scope');
+            addedScopeReads[family].add(read);
         }
         for (const [id, areas] of Object.entries(record.ambiguousPlugins || {})) {
             assert.equal(record.pluginHook, true);
@@ -286,6 +294,12 @@ function merge(manifest, records, sources, browserObservations = []) {
                         warnings.push({path: file.path, declaration: item.id, area, reason: outcome.reason});
                     }
                 }
+            } else if (item.supported && [...addedScopeReads[item.family] || []].some(read => item.family === 'system' ? read === item.path
+                : read === '' || item.path === read || item.path.startsWith(read + '/'))) {
+                // The run-start manifest has no origins for the added scope; covered declarations keep their own evidence.
+                item.reason = ADDED_SCOPE_REASON;
+                if (!item.hits) item.state = 'unmeasured';
+                warnings.push({path: file.path, declaration: item.id, reason: item.reason});
             } else if (!item.supported) warnings.push({path: file.path, declaration: item.id, reason: item.reason});
             for (let line = item.startLine; line <= (item.highlightEndLine ?? item.endLine); line++) {
                 const previous = file.lines[line];

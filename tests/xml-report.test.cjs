@@ -32,6 +32,30 @@ test('XML line unions preserve uncovered declarations and neutral/unsupported li
     assert.equal(result.files[0].lines[1], undefined);
     assert.equal(result.files[0].declarations[0].evidence[0].requestedScope.code, 'reading');
 });
+test('XML reads in a store added during collection are unmeasured, not failures (#139)', () => {
+    const {manifest, record, sources} = fixture();
+    const added = {...record, request: 'added', events: [], addedScopes: [
+        {family: 'config', path: 'blog/display', scope: {type: 'stores', code: 'added_during_test'}},
+        {family: 'config', path: 'blog/display/unsupported', scope: {type: 'websites', id: '7'}},
+    ]};
+    const result = merge(manifest, [record, added], sources);
+    const [first, second, unsupported] = result.files[0].declarations;
+    const reason = /not present when collection started/;
+    assert.equal(first.state, 'covered');
+    assert.match(first.reason, reason);
+    assert.equal(second.state, 'unmeasured');
+    assert.match(second.reason, reason);
+    assert.equal(unsupported.state, 'unmeasured');
+    assert.doesNotMatch(unsupported.reason || '', reason);
+    assert.equal(result.total, 1);
+    assert.equal(result.covered, 1);
+    assert.deepEqual(result.warnings.filter(warning => reason.test(warning.reason)).map(warning => warning.declaration), ['first', 'second']);
+    for (const scope of [{type: 'default', code: ''}, {type: 'stores'}, {type: 'stores', code: 'a', id: '1'}, {type: 'stores', code: ''}, {type: 'websites', id: 'a'}]) {
+        assert.throws(() => merge(manifest, [record, {...added, addedScopes: [{family: 'config', path: 'blog', scope}]}], sources), /Invalid added scope/);
+    }
+    assert.throws(() => merge(manifest, [record, {...added, addedScopes: [{family: 'layout', path: 'blog', scope: added.addedScopes[0].scope}]}], sources),
+        /Invalid added-scope read/);
+});
 test('XML reports reject stale, unknown, incomplete and changed-source evidence', () => {
     const {manifest, record, sources} = fixture();
     for (const patch of [{run: 'old'}, {manifest: 'old'}, {readHook: false}, {events: [{...record.events[0], id: 'unknown'}]},

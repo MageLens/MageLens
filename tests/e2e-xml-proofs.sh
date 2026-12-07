@@ -125,6 +125,80 @@ prove_xml_failure_keeps_php_coverage() (
     printf 'Verified that a request with failed XML collection keeps its PHP coverage and the XML report refuses the run.\n'
 )
 
+# A store view created during collection is not in the run-start manifest.
+# Its configuration reads are unmeasured with a fixed reason; the request
+# keeps its XML record and the XML report is published (#139).
+prove_added_store_is_unmeasured() (
+    local code=magelens_added_store token report id
+    sql() { ./bin/application-compose exec -T db mariadb --user=magento --password=magento magento --batch --skip-column-names --execute "$1"; }
+    cleanup_added_store() {
+        local result=$?
+        ./bin/application-compose exec -T phpfpm php /application/docker/php/collection.php stop || result=1
+        sql "DELETE FROM store WHERE code = '$code'" || result=1
+        ./bin/application-compose exec -T phpfpm php bin/magento cache:clean config || result=1
+        find coverage -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + || result=1
+        exit "$result"
+    }
+    [[ "$(sql "SELECT COUNT(*) FROM store WHERE code = '$code'")" == 0 ]]
+    trap cleanup_added_store EXIT
+    ./bin/application-compose exec -T phpfpm php bin/magento cache:clean config
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/theme-scope.php > .runtime/active-themes.json
+    ./bin/runner node bin/prepare.cjs --theme-roots .runtime/active-themes.json
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/xml-manifest.php
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/manifest.php
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/collection.php start
+    token=$(cat coverage/.active-run)
+    # A fixture creates the store view after the run recorded its scopes.
+    sql "INSERT INTO store (code, website_id, group_id, name, sort_order, is_active) SELECT '$code', website_id, group_id, 'Added during collection', 0, 1 FROM store WHERE store_id = (SELECT MIN(store_id) FROM store WHERE store_id > 0)"
+    id=$(sql "SELECT store_id FROM store WHERE code = '$code'")
+    [[ "$id" =~ ^[0-9]+$ ]]
+    ./bin/application-compose exec -T phpfpm php bin/magento cache:clean config
+    # The case reads the tracked heading by store code, numeric ID, store object and current store.
+    ./bin/application-compose exec -T -e TOKEN="$token" phpfpm bash -c '
+        set -euo pipefail
+        shop=$(bash /application/docker/php/base-url.sh --print)
+        body=$(curl --fail --silent --show-error --insecure --header "X-Application-Coverage: $TOKEN" \
+            "${shop%/}/blog/index/configuration?case=added-store-read")
+        # Code, numeric ID, store object and current store must resolve to one non-empty value.
+        php -r '\''$r = json_decode($argv[1], true, flags: JSON_THROW_ON_ERROR);
+            exit(is_string($r["heading"] ?? null) && $r["heading"] !== "" && ($r["numeric"] ?? null) === $r["heading"]
+                && ($r["object"] ?? null) === $r["heading"] && ($r["current"] ?? null) === $r["heading"] ? 0 : 1);'\'' "$body"
+        # Control: a rendered, uncached page gives the XML report its layout hook evidence.
+        curl --fail --silent --show-error --insecure --output /dev/null --header "X-Application-Coverage: $TOKEN" "${shop%/}/checkout/cart/"
+    '
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/collection.php stop
+    ./bin/application-compose exec -T -e TOKEN="$token" -e CODE="$code" phpfpm bash -c '
+        set -euo pipefail
+        cd "/coverage/raw/php/$TOKEN"
+        trap '\''printf "Unexpected raw PHP records:\n" >&2; ls -1 >&2'\'' ERR
+        records=(*.json)
+        [[ ${#records[@]} == 2 && -s "${records[0]%.json}.pcov" && -s "${records[1]%.json}.pcov" ]]
+        ! compgen -G "*.error" > /dev/null
+        ! compgen -G "*.xml-error" > /dev/null
+        # Magento resolves the code, ID, object and current-store reads to one native read by store code.
+        # Only the added-store request records added scopes.
+        php -r '\''$added = array_map(static fn($file) => json_decode(file_get_contents($file), true, flags: JSON_THROW_ON_ERROR)["xml"]["addedScopes"] ?? null, array_slice($argv, 1));
+            sort($added);
+            exit($added === [null, [["family" => "config", "path" => "application_blog/display/heading",
+                "scope" => ["type" => "stores", "code" => getenv("CODE")]]]] ? 0 : 1);'\'' "${records[@]}"
+    '
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/report.php
+    ./bin/runner node bin/report-xml.cjs > /dev/null
+    ./bin/runner node -e '
+        const assert = require("node:assert/strict");
+        const report = JSON.parse(require("node:fs").readFileSync("coverage/xml/coverage.json", "utf8"));
+        const declarations = report.files.flatMap(file => file.declarations);
+        const heading = declarations.find(item => item.family === "config" && item.path === "application_blog/display/heading"
+            && item.declaredScope.type === "default");
+        assert.equal(heading?.state, "unmeasured");
+        assert.match(heading.reason, /not present when collection started/);
+        assert.ok(report.warnings.some(warning => warning.declaration === heading.id && warning.reason === heading.reason));
+        const unused = declarations.find(item => item.family === "config" && item.path === "application_blog/display/unused");
+        assert.equal(unused?.state, "uncovered");
+    '
+    printf 'Verified that configuration reads in a store view added during collection are unmeasured and the XML report is published.\n'
+)
+
 run_xml_proofs() {
     local theme=$1 platform=$2 mode=$3
     mkdir -p coverage
@@ -169,6 +243,7 @@ run_xml_proofs() {
         xml_proof xml-plugins.test.php inline stale-inline
     fi
     xml_proof xml-layout-bounds.test.php
+    xml_proof xml-config-added-scope.test.php
     for registry_case in native missing-import missing-attribute missing-cdata stale limit; do
         xml_proof xml-layout-registry-hook-proof.php "$registry_case"
     done
@@ -521,6 +596,7 @@ run_xml_proofs() {
         done
     )
     prove_xml_failure_keeps_php_coverage
+    prove_added_store_is_unmeasured
 }
 
 run_ui_component_proofs() (
