@@ -24,6 +24,11 @@ if (!$records || $errors) {
     throw new RuntimeException('Missing or failed PHP collection. ' . coverageCollectionFailureSummary($errors)
         . '. Inspect coverage/raw/php and PHP-FPM logs.');
 }
+$xmlErrors = glob("/coverage/raw/php/$run/*.xml-error");
+if ($xmlErrors) {
+    fwrite(STDERR, 'XML collection failed: ' . coverageCollectionFailureSummary($xmlErrors)
+        . ". Their PHP coverage is kept; the XML report will refuse this run.\n");
+}
 if (applicationIdentity()['identity']['id'] !== $state['identity']['id']) {
     throw new RuntimeException('Deployment changed during the suite. Rerun coverage against stable sources and configuration.');
 }

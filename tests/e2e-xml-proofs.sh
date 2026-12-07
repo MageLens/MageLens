@@ -63,6 +63,68 @@ prove_stock_admin_layout() (
     find coverage -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
 )
 
+# A suite that changes an XML-owned configuration value must not lose the
+# PHP coverage of the request that reads it (#139). The XML report still
+# refuses the run.
+prove_xml_failure_keeps_php_coverage() (
+    local path=application_blog/display/heading token report
+    sql() { ./bin/application-compose exec -T db mariadb --user=magento --password=magento magento --batch --skip-column-names --execute "$1"; }
+    cleanup_xml_failure() {
+        local result=$?
+        ./bin/application-compose exec -T phpfpm php /application/docker/php/collection.php stop || result=1
+        sql "DELETE FROM core_config_data WHERE scope = 'default' AND scope_id = 0 AND path = '$path'" || result=1
+        ./bin/application-compose exec -T phpfpm php bin/magento cache:clean config || result=1
+        find coverage -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + || result=1
+        exit "$result"
+    }
+    [[ "$(sql "SELECT COUNT(*) FROM core_config_data WHERE path = '$path'")" == 0 ]]
+    trap cleanup_xml_failure EXIT
+    ./bin/application-compose exec -T phpfpm php bin/magento cache:clean config
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/theme-scope.php > .runtime/active-themes.json
+    ./bin/runner node bin/prepare.cjs --theme-roots .runtime/active-themes.json
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/xml-manifest.php
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/manifest.php
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/collection.php start
+    token=$(cat coverage/.active-run)
+    read_heading() {
+        ./bin/application-compose exec -T -e TOKEN="$token" -e EXPECTED="$1" phpfpm bash -c '
+            set -euo pipefail
+            shop=$(bash /application/docker/php/base-url.sh --print)
+            body=$(curl --fail --silent --show-error --insecure --header "X-Application-Coverage: $TOKEN" \
+                "${shop%/}/blog/index/configuration?case=default-read")
+            [[ "$body" == *"\"heading\":\"$EXPECTED\""* ]]
+        '
+    }
+    # Control: the unchanged XML value is collected without a failure.
+    read_heading Journal
+    # A fixture changes the value after the run recorded its XML provenance.
+    sql "INSERT INTO core_config_data (scope, scope_id, path, value) VALUES ('default', 0, '$path', 'Changed by a fixture')"
+    ./bin/application-compose exec -T phpfpm php bin/magento cache:clean config
+    read_heading 'Changed by a fixture'
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/collection.php stop
+    ./bin/application-compose exec -T -e TOKEN="$token" phpfpm bash -c '
+        set -euo pipefail
+        cd "/coverage/raw/php/$TOKEN"
+        trap '\''printf "Unexpected raw PHP records:\n" >&2; ls -1 >&2'\'' ERR
+        failed=(*.xml-error)
+        # The control request and the changed read each keep a PHP record; only the changed read failed XML.
+        records=(*.json)
+        [[ ${#records[@]} == 2 && ${#failed[@]} == 1 && -f "${failed[0]}" ]]
+        record=${failed[0]%.xml-error}
+        grep -qF "Cached configuration differs from current provenance" "$record.xml-error"
+        [[ -s "$record.pcov" && -s "$record.json" ]]
+        ! compgen -G "*.error" > /dev/null
+    '
+    report=$(./bin/application-compose exec -T phpfpm php /application/docker/php/report.php 2>&1)
+    grep -qF 'XML collection failed: 1 failed request records: Cached configuration differs from current provenance' <<< "$report"
+    if report=$(./bin/runner node bin/report-xml.cjs 2>&1); then
+        printf 'The XML report accepted a run with failed XML collection.\n' >&2
+        return 1
+    fi
+    grep -qF 'Failed XML collection.' <<< "$report"
+    printf 'Verified that a request with failed XML collection keeps its PHP coverage and the XML report refuses the run.\n'
+)
+
 run_xml_proofs() {
     local theme=$1 platform=$2 mode=$3
     mkdir -p coverage
@@ -458,6 +520,7 @@ run_xml_proofs() {
             provider_proof "$provider_missing"
         done
     )
+    prove_xml_failure_keeps_php_coverage
 }
 
 run_ui_component_proofs() (

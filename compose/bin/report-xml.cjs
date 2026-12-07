@@ -318,6 +318,8 @@ function report() {
     assert.equal(run.id, manifest.run);
     const raw = `coverage/raw/php/${run.id}`;
     assert.ok(!fs.readdirSync(raw).some(file => file.endsWith('.error')), 'Failed PHP collection');
+    assert.ok(!fs.readdirSync(raw).some(file => file.endsWith('.xml-error')),
+        'Failed XML collection. The PHP report printed the reasons; inspect coverage/raw/php and PHP-FPM logs.');
     const metadata = fs.readdirSync(raw).filter(file => XML_REQUEST_METADATA.test(file));
     const records = metadata.map(file => {
         const request = read(`${raw}/${file}`);

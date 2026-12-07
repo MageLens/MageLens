@@ -70,7 +70,17 @@ register_shutdown_function(static function () use ($initialPid, $record, $token,
     }
     pcov\stop();
     try {
-        $xmlRecord = \MageLens\XmlCoverage\Recorder::finish($commandId !== null);
+        try {
+            $xmlRecord = \MageLens\XmlCoverage\Recorder::finish($commandId !== null);
+        } catch (Throwable $xmlError) {
+            // The PHP coverage of this request stays valid. The XML report
+            // refuses a run with failed XML collection, so nothing incomplete is published.
+            $xmlRecord = null;
+            if (file_put_contents($record . '.xml-error', $xmlError->getMessage()) === false) {
+                throw new RuntimeException('Cannot record the XML collection failure');
+            }
+            error_log('XML coverage: ' . $xmlError->getMessage());
+        }
         $result = pcov\export($record . '.pcov', $state['manifest'], $state['identity']['id'], pcov\inclusive, array_keys($state['scope']));
         if ($result === false) {
             throw new RuntimeException('Native PCOV export failed');
