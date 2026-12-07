@@ -202,9 +202,9 @@ final class Recorder
         }
         return self::$addedLookups[$key];
     }
-    private static function added(string $family, string $path, array $scope): void
+    private static function added(string $path, array $scope): void
     {
-        $entry = ['family' => $family, 'path' => $path, 'scope' => $scope];
+        $entry = ['path' => $path, 'scope' => $scope];
         self::$addedScopes[json_encode($entry, JSON_THROW_ON_ERROR)] = $entry;
     }
     private static function event(string $id, string $type, array $scope): void
@@ -266,7 +266,7 @@ final class Recorder
         self::$busy = true;
         try {
             $requested = self::scope($scope, $code);
-            if (isset($requested['added'])) { self::added('config', $path, $requested['added']); return; }
+            if (isset($requested['added'])) { self::added($path, $requested['added']); return; }
             $prefix = $requested['type'] . ($requested['type'] === 'default' ? '' : '/' . $requested['code']);
             $origins = self::$manifest['originScopes'][$prefix] ?? [];
             if (is_array($result)) {
@@ -314,8 +314,10 @@ final class Recorder
                     return;
                 }
                 $scope = self::scope($element->getScope() ?: 'default', $element->getScopeId());
-                if (isset($scope['added'])) self::added('system', $field, $scope['added']);
-                else self::event($id, 'system-field-render', $scope);
+                // The field's system.xml source was verified above and does not fall back
+                // through scopes, so a render in a store added during collection counts too.
+                if (isset($scope['added'])) $scope = ['type' => $scope['added']['type'], 'code' => $scope['added']['code'] ?? $scope['added']['id']];
+                self::event($id, 'system-field-render', $scope);
             }
         } catch (\Throwable $error) { self::$errors[] = 'Cannot attribute Admin field rendering'; }
         finally { self::$busy = false; }

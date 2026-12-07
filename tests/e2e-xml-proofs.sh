@@ -181,10 +181,12 @@ prove_added_store_is_unmeasured() (
         # Only the added-store request records added scopes, with its website.
         php -r '\''$added = array_map(static fn($file) => json_decode(file_get_contents($file), true, flags: JSON_THROW_ON_ERROR)["xml"]["addedScopes"] ?? null, array_slice($argv, 1));
             sort($added);
-            exit($added === [null, [["family" => "config", "path" => "application_blog/display/heading",
+            exit($added === [null, [["path" => "application_blog/display/heading",
                 "scope" => ["type" => "stores", "code" => getenv("CODE"), "website" => getenv("WEBSITE")]]]] ? 0 : 1);'\'' "${records[@]}"
     '
     ./bin/application-compose exec -T phpfpm php /application/docker/php/report.php
+    # The store is still there: finalization accepts it, as in a normal run.
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/xml-manifest.php check
     ./bin/runner node bin/report-xml.cjs > /dev/null
     ./bin/runner node -e '
         const assert = require("node:assert/strict");

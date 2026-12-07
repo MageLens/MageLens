@@ -36,8 +36,8 @@ test('XML reads in a store added during collection are unmeasured, not failures 
     const {manifest, record, sources} = fixture();
     manifest.origins = {'default/blog/display/first': 'first', 'default/blog/display/second': 'second'};
     const added = {...record, request: 'added', events: [], addedScopes: [
-        {family: 'config', path: 'blog/display', scope: {type: 'stores', code: 'added_during_test'}},
-        {family: 'config', path: 'blog/display/unsupported', scope: {type: 'websites', id: '7'}},
+        {path: 'blog/display', scope: {type: 'stores', code: 'added_during_test'}},
+        {path: 'blog/display/unsupported', scope: {type: 'websites', id: '7'}},
     ]};
     const result = merge(manifest, [record, added], sources);
     const [first, second, unsupported] = result.files[0].declarations;
@@ -53,10 +53,11 @@ test('XML reads in a store added during collection are unmeasured, not failures 
     assert.deepEqual(result.warnings.filter(warning => reason.test(warning.reason)).map(warning => warning.declaration), ['first', 'second']);
     for (const scope of [{type: 'default', code: ''}, {type: 'stores'}, {type: 'stores', code: 'a', id: '1'}, {type: 'stores', code: ''},
         {type: 'websites', id: 'a'}, {type: 'websites', code: 'a', website: 'base'}, {type: 'stores', code: 'a', website: ''}, {type: 'stores', code: 'a', group: '1'}]) {
-        assert.throws(() => merge(manifest, [record, {...added, addedScopes: [{family: 'config', path: 'blog', scope}]}], sources), /Invalid added scope/);
+        assert.throws(() => merge(manifest, [record, {...added, addedScopes: [{path: 'blog', scope}]}], sources), /Invalid added scope/);
     }
-    assert.throws(() => merge(manifest, [record, {...added, addedScopes: [{family: 'layout', path: 'blog', scope: added.addedScopes[0].scope}]}], sources),
-        /Invalid added-scope read/);
+    for (const entry of [{path: 7, scope: added.addedScopes[0].scope}, {family: 'config', path: 'blog', scope: added.addedScopes[0].scope}]) {
+        assert.throws(() => merge(manifest, [record, {...added, addedScopes: [entry]}], sources), /Invalid added-scope read/);
+    }
 });
 test('XML reads in an added scope limit only the declarations that can supply their value (#139)', () => {
     // One leaf declared for default, two websites, a run-start store and the store a test adds.
@@ -75,10 +76,12 @@ test('XML reads in an added scope limit only the declarations that can supply th
         'stores/existing_store/blog/display/heading': id('stores', 'existing_store')}};
     const sources = {[file]: Buffer.from(source)};
     const read = {run: 'fresh', manifest: 'manifest', request: 'read', readHook: true, events: []};
-    const limited = scope => merge(manifest, [{...read, addedScopes: [{family: 'config', path: 'blog/display', scope}]}], sources)
+    const limited = scope => merge(manifest, [{...read, addedScopes: [{path: 'blog/display', scope}]}], sources)
         .files[0].declarations.filter(item => item.state === 'unmeasured').map(item => item.id);
     // A new store of the base website without its own declaration takes the base website's value.
     assert.deepEqual(limited({type: 'stores', code: 'new_store', website: 'base'}), [id('websites', 'base')]);
+    // The run-start origin is keyed by the website's own code, whatever the letter case of the read.
+    assert.deepEqual(limited({type: 'stores', code: 'new_store', website: 'BASE'}), [id('websites', 'base')]);
     // A run-start website whose value came from the database: no XML declaration supplied it.
     assert.deepEqual(limited({type: 'stores', code: 'new_store', website: 'db_website'}), []);
     // Its website is unknown: any run-start website or a website added with it can supply it.
@@ -94,7 +97,7 @@ test('XML reads in an added scope limit only the declarations that can supply th
     assert.deepEqual(limited({type: 'websites', code: 'new_website'}), [id('default', '')]);
     // A store of a website that was also added falls back to that website, then to default.
     assert.deepEqual(limited({type: 'stores', code: 'new_store', website: 'new_website'}), [id('default', '')]);
-    const result = merge(manifest, [{...read, addedScopes: [{family: 'config', path: 'blog/display', scope: {type: 'stores', code: 'new_store', website: 'base'}}]}], sources);
+    const result = merge(manifest, [{...read, addedScopes: [{path: 'blog/display', scope: {type: 'stores', code: 'new_store', website: 'base'}}]}], sources);
     assert.equal(result.total, 4);
     assert.equal(result.warnings.length, 1);
 });
