@@ -184,13 +184,23 @@ namespace {
     try { $writer->save('journal/title', null); throw new \RuntimeException('Write exception suppressed'); }
     catch (\LogicException $exception) { verifyHook($exception->getMessage() === 'write failed', 'Writer exception preserved'); }
     Recorder::finish();
+    // A tracked write marks the path changed for later reads in the request that
+    // fall back through the written row (#139). A website row cannot change a default value.
     $writer->save('journal/title/', '1', 'websites', 1);
-    try { Recorder::finish(); throw new \LogicException('Mutation accepted'); }
-    catch (\RuntimeException $exception) { verifyHook(str_contains($exception->getMessage(), 'changed'), 'Mutation fails measurement'); }
-    (new \ReflectionProperty(Recorder::class, 'errors'))->setValue(null, []);
+    $beforeWrite = array_column(Recorder::finish()['events'], null, 'id')['title']['hits'];
+    $config->getValue('journal/title');
+    $written = Recorder::finish();
+    verifyHook(array_column($written['events'], null, 'id')['title']['hits'] === $beforeWrite + 1 && !isset($written['changedValues']),
+        'A website write leaves a default read XML evidence');
+    $writer->save('journal/title/', '1');
+    $config->getValue('journal/title');
+    $written = Recorder::finish();
+    verifyHook(array_column($written['events'], null, 'id')['title']['hits'] === $beforeWrite + 1
+        && $written['changedValues'] === [['path' => 'journal/title', 'scope' => ['type' => 'default', 'code' => '']]],
+        'A read after a tracked write is a changed value, not XML evidence');
     $writer->delete('journal');
-    try { Recorder::finish(); throw new \LogicException('Ancestor mutation accepted'); }
-    catch (\RuntimeException $exception) { verifyHook(str_contains($exception->getMessage(), 'changed'), 'Ancestor mutation fails measurement'); }
+    $config->getValue('journal/disabled');
+    verifyHook(count(Recorder::finish()['changedValues']) === 2, 'An ancestor write marks its leaves changed');
     foreach (['save', 'delete'] as $method) {
         (new \ReflectionProperty(Recorder::class, 'errors'))->setValue(null, []);
         $path = 'admin/system_admin_design/active_theme';

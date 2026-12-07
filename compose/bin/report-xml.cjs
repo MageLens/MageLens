@@ -16,6 +16,7 @@ const {writeXmlPages} = require('./report-views/xml.cjs');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const callbackKey = ({subject, method, phase}) => hash(JSON.stringify([subject, method, phase]));
 const ADDED_SCOPE_REASON = 'Used in a store or website scope that was not present when collection started; its XML origin in that scope is unmeasured.';
+const CHANGED_VALUE_REASON = 'Read after its stored value changed during collection; the XML origin of the new value is unmeasured.';
 const sameCode = (left, right) => left.toLowerCase() === right.toLowerCase();
 const leavesUnder = (configs, read) => [...configs.keys()].filter(leaf => read === '' || leaf === read || leaf.startsWith(`${read}/`));
 // The supported config declarations (by path in `configs`) that can supply a value read under `read` in a
@@ -49,6 +50,26 @@ function addedScopeOrigins(manifest, configs, read, scope) {
     return new Set(leavesUnder(configs, read).flatMap(leaf => scope.type === 'websites'
         ? addedLevel('websites', scope.code, leaf, () => defaultLevel(leaf))
         : addedLevel('stores', scope.code, leaf, () => storeParent(leaf))));
+}
+// The declarations that can supply a value under `read` that a test changed during collection, in a scope that
+// existed when collection started: its run-start origin. When the database or env.php supplied the value at the
+// start, removing that override can expose any XML declaration of the leaf along the scope's fallback chain:
+// its own, its website's (any website's when unknown) and the default one.
+function changedValueOrigins(manifest, configs, read, scope) {
+    const startId = (type, code) => Object.entries(manifest.scopes?.[type] || {}).find(([id, start]) => id === code || sameCode(start, code))?.[0];
+    const chain = [['default', '']];
+    if (scope.type === 'websites') chain.push(['websites', manifest.scopes?.websites?.[startId('websites', scope.code)]]);
+    if (scope.type === 'stores') {
+        const store = startId('stores', scope.code);
+        chain.push(['websites', manifest.scopes?.websites?.[manifest.storeWebsites?.[store]]], ['stores', manifest.scopes?.stores?.[store]]);
+    }
+    const inChain = item => chain.some(([type, code]) => item.declaredScope.type === type
+        && (type === 'default' || code === undefined || sameCode(item.declaredScope.code, code)));
+    const prefix = scope.type === 'default' ? 'default/' : `${scope.type}/${scope.code}/`;
+    return new Set(leavesUnder(configs, read).flatMap(leaf => {
+        const origin = manifest.origins?.[prefix + leaf];
+        return origin ? [origin] : (configs.get(leaf) || []).filter(inChain).map(item => item.id);
+    }));
 }
 function pluginCallback(item, area, key) {
     assert.equal(item?.family, 'plugins');
@@ -110,9 +131,14 @@ function merge(manifest, records, sources, browserObservations = []) {
         if (!configs.has(item.path)) configs.set(item.path, []);
         configs.get(item.path).push(item);
     }
-    const addedScopeIds = new Set();
-    // Added-scope reads limit only the declarations that can supply their value, not every declaration of the path.
-    const usedInAddedScope = item => item.family === 'config' && addedScopeIds.has(item.id);
+    // Config declarations whose XML origin is unmeasured for some read, with the reasons.
+    // A read limits only the declarations that can supply its value.
+    const limitedConfigs = new Map();
+    const limit = (id, reason) => {
+        if (!limitedConfigs.has(id)) limitedConfigs.set(id, new Set());
+        limitedConfigs.get(id).add(reason);
+    };
+    const limitationReasons = item => (item.family === 'config' && limitedConfigs.get(item.id)) || new Set();
     const requests = [];
     const commands = new Map();
     const warnings = [];
@@ -154,7 +180,13 @@ function merge(manifest, records, sources, browserObservations = []) {
                 && (code === undefined) !== (id === undefined) && (code === undefined || typeof code === 'string' && code !== '')
                 && (id === undefined || /^\d+$/.test(id))
                 && (website === undefined || type === 'stores' && typeof website === 'string' && website !== ''), 'Invalid added scope');
-            for (const origin of addedScopeOrigins(manifest, configs, read, scope)) addedScopeIds.add(origin);
+            for (const id of addedScopeOrigins(manifest, configs, read, scope)) limit(id, ADDED_SCOPE_REASON);
+        }
+        for (const {path: read, scope, ...rest} of record.changedValues || []) {
+            assert.ok(typeof read === 'string' && read && !Object.keys(rest).length && ['default', 'websites', 'stores'].includes(scope?.type)
+                && Object.keys(scope).length === 2 && typeof scope.code === 'string' && (scope.type === 'default') === (scope.code === ''),
+                'Invalid changed-value read');
+            for (const id of changedValueOrigins(manifest, configs, read, scope)) limit(id, CHANGED_VALUE_REASON);
         }
         for (const [id, areas] of Object.entries(record.ambiguousPlugins || {})) {
             assert.equal(record.pluginHook, true);
@@ -338,9 +370,9 @@ function merge(manifest, records, sources, browserObservations = []) {
                         warnings.push({path: file.path, declaration: item.id, area, reason: outcome.reason});
                     }
                 }
-            } else if (item.supported && usedInAddedScope(item)) {
-                // The run-start manifest has no origins for the added scope; covered declarations keep their own evidence.
-                item.reason = ADDED_SCOPE_REASON;
+            } else if (item.supported && limitationReasons(item).size) {
+                // The run-start manifest cannot attribute these reads; covered declarations keep their own evidence.
+                item.reason = [...limitationReasons(item)].sort().map(reason => reason.replace(/\.$/, '')).join('. ');
                 if (!item.hits) item.state = 'unmeasured';
                 warnings.push({path: file.path, declaration: item.id, reason: item.reason});
             } else if (!item.supported) warnings.push({path: file.path, declaration: item.id, reason: item.reason});

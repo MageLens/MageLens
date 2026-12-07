@@ -135,7 +135,9 @@ $path = $headings[0]['path'];
     'files' => [['declarations' => $headings], ['declarations' => $fields]],
     'origins' => ["default/$path" => 'default-id', "stores/reading/$path" => 'store-id'],
     'valueHashes' => ["default/$path" => 'default-hash', "stores/reading/$path" => 'store-hash'],
-]);
+], [$path => [['scope' => 'default', 'scope_id' => '0', 'value' => 'Stored']], "$path/nested" => [['scope' => 'default', 'scope_id' => '0', 'value' => 'Below']],
+    'application_blog/display' => [], 'unrelated/path' => []],
+    ["websites/db_website/$path" => 'database-hash', 'default/unrelated/path' => 'unrelated-hash']);
 checkXml($collector['id'] === $report['id'] && $collector['observers'] === $report['observers'],
     'Report and collector share the same manifest identity and observer registrations');
 checkXml($collector['paths'] === ['' => false, 'design/theme' => true, 'design' => false,
@@ -151,9 +153,20 @@ checkXml($collector['fields'][$fields[0]['path']] === [$fields[0]['id']] && !iss
 checkXml($collector['originScopes'] === ['default' => [$path => 'default-id'], 'stores/reading' => [$path => 'store-id']]
     && $collector['valueHashes'] === ['default' => [$path => 'default-hash'], 'stores/reading' => [$path => 'store-hash']],
     'Collector indexes matching origin IDs and hashes by scope and path');
+checkXml($collector['storedValues'] === [$path => ['default/0' => hash('sha256', serialize([$path => 'Stored', "$path/nested" => 'Below']))]]
+    && !isset($report['storedValues']),
+    'Collector snapshots stored rows of tracked configuration leaves only');
+checkXml($collector['externalValueHashes'] === ['websites/db_website' => [$path => 'database-hash']] && !isset($report['externalValueHashes']),
+    'Collector keeps the run-start hashes of tracked values the database supplied');
+checkXml(Xml::storedValues([['path' => 'a/b', 'scope' => 'stores', 'scope_id' => 1, 'value' => null],
+        ['path' => 'a/b/c', 'scope' => 'default', 'scope_id' => '0', 'value' => '5'], ['path' => 'a/b', 'scope' => 'default', 'scope_id' => 0, 'value' => 5]])
+    === ['default/0' => hash('sha256', serialize(['a/b' => '5', 'a/b/c' => '5'])), 'stores/1' => hash('sha256', serialize(['a/b' => null]))],
+    'Stored rows of a leaf and below it are grouped by scope and ID, whatever types the driver returns');
+checkXml(Xml::trackedLeaf(['a' => false, 'a/b' => true], 'a/b/c/d') === 'a/b' && Xml::trackedLeaf(['a' => false, 'a/b' => true], 'a/x') === null
+    && Xml::storedRowsBind('a_b/c%') === ['a_b/c%', 'a\\_b/c\\%/%'], 'Stored rows below a leaf are found without LIKE wildcards');
 // Finalization permits new scopes while protecting XML evidence for run-start scopes (#139).
 $start = ['id' => 'start', 'run' => 'test', 'scopes' => ['default' => ['' => ''], 'stores' => ['1' => 'default'], 'websites' => ['1' => 'base']],
-    'scopeCodes' => ['stores' => ['default' => true]], 'origins' => ["default/$path" => 'default-id', "stores/default/$path" => 'default-id'],
+    'storeWebsites' => ['1' => '1'], 'scopeCodes' => ['stores' => ['default' => true]], 'origins' => ["default/$path" => 'default-id', "stores/default/$path" => 'default-id'],
     'valueHashes' => ["default/$path" => 'default-hash', "stores/default/$path" => 'default-hash'],
     'files' => [['declarations' => [['family' => 'config', 'id' => 'config-id', 'effective' => false],
         ['family' => 'system', 'id' => 'system-id', 'effective' => true]]]],
@@ -161,6 +174,7 @@ $start = ['id' => 'start', 'run' => 'test', 'scopes' => ['default' => ['' => '']
         'scopes' => ['store' => ['1' => 'store-row'], 'store_website' => ['1' => 'website-row']],
         'values' => ['websites/1' => 'existing-override']]];
 $added = array_replace_recursive($start, ['id' => 'now', 'scopes' => ['stores' => ['2' => 'added'], 'websites' => ['2' => 'new_website']],
+    'storeWebsites' => ['2' => '2'],
     'scopeCodes' => ['stores' => ['added' => true]], 'origins' => ["stores/added/$path" => 'default-id'],
     'valueHashes' => ["stores/added/$path" => 'added-hash'],
     'configuration' => ['scopes' => ['store' => ['2' => 'added-row'], 'store_website' => ['2' => 'added-website']],
