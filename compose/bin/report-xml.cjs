@@ -15,6 +15,41 @@ const {assertSourcePath, readSources} = require('./xml-report/source-files.cjs')
 const {writeXmlPages} = require('./report-views/xml.cjs');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const callbackKey = ({subject, method, phase}) => hash(JSON.stringify([subject, method, phase]));
+const ADDED_SCOPE_REASON = 'Used in a store or website scope that was not present when collection started; its XML origin in that scope is unmeasured.';
+const sameCode = (left, right) => left.toLowerCase() === right.toLowerCase();
+const leavesUnder = (configs, read) => [...configs.keys()].filter(leaf => read === '' || leaf === read || leaf.startsWith(`${read}/`));
+// The supported config declarations (by path in `configs`) that can supply a value read under `read` in a
+// store or website added during collection. Like Magento's fallback, the scope takes its own declaration,
+// else its website's value, else the default one; store and website codes compare case-insensitively.
+// A run-start website supplies its run-start origin, none when the database or env.php set the value.
+// An unknown code or website widens the candidates, so nothing is credited wrongly.
+function addedScopeOrigins(manifest, configs, read, scope) {
+    const startCodes = type => Object.values(manifest.scopes?.[type] || {});
+    const startCode = (type, code) => startCodes(type).find(start => sameCode(start, code));
+    const startOrigin = key => manifest.origins?.[key] ? [manifest.origins[key]] : [];
+    // The leaf's XML declarations for an added scope; with an unknown code, for any
+    // scope of the type that did not exist when collection started.
+    const addedDeclarations = (type, code, leaf) => (configs.get(leaf) || []).filter(item => item.declaredScope.type === type
+        && (code === undefined ? !startCode(type, item.declaredScope.code) : sameCode(item.declaredScope.code, code))).map(item => item.id);
+    // An added scope's own declaration ends the fallback when its code is known;
+    // otherwise its parent can supply the value as well.
+    const addedLevel = (type, code, leaf, parent) => {
+        const own = addedDeclarations(type, code, leaf);
+        return code !== undefined && own.length ? own : [...own, ...parent()];
+    };
+    const defaultLevel = leaf => startOrigin(`default/${leaf}`);
+    // A run-start website supplies its resolved run-start origin; an added one its own declaration, else default.
+    const websiteLevel = (code, leaf) => {
+        const start = code === undefined ? undefined : startCode('websites', code);
+        return start !== undefined ? startOrigin(`websites/${start}/${leaf}`) : addedLevel('websites', code, leaf, () => defaultLevel(leaf));
+    };
+    // A store's website; when it is unknown, any run-start website or an added one.
+    const storeParent = leaf => scope.website !== undefined ? websiteLevel(scope.website, leaf)
+        : [...startCodes('websites').flatMap(code => websiteLevel(code, leaf)), ...websiteLevel(undefined, leaf)];
+    return new Set(leavesUnder(configs, read).flatMap(leaf => scope.type === 'websites'
+        ? addedLevel('websites', scope.code, leaf, () => defaultLevel(leaf))
+        : addedLevel('stores', scope.code, leaf, () => storeParent(leaf))));
+}
 function pluginCallback(item, area, key) {
     assert.equal(item?.family, 'plugins');
     const outcome = item.areas[area];
@@ -70,6 +105,14 @@ function merge(manifest, records, sources, browserObservations = []) {
     assert.ok(!layoutMeasurement || layoutHook || records.every(record => record.layoutRequired === false),
         'No functioning XML layout hook observed');
     const requestLimitations = new Set();
+    const configs = new Map();
+    for (const {item} of declarations.values()) if (item.family === 'config' && item.supported) {
+        if (!configs.has(item.path)) configs.set(item.path, []);
+        configs.get(item.path).push(item);
+    }
+    const addedScopeIds = new Set();
+    // Added-scope reads limit only the declarations that can supply their value, not every declaration of the path.
+    const usedInAddedScope = item => item.family === 'config' && addedScopeIds.has(item.id);
     const requests = [];
     const commands = new Map();
     const warnings = [];
@@ -103,6 +146,15 @@ function merge(manifest, records, sources, browserObservations = []) {
                 if (!limitedHandles.has(key)) limitedHandles.set(key, new Set());
                 limitedHandles.get(key).add(reason);
             }
+        }
+        for (const {path: read, scope, ...other} of record.addedScopes || []) {
+            assert.ok(typeof read === 'string' && !Object.keys(other).length, 'Invalid added-scope read');
+            const {type, code, id, website, ...rest} = scope || {};
+            assert.ok(['websites', 'stores'].includes(type) && !Object.keys(rest).length
+                && (code === undefined) !== (id === undefined) && (code === undefined || typeof code === 'string' && code !== '')
+                && (id === undefined || /^\d+$/.test(id))
+                && (website === undefined || type === 'stores' && typeof website === 'string' && website !== ''), 'Invalid added scope');
+            for (const origin of addedScopeOrigins(manifest, configs, read, scope)) addedScopeIds.add(origin);
         }
         for (const [id, areas] of Object.entries(record.ambiguousPlugins || {})) {
             assert.equal(record.pluginHook, true);
@@ -286,6 +338,11 @@ function merge(manifest, records, sources, browserObservations = []) {
                         warnings.push({path: file.path, declaration: item.id, area, reason: outcome.reason});
                     }
                 }
+            } else if (item.supported && usedInAddedScope(item)) {
+                // The run-start manifest has no origins for the added scope; covered declarations keep their own evidence.
+                item.reason = ADDED_SCOPE_REASON;
+                if (!item.hits) item.state = 'unmeasured';
+                warnings.push({path: file.path, declaration: item.id, reason: item.reason});
             } else if (!item.supported) warnings.push({path: file.path, declaration: item.id, reason: item.reason});
             for (let line = item.startLine; line <= (item.highlightEndLine ?? item.endLine); line++) {
                 const previous = file.lines[line];

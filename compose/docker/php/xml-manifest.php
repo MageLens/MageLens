@@ -13,21 +13,96 @@ require_once __DIR__ . '/xml-plugin-manifest.php';
 require_once __DIR__ . '/xml-preference-manifest.php';
 use MageLens\XmlCoverage\{Xml, FamilyEvidence, LayoutManifest, ObserverManifest, PluginManifest, PreferenceManifest};
 
-function xmlFingerprint($om, array $files): string
+// The database and deployment state the manifest is prepared from, in parts so
+// that `check` can accept what tests may change during collection.
+function xmlFingerprintParts($om, array $files): array
 {
     $resource = $om->get(\Magento\Framework\App\ResourceConnection::class);
     $db = $resource->getConnection();
     $paths = Xml::configurationPaths($files);
+    $themePaths = Xml::configurationPaths([]);
     $rows = $db->fetchAll($db->select()->from($resource->getTableName('core_config_data'))->order('config_id'));
-    $data = ['core_config_data' => array_values(array_filter($rows, static fn($row) => Xml::configurationAffects($paths, $row['path'])))];
-    foreach (['store' => 'store_id', 'store_website' => 'website_id'] as $table => $id) {
-        $data[$table] = $db->fetchAll($db->select()->from($resource->getTableName($table))->order($id));
+    $theme = $values = [];
+    foreach ($rows as $row) {
+        $scope = $row['scope'] . '/' . $row['scope_id'];
+        if (Xml::configurationAffects($themePaths, $row['path'])) $theme[$scope][$row['path']] = $row['value'];
+        elseif (Xml::configurationAffects($paths, $row['path'])) $values[$scope][] = $row;
     }
-    foreach (['app/etc/config.php', 'app/etc/env.php', 'composer.lock'] as $file) $data[$file] = hash_file('sha256', BP . '/' . $file);
+    ksort($values);
+    $scopes = [];
+    foreach (['store' => 'store_id', 'store_website' => 'website_id'] as $table => $id) {
+        $scopes[$table] = [];
+        foreach ($db->fetchAll($db->select()->from($resource->getTableName($table))->order($id)) as $row) {
+            $scopes[$table][(string) $row[$id]] = hash('sha256', json_encode($row, JSON_THROW_ON_ERROR));
+        }
+    }
+    $deployment = [];
+    foreach (['app/etc/config.php', 'app/etc/env.php', 'composer.lock'] as $file) $deployment[$file] = hash_file('sha256', BP . '/' . $file);
     // Hash environment overrides without exposing their names or values.
-    $data['environment'] = array_filter(getenv(), static fn($key) => str_starts_with($key, 'CONFIG__') || str_starts_with($key, 'MAGENTO_DC__'), ARRAY_FILTER_USE_KEY);
-    ksort($data['environment']);
-    return hash('sha256', json_encode($data, JSON_THROW_ON_ERROR));
+    $deployment['environment'] = array_filter(getenv(), static fn($key) => str_starts_with($key, 'CONFIG__') || str_starts_with($key, 'MAGENTO_DC__'), ARRAY_FILTER_USE_KEY);
+    ksort($deployment['environment']);
+    return [
+        'deployment' => hash('sha256', json_encode($deployment, JSON_THROW_ON_ERROR)),
+        // Theme selection rows per scope, so that a scope added during collection can have its own.
+        'theme' => array_map(static function (array $rows): string { ksort($rows); return hash('sha256', json_encode($rows, JSON_THROW_ON_ERROR)); }, $theme),
+        'scopes' => $scopes,
+        'values' => array_map(static fn(array $rows): string => hash('sha256', json_encode($rows, JSON_THROW_ON_ERROR)), $values),
+    ];
+}
+
+function xmlFingerprint($om, array $files): string
+{
+    return hash('sha256', json_encode(xmlFingerprintParts($om, $files), JSON_THROW_ON_ERROR));
+}
+
+// The recorder cannot distinguish an XML value from an equal database override
+// in a scope it knew at run start. Only newly added scopes can change provenance.
+function xmlManifestUnchanged(array $start, array $now): bool
+{
+    $before = $start['configuration']; $after = $now['configuration'];
+    $startScopes = ['default/0' => true];
+    $addedScopeIds = $addedScopeCodes = [];
+    // The theme selection of scopes that existed at the start must not change. An
+    // active store, added or not, may use only themes that were prepared for the run.
+    foreach (['store_website' => 'websites', 'store' => 'stores'] as $table => $scope) {
+        $rows = $before['scopes'][$table];
+        if (array_intersect_key($after['scopes'][$table] ?? [], $rows) !== $rows) return false;
+        foreach ($rows as $id => $unused) $startScopes["$scope/$id"] = true;
+
+        $knownCodes = array_map('strtolower', array_merge(
+            array_values($start['scopes'][$scope] ?? []),
+            array_keys($start['scopeCodes'][$scope] ?? []),
+        ));
+        foreach (array_diff_key($now['scopes'][$scope] ?? [], $rows) as $id => $code) {
+            $code = strtolower($code);
+            if (in_array($code, $knownCodes, true)) continue;
+            $addedScopeIds["$scope/$id"] = true;
+            $addedScopeCodes["$scope/$code"] = true;
+        }
+    }
+    foreach ($before['theme'] + $after['theme'] as $scope => $unused) {
+        if (isset($startScopes[$scope]) && ($before['theme'][$scope] ?? null) !== ($after['theme'][$scope] ?? null)) return false;
+    }
+    return $before['deployment'] === $after['deployment'] && !array_diff($after['themes'], $before['themes'])
+        && array_diff_key($before['values'], $addedScopeIds) === array_diff_key($after['values'], $addedScopeIds)
+        && xmlManifestWithoutAddedScopes($start, $addedScopeCodes) === xmlManifestWithoutAddedScopes($now, $addedScopeCodes);
+}
+
+function xmlManifestWithoutAddedScopes(array $manifest, array $addedScopeCodes): array
+{
+    unset($manifest['id'], $manifest['configuration'], $manifest['scopes'], $manifest['scopeCodes']);
+    $keep = static function (string $key) use ($addedScopeCodes): bool {
+        [$type, $code] = explode('/', $key, 3);
+        return !isset($addedScopeCodes[$type . '/' . strtolower($code)]);
+    };
+    foreach (['origins', 'valueHashes'] as $field) {
+        $manifest[$field] = array_filter($manifest[$field], $keep, ARRAY_FILTER_USE_KEY);
+    }
+    // A declaration can become effective solely because an added scope uses it.
+    foreach ($manifest['files'] as &$file) foreach ($file['declarations'] as &$item) {
+        if ($item['family'] === 'config') unset($item['effective']);
+    }
+    return $manifest;
 }
 
 function prepareXmlManifests($om, array $run): array
@@ -177,6 +252,13 @@ function prepareXmlManifests($om, array $run): array
     $providers += $eventProviders;
     $scopes = ['default' => ['' => '']];
     $stores = $om->get(\Magento\Store\Model\StoreManagerInterface::class);
+    // The frontend themes of active stores, which theme-scope.php prepared for the run.
+    $design = $om->get(\Magento\Framework\View\DesignInterface::class);
+    $themes = [];
+    foreach ($stores->getStores() as $store) {
+        if ($store->getIsActive()) $themes[(string) $design->getConfigurationDesignTheme('frontend', ['store' => $store])] = true;
+    }
+    ksort($themes);
     foreach ($stores->getWebsites(true) as $website) $scopes['websites'][(string) $website->getId()] = $website->getCode();
     foreach ($stores->getStores(true) as $store) $scopes['stores'][(string) $store->getId()] = $store->getCode();
     $scopeCodes = [];
@@ -217,7 +299,7 @@ function prepareXmlManifests($om, array $run): array
             'runtime' => ['php' => PHP_VERSION, 'opentelemetry' => phpversion('opentelemetry')],
             'providers' => $providers,
             'valueHashes' => $valueHashes,
-            'configuration' => xmlFingerprint($om, $files),
+            'configuration' => xmlFingerprintParts($om, $files) + ['themes' => array_keys($themes)],
         ]
     );
 }
@@ -262,7 +344,7 @@ if (realpath($_SERVER['SCRIPT_FILENAME']) === __FILE__) {
     [$manifest, $collector] = prepareXmlManifests($om, $run);
     if (($argv[1] ?? '') === 'check') {
         $previous = json_decode(file_get_contents('/coverage/xml-manifest.json'), true, flags: JSON_THROW_ON_ERROR);
-        if ($manifest !== $previous) throw new RuntimeException('XML configuration, scope or provenance changed during collection');
+        if (!xmlManifestUnchanged($previous, $manifest)) throw new RuntimeException('XML configuration, scope or provenance changed during collection');
     } else {
         file_put_contents('/coverage/xml-manifest.json', json_encode($manifest, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
         file_put_contents('/coverage/xml-collector.json', json_encode($collector, JSON_THROW_ON_ERROR));

@@ -31,6 +31,7 @@ class Configuration implements \Magento\Framework\App\Action\HttpGetActionInterf
             'store-read' => ['stores', 'journal_store'],
             'store-inherits-website' => ['store', 'journal_inherited_store'],
             'store-inherits-default', 'database-override' => ['stores', 'journal_other_store'],
+            'added-store-read' => ['stores', 'magelens_added_store'],
             default => ['default', null],
         };
         switch ($case) {
@@ -72,7 +73,7 @@ class Configuration implements \Magento\Framework\App\Action\HttpGetActionInterf
             case 'subtree-read': $result['data'] = $this->config->getValue('application_blog/subtree'); break;
             case 'database-override': $result['overridden'] = $this->config->getValue($path . 'overridden', ...$scope); break;
             case 'default-read': case 'website-read': case 'website-inherits-default':
-            case 'store-read': case 'store-inherits-website': case 'store-inherits-default':
+            case 'store-read': case 'store-inherits-website': case 'store-inherits-default': case 'added-store-read':
                 $result['heading'] = $this->config->getValue($path . 'heading', ...$scope);
                 if ($scope[0] !== 'default') {
                     $entity = str_starts_with($scope[0], 'store') ? $this->stores->getStore($scope[1]) : $this->stores->getWebsite($scope[1]);

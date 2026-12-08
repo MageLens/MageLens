@@ -13,6 +13,8 @@ final class Recorder
     private static array $events = [];
     private static array $menuLinks = [];
     private static array $errors = [];
+    private static array $addedScopes = [];
+    private static array $addedLookups = [];
     private static array $fieldSources = [];
     private static array $accessors = [];
     private static bool $busy = false;
@@ -151,16 +153,59 @@ final class Recorder
             self::$errors['configuration-mutation'] = 'Configuration changed during collection';
         }
     }
+    // Returns ['added' => scope] for a store or website that is not in the
+    // run-start manifest, such as one a test created during collection.
     private static function scope($scope, $code): array
     {
         $scope = ['store' => 'stores', 'website' => 'websites'][$scope] ?? $scope;
         if ($scope === 'default') return ['type' => $scope, 'code' => ''];
+        $added = in_array($scope, ['stores', 'websites'], true);
         if (is_object($code)) $code = $code->getCode();
         elseif ($code === null) $code = \Magento\Framework\App\ObjectManager::getInstance()->get(\Magento\Framework\App\Config\ScopeCodeResolver::class)->resolve($scope, $code);
-        elseif (is_numeric($code)) $code = self::$manifest['scopes'][$scope][(string) $code] ?? null;
-        if ($code === null || (!isset(self::$manifest['scopeCodes'][$scope][(string) $code])
-            && !in_array($code, self::$manifest['scopes'][$scope] ?? [], true))) throw new \RuntimeException('Unknown XML request scope');
+        elseif (is_numeric($code)) {
+            $id = (string) $code;
+            $code = self::$manifest['scopes'][$scope][$id] ?? null;
+            if ($code === null && $added) return ['added' => self::addedScope(['type' => $scope, 'id' => $id])];
+        }
+        if ($code === null) throw new \RuntimeException('Unknown XML request scope');
+        if (!isset(self::$manifest['scopeCodes'][$scope][(string) $code])
+            && !in_array($code, self::$manifest['scopes'][$scope] ?? [], true)) {
+            if ($added) return ['added' => self::addedScope(['type' => $scope, 'code' => (string) $code])];
+            throw new \RuntimeException('Unknown XML request scope');
+        }
         return ['type' => $scope, 'code' => (string) $code];
+    }
+    // An added store's website decides which website declarations it falls back
+    // to; a store or website read by ID also gets its code. Plain SQL, so the
+    // lookup cannot reach the configuration hooks again. Without a result the
+    // report treats every candidate as possible.
+    private static function addedScope(array $scope): array
+    {
+        if ($scope['type'] === 'websites' && !isset($scope['id'])) return $scope;
+        $key = json_encode($scope, JSON_THROW_ON_ERROR);
+        if (!array_key_exists($key, self::$addedLookups)) {
+            try {
+                $resource = \Magento\Framework\App\ObjectManager::getInstance()->get(\Magento\Framework\App\ResourceConnection::class);
+                $website = $resource->getTableName('store_website');
+                $row = $resource->getConnection()->fetchRow($scope['type'] === 'websites'
+                    ? sprintf('SELECT code FROM %s WHERE website_id = ?', $website)
+                    : sprintf('SELECT store.code, website.code AS website FROM %s store JOIN %s website ON website.website_id = store.website_id WHERE store.%s = ?',
+                        $resource->getTableName('store'), $website, isset($scope['id']) ? 'store_id' : 'code'),
+                    [$scope['id'] ?? $scope['code']]);
+            } catch (\Throwable) {
+                $row = null;
+            }
+            $valid = static fn($value) => is_string($value) && $value !== '';
+            self::$addedLookups[$key] = !is_array($row) || !$valid($row['code'] ?? null) ? $scope
+                : ($scope['type'] === 'websites' ? ['type' => 'websites', 'code' => $row['code']]
+                : ($valid($row['website'] ?? null) ? ['type' => 'stores', 'code' => $row['code'], 'website' => $row['website']] : $scope));
+        }
+        return self::$addedLookups[$key];
+    }
+    private static function added(string $path, array $scope): void
+    {
+        $entry = ['path' => $path, 'scope' => $scope];
+        self::$addedScopes[json_encode($entry, JSON_THROW_ON_ERROR)] = $entry;
     }
     private static function event(string $id, string $type, array $scope): void
     {
@@ -221,6 +266,7 @@ final class Recorder
         self::$busy = true;
         try {
             $requested = self::scope($scope, $code);
+            if (isset($requested['added'])) { self::added($path, $requested['added']); return; }
             $prefix = $requested['type'] . ($requested['type'] === 'default' ? '' : '/' . $requested['code']);
             $origins = self::$manifest['originScopes'][$prefix] ?? [];
             if (is_array($result)) {
@@ -268,6 +314,9 @@ final class Recorder
                     return;
                 }
                 $scope = self::scope($element->getScope() ?: 'default', $element->getScopeId());
+                // The field's system.xml source was verified above and does not fall back
+                // through scopes, so a render in a store added during collection counts too.
+                if (isset($scope['added'])) $scope = ['type' => $scope['added']['type'], 'code' => $scope['added']['code'] ?? $scope['added']['id']];
                 self::event($id, 'system-field-render', $scope);
             }
         } catch (\Throwable $error) { self::$errors[] = 'Cannot attribute Admin field rendering'; }
@@ -291,6 +340,7 @@ final class Recorder
         }
         $data = ['run' => self::$manifest['run'], 'manifest' => self::$manifest['id'], 'readHook' => self::$readHook,
             'renderHook' => self::$renderHook, 'observerHook' => $checkDi && Observers::finish(), 'events' => array_values(self::$events)];
+        if (self::$addedScopes) $data['addedScopes'] = array_values(self::$addedScopes);
         if (self::$menuLinks) $data['menuLinks'] = array_filter(self::$menuLinks);
         [$data['pluginHook'], $data['ambiguousPlugins']] = $checkDi && class_exists(Plugins::class, false) ? Plugins::finish() : [false, []];
         $data['preferenceHook'] = $checkDi && class_exists(Preferences::class, false) && Preferences::finish();

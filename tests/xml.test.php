@@ -151,6 +151,49 @@ checkXml($collector['fields'][$fields[0]['path']] === [$fields[0]['id']] && !iss
 checkXml($collector['originScopes'] === ['default' => [$path => 'default-id'], 'stores/reading' => [$path => 'store-id']]
     && $collector['valueHashes'] === ['default' => [$path => 'default-hash'], 'stores/reading' => [$path => 'store-hash']],
     'Collector indexes matching origin IDs and hashes by scope and path');
+// Finalization permits new scopes while protecting XML evidence for run-start scopes (#139).
+$start = ['id' => 'start', 'run' => 'test', 'scopes' => ['default' => ['' => ''], 'stores' => ['1' => 'default'], 'websites' => ['1' => 'base']],
+    'scopeCodes' => ['stores' => ['default' => true]], 'origins' => ["default/$path" => 'default-id', "stores/default/$path" => 'default-id'],
+    'valueHashes' => ["default/$path" => 'default-hash', "stores/default/$path" => 'default-hash'],
+    'files' => [['declarations' => [['family' => 'config', 'id' => 'config-id', 'effective' => false],
+        ['family' => 'system', 'id' => 'system-id', 'effective' => true]]]],
+    'configuration' => ['deployment' => 'deployment', 'theme' => ['default/0' => 'default-theme', 'stores/1' => 'store-theme'], 'themes' => ['1', '2'],
+        'scopes' => ['store' => ['1' => 'store-row'], 'store_website' => ['1' => 'website-row']],
+        'values' => ['websites/1' => 'existing-override']]];
+$added = array_replace_recursive($start, ['id' => 'now', 'scopes' => ['stores' => ['2' => 'added'], 'websites' => ['2' => 'new_website']],
+    'scopeCodes' => ['stores' => ['added' => true]], 'origins' => ["stores/added/$path" => 'default-id'],
+    'valueHashes' => ["stores/added/$path" => 'added-hash'],
+    'configuration' => ['scopes' => ['store' => ['2' => 'added-row'], 'store_website' => ['2' => 'added-website']],
+        'values' => ['stores/2' => 'added-store-override', 'websites/2' => 'added-website-override'],
+        'theme' => ['stores/2' => 'added-store-theme'],
+        'themes' => ['2']]]);
+$added['files'][0]['declarations'][0]['effective'] = true;
+checkXml(xmlManifestUnchanged($start, $start) && xmlManifestUnchanged($start, $added),
+    'New stores and websites can have their own stored values and XML origins');
+$changed = static function (callable $change) use ($added): array { $change($added); return $added; };
+foreach ([
+    'deployment' => static function (array &$m) { $m['configuration']['deployment'] = 'other'; },
+    'default theme selection' => static function (array &$m) { $m['configuration']['theme']['default/0'] = 'other'; },
+    'run-start store theme selection' => static function (array &$m) { unset($m['configuration']['theme']['stores/1']); },
+    'run-start website theme selection' => static function (array &$m) { $m['configuration']['theme']['websites/1'] = 'new'; },
+    'theme an active store selects' => static function (array &$m) { $m['configuration']['themes'][] = '3'; },
+    'run-start store' => static function (array &$m) { $m['configuration']['scopes']['store']['1'] = 'moved'; },
+    'removed run-start website' => static function (array &$m) { unset($m['configuration']['scopes']['store_website']['1']); },
+    'default override with the same value hash' => static function (array &$m) { $m['configuration']['values']['default/0'] = 'equal-value-override'; },
+    'run-start store override' => static function (array &$m) { $m['configuration']['values']['stores/1'] = 'new-override'; },
+    'run-start website override' => static function (array &$m) { $m['configuration']['values']['websites/1'] = 'changed-override'; },
+    'removed run-start website override' => static function (array &$m) { unset($m['configuration']['values']['websites/1']); },
+    'run-start store XML origin' => static function (array &$m) use ($path) { unset($m['origins']["stores/default/$path"]); },
+    'run-start default value hash' => static function (array &$m) use ($path) { $m['valueHashes']["default/$path"] = 'different'; },
+    'Admin field' => static function (array &$m) { $m['files'][0]['declarations'][1]['effective'] = false; },
+    'declaration inventory' => static function (array &$m) { $m['files'][0]['declarations'][] = ['family' => 'config', 'id' => 'new']; },
+] as $name => $change) {
+    checkXml(!xmlManifestUnchanged($start, $changed($change)), "A changed $name invalidates the run-start manifest");
+}
+$previouslyReadable = $start;
+$previouslyReadable['scopeCodes']['stores']['added'] = true;
+checkXml(!xmlManifestUnchanged($previouslyReadable, $added),
+    'A new store ID does not exempt stored configuration for a code the recorder could already attribute');
 $layoutDirectory = __DIR__ . '/fixtures/compatibility/module/view/frontend/layout/';
 $originFile = 'app/code/MageLens/Compatibility/view/frontend/layout/coverageprobe_layout_base.xml';
 $layoutSource = file_get_contents($layoutDirectory . basename($originFile));
