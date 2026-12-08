@@ -141,25 +141,28 @@ final class Xml
         return false;
     }
 
-    // Stored rows of a tracked leaf and of the paths below it, which can replace
-    // a scalar leaf with a subtree. Bind with storedRowsBind().
-    public const STORED_ROWS = 'SELECT path, scope, scope_id, value FROM %s WHERE path = ? OR path LIKE ?';
-
-    public static function storedRowsBind(string $leaf): array
+    // The query for the stored rows a tracked leaf depends on: its own, those of its
+    // ancestors and those below it, since a row on either side can replace a
+    // scalar leaf with a subtree or the subtree with a scalar. LIKE wildcards in a
+    // path can match more rows; storedRowAffects() drops them, whatever the SQL mode.
+    public static function storedRowsQuery(string $table, string $leaf): array
     {
-        return [$leaf, addcslashes($leaf, '\\%_') . '/%'];
+        $paths = [$leaf];
+        for ($path = $leaf; ($separator = strrpos($path, '/')) !== false;) $paths[] = $path = substr($path, 0, $separator);
+        return ['SELECT path, scope, scope_id, value FROM ' . $table . ' WHERE path IN (' . implode(', ', array_fill(0, count($paths), '?'))
+            . ') OR path LIKE ?', [...$paths, $leaf . '/%']];
     }
 
-    // The tracked leaf a stored row belongs to: its own path or the nearest
-    // ancestor that is a tracked leaf; null for rows that no XML leaf depends on.
-    public static function trackedLeaf(array $paths, string $path): ?string
+    // Whether a leaf depends on a stored row of $path: its own row, an ancestor's
+    // or one below it. Compared exactly, whatever collation the query matched with.
+    public static function storedRowAffects(string $leaf, string $path): bool
     {
-        while (empty($paths[$path])) {
-            $separator = strrpos($path, '/');
-            if ($separator === false) return null;
-            $path = substr($path, 0, $separator);
-        }
-        return $path;
+        return $leaf === $path || str_starts_with($leaf, $path . '/') || str_starts_with($path, $leaf . '/');
+    }
+
+    public static function storedRowLeaves(array $paths, string $path): array
+    {
+        return array_keys(array_filter($paths, static fn($tracked, $leaf) => $tracked && self::storedRowAffects((string) $leaf, $path), ARRAY_FILTER_USE_BOTH));
     }
 
     // One hash per "scope/scope_id" of the stored rows of one leaf, so that a read

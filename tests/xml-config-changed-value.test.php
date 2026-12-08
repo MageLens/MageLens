@@ -86,8 +86,9 @@ namespace {
     $data = $finish();
     $check(count($data['events']) === 1 && $data['events'][0]['hits'] === 2 && !isset($data['changedValues']),
         'A matching value must stay a config-read hit');
-    $check(ResourceConnection::$queries === [['SELECT path, scope, scope_id, value FROM prefix_core_config_data WHERE path = ? OR path LIKE ?',
-        [$path, 'catalog/frontend/grid\\_per\\_page/%']]], 'Stored rows of the leaf and below it are read once: ' . json_encode(ResourceConnection::$queries));
+    $check(ResourceConnection::$queries === [['SELECT path, scope, scope_id, value FROM prefix_core_config_data WHERE path IN (?, ?, ?) OR path LIKE ?',
+        [$path, 'catalog/frontend', 'catalog', 'catalog/frontend/grid_per_page/%']]],
+        'Stored rows of the leaf, its ancestors and below it are read once: ' . json_encode(ResourceConnection::$queries));
 
     // A fixture stored the same value as XML: the database now supplies it.
     $reset($manifest, [$path => array_merge($start, [['scope' => 'stores', 'scope_id' => '1', 'value' => '12']])]);
@@ -101,6 +102,22 @@ namespace {
     $reset($manifest, [$path => array_merge($start, [['path' => "$path/nested", 'scope' => 'default', 'scope_id' => '0', 'value' => '1']])]);
     Recorder::read(['grid_per_page' => ['nested' => '1']], 'catalog/frontend', 'default', null);
     $check(isset($finish()['changedValues']), 'A row stored below the leaf during collection is a change, not a stale cache');
+
+    // A case-insensitive collation can return a row of another path; it is not this leaf's.
+    $reset($manifest, [$path => array_merge($start, [['path' => 'Catalog/frontend', 'scope' => 'default', 'scope_id' => '0', 'value' => 'x']])]);
+    Recorder::read('12', $path, 'default', null);
+    $data = $finish();
+    $check(count($data['events']) === 1 && !isset($data['changedValues']), 'A row matched only by collation must not count as a change');
+
+    // A LIKE wildcard in the leaf matches a row of another path; it is not this leaf's.
+    $reset($manifest, [$path => array_merge($start, [['path' => 'catalog/frontend/gridXper_page/x', 'scope' => 'default', 'scope_id' => '0', 'value' => 'x']])]);
+    Recorder::read('12', $path, 'default', null);
+    $check(!isset($finish()['changedValues']), 'A row matched only by a LIKE wildcard must not count as a change');
+
+    // A row on an ancestor path can replace the subtree with a scalar.
+    $reset($manifest, [$path => array_merge($start, [['path' => 'catalog/frontend', 'scope' => 'default', 'scope_id' => '0', 'value' => 'x']])]);
+    Recorder::read(null, $path, 'default', null);
+    $check(isset($finish()['changedValues']), 'A row stored on an ancestor during collection is a change, not a stale cache');
 
     // A fixture stored a new value after the snapshot.
     $reset($manifest, [$path => [['scope' => 'default', 'scope_id' => '0', 'value' => '24']]]);

@@ -347,11 +347,12 @@ function xmlManifestPayloads(array $shared, array $report, array $stored = [], a
             }
         }
     }
-    // Stored rows of tracked leaves and of paths below them; a missing entry means no rows.
+    // Stored rows each tracked leaf depends on; a missing entry means no rows.
     $rowsByLeaf = [];
     foreach ($stored as $path => $rows) {
-        $leaf = Xml::trackedLeaf($collector['paths'], (string) $path);
-        if ($leaf !== null) foreach ($rows as $row) $rowsByLeaf[$leaf][] = ['path' => $path] + $row;
+        foreach (Xml::storedRowLeaves($collector['paths'], (string) $path) as $leaf) {
+            foreach ($rows as $row) $rowsByLeaf[$leaf][] = ['path' => $path] + $row;
+        }
     }
     $collector['storedValues'] = array_map([Xml::class, 'storedValues'], $rowsByLeaf);
     $scopeAndLeaf = static function (string $key): array {

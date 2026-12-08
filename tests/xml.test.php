@@ -136,6 +136,7 @@ $path = $headings[0]['path'];
     'origins' => ["default/$path" => 'default-id', "stores/reading/$path" => 'store-id'],
     'valueHashes' => ["default/$path" => 'default-hash', "stores/reading/$path" => 'store-hash'],
 ], [$path => [['scope' => 'default', 'scope_id' => '0', 'value' => 'Stored']], "$path/nested" => [['scope' => 'default', 'scope_id' => '0', 'value' => 'Below']],
+    'application_blog' => [['scope' => 'stores', 'scope_id' => '1', 'value' => 'Above']],
     'application_blog/display' => [], 'unrelated/path' => []],
     ["websites/db_website/$path" => 'database-hash', 'default/unrelated/path' => 'unrelated-hash']);
 checkXml($collector['id'] === $report['id'] && $collector['observers'] === $report['observers'],
@@ -153,7 +154,7 @@ checkXml($collector['fields'][$fields[0]['path']] === [$fields[0]['id']] && !iss
 checkXml($collector['originScopes'] === ['default' => [$path => 'default-id'], 'stores/reading' => [$path => 'store-id']]
     && $collector['valueHashes'] === ['default' => [$path => 'default-hash'], 'stores/reading' => [$path => 'store-hash']],
     'Collector indexes matching origin IDs and hashes by scope and path');
-checkXml($collector['storedValues'] === [$path => ['default/0' => hash('sha256', serialize([$path => 'Stored', "$path/nested" => 'Below']))]]
+checkXml($collector['storedValues'] === [$path => ['default/0' => hash('sha256', serialize([$path => 'Stored', "$path/nested" => 'Below'])), 'stores/1' => hash('sha256', serialize(['application_blog' => 'Above']))]]
     && !isset($report['storedValues']),
     'Collector snapshots stored rows of tracked configuration leaves only');
 checkXml($collector['externalValueHashes'] === ['websites/db_website' => [$path => 'database-hash']] && !isset($report['externalValueHashes']),
@@ -162,8 +163,13 @@ checkXml(Xml::storedValues([['path' => 'a/b', 'scope' => 'stores', 'scope_id' =>
         ['path' => 'a/b/c', 'scope' => 'default', 'scope_id' => '0', 'value' => '5'], ['path' => 'a/b', 'scope' => 'default', 'scope_id' => 0, 'value' => 5]])
     === ['default/0' => hash('sha256', serialize(['a/b' => '5', 'a/b/c' => '5'])), 'stores/1' => hash('sha256', serialize(['a/b' => null]))],
     'Stored rows of a leaf and below it are grouped by scope and ID, whatever types the driver returns');
-checkXml(Xml::trackedLeaf(['a' => false, 'a/b' => true], 'a/b/c/d') === 'a/b' && Xml::trackedLeaf(['a' => false, 'a/b' => true], 'a/x') === null
-    && Xml::storedRowsBind('a_b/c%') === ['a_b/c%', 'a\\_b/c\\%/%'], 'Stored rows below a leaf are found without LIKE wildcards');
+$tracked = ['' => false, 'a' => false, 'a/b' => true, 'a/c' => true, 'a/c/d' => true, 'x' => false];
+checkXml(Xml::storedRowLeaves($tracked, 'a/b/c/d') === ['a/b'] && Xml::storedRowLeaves($tracked, 'a') === ['a/b', 'a/c', 'a/c/d']
+    && Xml::storedRowLeaves($tracked, 'a/c') === ['a/c', 'a/c/d'] && Xml::storedRowLeaves($tracked, 'a/c/d/e') === ['a/c', 'a/c/d']
+    && Xml::storedRowLeaves($tracked, 'a/x') === [] && Xml::storedRowLeaves($tracked, 'unrelated') === [],
+    'A stored row belongs to every tracked leaf whose query returns it, including nested tracked paths');
+checkXml(Xml::storedRowsQuery('core_config_data', 'a_b/c%/d') === ['SELECT path, scope, scope_id, value FROM core_config_data WHERE path IN (?, ?, ?) OR path LIKE ?',
+    ['a_b/c%/d', 'a_b/c%', 'a_b', 'a_b/c%/d/%']], 'Stored rows of a leaf, its ancestors and below it are queried');
 // Finalization permits new scopes while protecting XML evidence for run-start scopes (#139).
 $start = ['id' => 'start', 'run' => 'test', 'scopes' => ['default' => ['' => ''], 'stores' => ['1' => 'default'], 'websites' => ['1' => 'base']],
     'storeWebsites' => ['1' => '1'], 'scopeCodes' => ['stores' => ['default' => true]], 'origins' => ["default/$path" => 'default-id', "stores/default/$path" => 'default-id'],

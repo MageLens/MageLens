@@ -329,8 +329,10 @@ final class Recorder
         if (!array_key_exists($leaf, self::$storedLookups)) {
             try {
                 $resource = \Magento\Framework\App\ObjectManager::getInstance()->get(\Magento\Framework\App\ResourceConnection::class);
-                $sql = sprintf(Xml::STORED_ROWS, $resource->getTableName('core_config_data'));
-                self::$storedLookups[$leaf] = Xml::storedValues($resource->getConnection()->fetchAll($sql, Xml::storedRowsBind($leaf)));
+                [$sql, $bind] = Xml::storedRowsQuery($resource->getTableName('core_config_data'), $leaf);
+                // A case-insensitive collation can return more rows than the snapshot holds.
+                $rows = array_filter($resource->getConnection()->fetchAll($sql, $bind), static fn(array $row) => Xml::storedRowAffects($leaf, (string) $row['path']));
+                self::$storedLookups[$leaf] = Xml::storedValues($rows);
             } catch (\Throwable $error) {
                 self::$storedLookups[$leaf] = null;
             }
