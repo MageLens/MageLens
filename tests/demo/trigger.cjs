@@ -2,32 +2,23 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
-// Decides whether a demo-reports workflow run prepares the four demo reports.
-// Pull requests to main always prepare them; other pull requests only with
-// the run-ci label. Other events come from the publishing workflow call.
 const fs = require('node:fs');
 
-const LABEL = 'run-ci';
-
 function decide(eventName, event) {
-    if (eventName !== 'pull_request') return {run: true, reason: `${eventName} event`};
-    const base = event.pull_request.base.ref;
-    const labelled = event.pull_request.labels.some(label => label.name === LABEL);
-    if (event.action === 'labeled') {
-        return event.label.name === LABEL
-            ? {run: true, reason: `${LABEL} was added`}
-            : {run: false, reason: `the added label ${event.label.name} is not ${LABEL}`};
+    // The Pages publisher calls this workflow for the commit pushed to main.
+    if (eventName === 'push' && event.ref === 'refs/heads/main') {
+        return {run: true, reason: 'publishing from main'};
     }
-    if (event.action === 'edited' && !event.changes?.base) {
+    if (eventName !== 'pull_request') return {run: false, reason: `${eventName} event`};
+    const base = event.pull_request.base.ref;
+    if (base !== 'main') return {run: false, reason: `the pull request targets ${base}`};
+    if (event.action === 'edited' && !event.changes?.base?.ref) {
         return {run: false, reason: 'the edit did not change the base branch'};
     }
     if (!['opened', 'reopened', 'synchronize', 'edited'].includes(event.action)) {
         return {run: false, reason: `pull request action ${event.action}`};
     }
-    if (base === 'main') return {run: true, reason: 'the pull request targets main'};
-    return labelled
-        ? {run: true, reason: `the pull request to ${base} has ${LABEL}`}
-        : {run: false, reason: `the pull request to ${base} has no ${LABEL} label`};
+    return {run: true, reason: 'the pull request targets main'};
 }
 
 if (require.main === module) {

@@ -129,48 +129,42 @@ test('demo workflows verify failed runs without making CI successful', () => {
     assert.match(publisher, /if: .*needs\.reports\.result == 'failure'/);
 });
 
-test('demo reports run for every pull request to main and for other pull requests only with run-ci', () => {
+test('demo previews run only for pull requests targeting main and ignore run-ci labels', () => {
     const {decide} = require('./demo/trigger.cjs');
-    const pr = (action, base, labels = [], extra = {}) => ({action, ...extra,
-        pull_request: {base: {ref: base}, labels: labels.map(name => ({name}))}});
+    const pr = (action, base, extra = {}) => ({action, pull_request: {base: {ref: base}}, ...extra});
     const run = (event, eventName = 'pull_request') => decide(eventName, event).run;
     for (const action of ['opened', 'reopened', 'synchronize']) {
-        assert.equal(run(pr(action, 'main')), true, `${action} to main without run-ci`);
-        assert.equal(run(pr(action, 'main', ['run-ci'])), true, `${action} to main with run-ci`);
-        assert.equal(run(pr(action, 'release/next')), false, `${action} to release/next without run-ci`);
-        assert.equal(run(pr(action, 'release/next', ['bug'])), false, `${action} to release/next with another label`);
-        assert.equal(run(pr(action, 'release/next', ['bug', 'run-ci'])), true, `${action} to release/next with run-ci`);
+        assert.equal(run(pr(action, 'main')), true, `${action} to main`);
+        assert.equal(run(pr(action, 'release/next')), false, `${action} to release/next`);
     }
-    // Adding run-ci starts a run without a new commit; any other label never does.
-    assert.equal(run(pr('labeled', 'release/next', ['run-ci'], {label: {name: 'run-ci'}})), true);
-    assert.equal(run(pr('labeled', 'main', ['run-ci'], {label: {name: 'run-ci'}})), true);
-    assert.equal(run(pr('labeled', 'release/next', ['run-ci', 'bug'], {label: {name: 'bug'}})), false);
-    assert.equal(run(pr('labeled', 'main', ['bug'], {label: {name: 'bug'}})), false);
-    // Retargeting decides by the new base; other edits never start a run.
-    const retarget = {changes: {base: {ref: {from: 'release/next'}}}};
-    assert.equal(run(pr('edited', 'main', [], retarget)), true);
-    assert.equal(run(pr('edited', 'feature/x', [], retarget)), false);
-    assert.equal(run(pr('edited', 'feature/x', ['run-ci'], retarget)), true);
-    assert.equal(run(pr('edited', 'main', [], {changes: {title: {from: 'Old'}}})), false);
+    for (const base of ['main', 'release/next']) {
+        assert.equal(run(pr('labeled', base, {label: {name: 'run-ci'}})), false);
+    }
+    assert.equal(run(pr('synchronize', 'release/next', {
+        pull_request: {base: {ref: 'release/next'}, labels: [{name: 'run-ci'}]}
+    })), false, 'A saved run-ci label must not start demo previews on new commits');
+    assert.equal(run(pr('edited', 'main', {changes: {base: {ref: {from: 'release/next'}}}})), true);
+    assert.equal(run(pr('edited', 'release/next', {changes: {base: {ref: {from: 'main'}}}})), false);
+    assert.equal(run(pr('edited', 'main', {changes: {title: {from: 'Old'}}})), false);
     assert.equal(run(pr('closed', 'main')), false);
-    // The publishing workflow calls this one after a push to main, without pull request data.
-    assert.equal(run({ref: 'refs/heads/main'}, 'push'), true);
+    assert.equal(run({ref: 'refs/heads/main'}, 'push'), true, 'Keep the separate Pages publisher working');
+    assert.equal(run({ref: 'refs/heads/release/next'}, 'push'), false);
 });
 
 test('demo report trigger writes its decision for the report jobs', t => {
     const directory = workspace(t);
     const event = path.join(directory, 'event.json'), output = path.join(directory, 'output');
-    fs.writeFileSync(event, JSON.stringify({action: 'labeled', label: {name: 'bug'},
-        pull_request: {base: {ref: 'release/next'}, labels: [{name: 'bug'}]}}));
+    fs.writeFileSync(event, JSON.stringify({action: 'synchronize', pull_request: {base: {ref: 'release/next'}}}));
     const result = spawnSync(process.execPath, [path.join(__dirname, 'demo/trigger.cjs')], {encoding: 'utf8',
         env: {...process.env, GITHUB_EVENT_NAME: 'pull_request', GITHUB_EVENT_PATH: event, GITHUB_OUTPUT: output}});
     assert.equal(result.status, 0, result.stderr);
     assert.equal(fs.readFileSync(output, 'utf8'), 'run=false\n');
-    assert.match(result.stdout, /Skipping demo reports: the added label bug is not run-ci\./);
+    assert.match(result.stdout, /Skipping demo reports: the pull request targets release\/next\./);
 
     const workflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/demo-reports.yml'), 'utf8');
     const on = workflow.split('\non:\n')[1].split('\npermissions:')[0];
-    assert.match(on, /types: \[opened, reopened, synchronize, labeled, edited\]/);
+    assert.match(on, /branches: \[main\]/);
+    assert.match(on, /types: \[opened, reopened, synchronize, edited\]/);
     assert.doesNotMatch(on, /paths/, 'a path filter would skip mandatory runs for pull requests to main');
     const triggerJob = workflow.split('\n  trigger:\n')[1].split('\n  report:\n')[0];
     assert.match(triggerJob, /outputs:\n\s+run: \$\{\{ steps\.decide\.outputs\.run \}\}/);
