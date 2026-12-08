@@ -75,7 +75,7 @@ Dependabot checks GitHub Actions, npm and the PHP report Composer manifest weekl
 
 ## Demo reports
 
-The [Demo reports workflow](../.github/workflows/demo-reports.yml) runs both sample journeys in four fresh Mage-OS installations, covering Cypress and Playwright on Luma and Hyvä CSP. Each case uploads its validated HTML coverage report and test summary. The case fails when a journey fails or either targeted storefront controller is missing from the PHP report. The reported coverage describes which lines the journeys exercised.
+For pull requests targeting `main`, the [demo preview workflow](../.github/workflows/demo-reports.yml) runs both sample journeys in four fresh Mage-OS installations, covering Cypress and Playwright on Luma and Hyvä CSP. The `run-ci` label controls qualification independently. Each demo case uploads its validated HTML coverage report and test summary. The case fails when a journey fails or either targeted storefront controller is missing from the PHP report. The reported coverage describes which lines the journeys exercised.
 
 On updates to `main`, [Publish demo reports](../.github/workflows/demo-publish.yml) builds the merged commit and deploys validated HTML reports to [GitHub Pages](https://magelens.github.io/MageLens/). A successful matrix must provide all four reports from the same attempt. If a browser case fails, the workflow remains failed and publishes the validated reports available from that attempt. Re-run all jobs when retrying so the bundle can include all four cases.
 
