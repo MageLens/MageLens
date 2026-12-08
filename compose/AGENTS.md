@@ -51,7 +51,7 @@ Follow [Prepare browser fixtures](docs/coverage.md#prepare-browser-fixtures) to 
 ./bin/run-coverage
 ```
 
-Before reinstalling an existing environment, read its saved selection in `.runtime/install-profile` and repeat the platform, theme and runner flags. Older profiles containing only a theme and runner use Magento Open Source. Omitting flags selects Magento Open Source/Luma/Cypress. The installer keeps the saved PHP series unless you pass `--php 8.4` or `--php 8.5`. Older profiles use PHP 8.4. Coverage and service commands automatically use the saved selection.
+Before reinstalling an existing environment, read its saved selection in `.runtime/install-profile` and repeat the platform, theme and runner flags. Older profiles containing only a theme and runner use Magento Open Source. Omitting flags selects Magento Open Source/Luma/Cypress. The installer keeps the saved PHP series unless you pass `--php 8.4` or `--php 8.5`. For older profiles, MageLens checks the installed container and saved build inputs, with PHP 8.4 as the fallback. Coverage and service commands automatically use the saved selection.
 
 Legacy non-CSP Hyvä is unsupported. `--nocsp` and saved `hyva-legacy` profiles fail before changes. Back up the application and database, then migrate customizations to CSP in a separate checkout with the same platform and a different Docker project, domain and ports. Keep the old profile and data unchanged; manage that installation with the previous MageLens release.
 

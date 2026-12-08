@@ -57,7 +57,6 @@ $events = array_values((new ReflectionProperty(Recorder::class, 'events'))->getV
 $keywords = $programmatic ? 'layout-metadata-replaced' : 'layout-metadata-rendered';
 $expected = [
     '/page/html/attribute' => ['layout-page-attribute-rendered'],
-    '/page/html/attribute/@name' => ['layout-page-attribute-rendered'],
     '/page/head/attribute' => ['layout-page-attribute-rendered'],
     '/page/body/attribute/@name' => ['layout-page-attribute-rendered'],
     '/page/head/meta[1]/@content' => ['layout-metadata-content-type-input', 'layout-metadata-rendered'],

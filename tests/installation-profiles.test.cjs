@@ -67,7 +67,7 @@ test('unknown runners are rejected before modifying the installation', () => {
 function profileWorkspace(t, profile) {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-platform-'));
     t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
-    for (const file of ['bin/common', 'bin/dependencies', 'bin/install', 'bin/run-coverage', 'bin/application-compose', 'install.sh', 'dependencies.yaml']) {
+    for (const file of ['bin/common', 'bin/compose-project', 'bin/dependencies', 'bin/install', 'bin/run-coverage', 'bin/application-compose', 'install.sh', 'dependencies.yaml']) {
         fs.mkdirSync(path.dirname(path.join(directory, file)), {recursive: true});
         fs.copyFileSync(projectFile(file), path.join(directory, file));
     }
@@ -151,6 +151,53 @@ for (const profile of ['luma cypress unknown', 'luma cypress mageos 8.6', 'luma 
         const result = spawnSync('bash', [path.join(directory, 'bin/common')], {encoding: 'utf8'});
         assert.equal(result.status, 1);
         assert.match(result.stderr, /Invalid .runtime\/install-profile/);
+    });
+}
+
+for (const [description, containerVersion, imageVersion, sourceVersion, savedSeries, expected] of [
+    ['installed PHP 8.5 container takes precedence', '8.5.13', '8.4.28', '8.4.28', '', '8.5'],
+    ['saved PHP image identifies a removed container', '', '8.5.13', '8.4.28', '', '8.5'],
+    ['source recipe identifies PHP with Docker offline and a runner image selected', null, '', '8.5.13', '', '8.5'],
+    ['existing PHP 8.4 survives the new default', '8.4.28', '', '8.5.13', '', '8.4'],
+    ['four-field profile takes precedence over installation artifacts', '8.5.13', '', '8.5.13', '8.4', '8.4']
+]) {
+    test(description, t => {
+        const profile = ['luma', 'cypress', 'magento', savedSeries].filter(Boolean).join(' ');
+        const directory = profileWorkspace(t, profile);
+        const digest = 'ghcr.io/magelens/php@sha256:' + 'a'.repeat(64);
+        fs.writeFileSync(path.join(directory, '.env'), 'COMPOSE_PROJECT_NAME=existing-shop\n');
+        fs.writeFileSync(path.join(directory, '.runtime/compose-project-name'), 'existing-shop\n');
+        fs.writeFileSync(path.join(directory, '.runtime/compose.images.yaml'), imageVersion
+            ? `services:\n  phpfpm:\n    build:\n      args:\n        PHP_IMAGE: ${digest}\n`
+            : 'services:\n  runner:\n    image: ghcr.io/magelens/cypress@sha256:example\n');
+        fs.writeFileSync(path.join(directory, '.runtime/php-base.Dockerfile'),
+            `FROM php:${sourceVersion}-fpm-bookworm@sha256:${'b'.repeat(64)} AS base\n`);
+        fs.mkdirSync(path.join(directory, 'commands'));
+        fs.writeFileSync(path.join(directory, 'commands/docker'), `#!/bin/bash
+printf '%s\\n' "$*" >> docker-calls
+case "$1 $2" in
+    'ps -a') [ "$CONTAINER_VERSION" != offline ] || exit 1
+        [[ " $* " == *" label=com.docker.compose.project=existing-shop "* ]] &&
+        [[ " $* " == *" label=com.docker.compose.project.working_dir=$(pwd -P) "* ]] &&
+        [[ " $* " == *" label=com.docker.compose.service=phpfpm "* ]] &&
+        [[ " $* " == *" label=com.docker.compose.oneoff=False "* ]] || exit 1
+        echo 0123456789ab ;;
+    'container inspect') [ "$5" = 0123456789ab ] || exit 1
+        if [ -n "$CONTAINER_VERSION" ]; then echo "PHP_VERSION=$CONTAINER_VERSION"; fi ;;
+    'image inspect') [ "$5" = "$IMAGE_REF" ] && [ -n "$IMAGE_VERSION" ] || exit 1
+        echo "PHP_VERSION=$IMAGE_VERSION" ;;
+    *) exit 99 ;;
+esac
+`, {mode: 0o755});
+        const result = spawnSync('bash', ['-c', 'source bin/common; printf "%s\\n" "$MAGELENS_PHP_SERIES"'], {
+            cwd: directory, encoding: 'utf8',
+            env: {...process.env, PATH: `${directory}/commands:${process.env.PATH}`, COMPOSE_PROJECT_NAME: 'other-shop',
+                CONTAINER_VERSION: containerVersion ?? 'offline', IMAGE_REF: digest, IMAGE_VERSION: imageVersion}
+        });
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.stdout.trim(), expected);
+        assert.equal(fs.readFileSync(path.join(directory, '.runtime/install-profile'), 'utf8'), profile + '\n');
+        assert.equal(fs.existsSync(path.join(directory, 'docker-calls')), !savedSeries);
     });
 }
 

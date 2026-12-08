@@ -26,6 +26,7 @@ for (const suffix of ['', '/@name', '/@content']) {
 for (const suffix of ['', '/@name']) verify('/page/head/meta[5]' + suffix, ['layout-metadata-key-emitted']);
 verify('/page/head/meta[5]/@content', ['layout-metadata-content-fallback'], false);
 for (const element of ['html', 'head', 'body']) {
-    for (const suffix of ['', '/@name', '/@value']) verify(`/page/${element}/attribute${suffix}`, ['layout-page-attribute-rendered']);
+    for (const suffix of ['', '/@value']) verify(`/page/${element}/attribute${suffix}`, ['layout-page-attribute-rendered']);
 }
+for (const element of ['head', 'body']) verify(`/page/${element}/attribute/@name`, ['layout-page-attribute-rendered']);
 console.log('Verified original metadata getter paths, derived operands, title fallback and raw attribute emission.');

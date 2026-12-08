@@ -28,7 +28,7 @@ const normalizeLineEndings = source => source.replace(windowsLineEndingPattern, 
 function inputs(root, kind) {
     if (!kinds.includes(kind)) throw new Error('Unknown image kind');
     const files = ['dependencies.yaml', '.dockerignore', 'bin/image-inputs.cjs'];
-    if (packageFor(kind) === 'php') files.push('bin/dependencies', 'bin/build-php-image', ...['Dockerfile', 'composer.json', 'composer.lock', 'coverage.ini', 'collect.php', 'collection.php', 'configure-user.sh'].map(file => `docker/php/${file}`));
+    if (packageFor(kind) === 'php') files.push('bin/dependencies', 'bin/build-php-image', ...['Dockerfile', 'composer.json', 'composer.lock', 'coverage.ini', 'collect.php', 'php-layout-compatibility.php', 'collection.php', 'configure-user.sh'].map(file => `docker/php/${file}`));
     else {
         const visit = directory => {
             for (const entry of fs.readdirSync(path.join(root, directory), {withFileTypes: true})) {
