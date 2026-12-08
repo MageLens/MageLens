@@ -86,6 +86,21 @@ try {
 checkXml(Xml::scalarTreeSignature(['value' => ['false' => false, 'null' => null]]) !== null,
     'Runtime signatures preserve nested scalar types');
 require_once (require __DIR__ . '/project-root.php') . '/docker/php/xml-layout.php';
+$layout = (new ReflectionClass(\MageLens\XmlCoverage\LayoutCoverage::class))->newInstanceWithoutConstructor();
+$unnamedNode = new class {
+    public function getAttribute(string $name): ?string { return null; }
+};
+$schedule = new class {
+    public function getStructureElementData(string $name, array $default): array
+    {
+        checkXml($name === '', 'An unnamed layout element uses Magento’s empty schedule key');
+        return ['arguments' => ['retained' => true]];
+    }
+};
+(new ReflectionMethod($layout, 'beginArgumentSchedule'))->invoke($layout, null, [$schedule, $unnamedNode],
+    \Magento\Framework\View\Layout\Reader\Block::class);
+checkXml((new ReflectionProperty($layout, 'argumentSchedules'))->getValue($layout) === [['retained' => true]],
+    'The block reader retains the scheduled arguments for an unnamed element');
 $fingerprint = new ReflectionMethod(\MageLens\XmlCoverage\LayoutCoverage::class, 'valueFingerprint');
 $matches = new ReflectionMethod(\MageLens\XmlCoverage\LayoutCoverage::class, 'matchesFingerprint');
 $objectIdentity = $fingerprint->invoke(null, $unsafe);

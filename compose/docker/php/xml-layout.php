@@ -1116,7 +1116,8 @@ final class LayoutCoverage
     private function beginArgumentSchedule($reader, array $params, string $class): void
     {
         if ($class !== BlockReader::class) return;
-        $data = $params[0]->getStructureElementData($params[1]->getAttribute('name'), []);
+        $name = $params[1]->getAttribute('name') ?? '';
+        $data = $params[0]->getStructureElementData($name, []);
         $this->argumentSchedules[] = array_fill_keys(array_keys($data['arguments'] ?? []), true);
     }
 
