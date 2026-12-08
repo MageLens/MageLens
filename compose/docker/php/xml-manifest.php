@@ -78,6 +78,8 @@ function xmlManifestUnchanged(array $start, array $now): bool
             if (in_array($code, $knownCodes, true)) continue;
             $addedScopeIds["$scope/$id"] = true;
             $addedScopeCodes["$scope/$code"] = true;
+            // The platform fallback also keys a scope's values by its numeric ID.
+            $addedScopeCodes["$scope/$id"] = true;
         }
     }
     foreach ($before['theme'] + $after['theme'] as $scope => $unused) {

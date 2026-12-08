@@ -181,8 +181,8 @@ $start = ['id' => 'start', 'run' => 'test', 'scopes' => ['default' => ['' => '']
         'values' => ['websites/1' => 'existing-override']]];
 $added = array_replace_recursive($start, ['id' => 'now', 'scopes' => ['stores' => ['2' => 'added'], 'websites' => ['2' => 'new_website']],
     'storeWebsites' => ['2' => '2'],
-    'scopeCodes' => ['stores' => ['added' => true]], 'origins' => ["stores/added/$path" => 'default-id'],
-    'valueHashes' => ["stores/added/$path" => 'added-hash'],
+    'scopeCodes' => ['stores' => ['added' => true]], 'origins' => ["stores/added/$path" => 'default-id', "stores/2/$path" => 'default-id'],
+    'valueHashes' => ["stores/added/$path" => 'added-hash', "stores/2/$path" => 'added-hash'],
     'configuration' => ['scopes' => ['store' => ['2' => 'added-row'], 'store_website' => ['2' => 'added-website']],
         'values' => ['stores/2' => 'added-store-override', 'websites/2' => 'added-website-override'],
         'theme' => ['stores/2' => 'added-store-theme'],
