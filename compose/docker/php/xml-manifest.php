@@ -24,9 +24,11 @@ function xmlFingerprintParts($om, array $files): array
     $rows = $db->fetchAll($db->select()->from($resource->getTableName('core_config_data'))->order('config_id'));
     $theme = $values = [];
     foreach ($rows as $row) {
-        if (Xml::configurationAffects($themePaths, $row['path'])) $theme[$row['scope'] . '/' . $row['scope_id']][$row['path']] = $row['value'];
-        elseif (Xml::configurationAffects($paths, $row['path'])) $values[] = $row;
+        $scope = $row['scope'] . '/' . $row['scope_id'];
+        if (Xml::configurationAffects($themePaths, $row['path'])) $theme[$scope][$row['path']] = $row['value'];
+        elseif (Xml::configurationAffects($paths, $row['path'])) $values[$scope][] = $row;
     }
+    ksort($values);
     $scopes = [];
     foreach (['store' => 'store_id', 'store_website' => 'website_id'] as $table => $id) {
         $scopes[$table] = [];
@@ -44,7 +46,7 @@ function xmlFingerprintParts($om, array $files): array
         // Theme selection rows per scope, so that a scope added during collection can have its own.
         'theme' => array_map(static function (array $rows): string { ksort($rows); return hash('sha256', json_encode($rows, JSON_THROW_ON_ERROR)); }, $theme),
         'scopes' => $scopes,
-        'values' => hash('sha256', json_encode($values, JSON_THROW_ON_ERROR)),
+        'values' => array_map(static fn(array $rows): string => hash('sha256', json_encode($rows, JSON_THROW_ON_ERROR)), $values),
     ];
 }
 
@@ -53,35 +55,50 @@ function xmlFingerprint($om, array $files): string
     return hash('sha256', json_encode(xmlFingerprintParts($om, $files), JSON_THROW_ON_ERROR));
 }
 
-// Whether the manifest prepared after collection still describes the run.
-// Tests may add stores and websites and change stored configuration values:
-// the recorder checks every read against the run-start values and records
-// such reads as unmeasured. Any other change fails, including a change to the
-// deployment, the theme selection or a store or website that existed at the start.
+// The recorder cannot distinguish an XML value from an equal database override
+// in a scope it knew at run start. Only newly added scopes can change provenance.
 function xmlManifestUnchanged(array $start, array $now): bool
 {
     $before = $start['configuration']; $after = $now['configuration'];
-    foreach ($before['scopes'] as $table => $rows) {
-        if (array_intersect_key($after['scopes'][$table] ?? [], $rows) !== $rows) return false;
-    }
+    $startScopes = ['default/0' => true];
+    $addedScopeIds = $addedScopeCodes = [];
     // The theme selection of scopes that existed at the start must not change. An
     // active store, added or not, may use only themes that were prepared for the run.
-    $startScopes = ['default/0' => true];
     foreach (['store_website' => 'websites', 'store' => 'stores'] as $table => $scope) {
-        foreach ($before['scopes'][$table] as $id => $unused) $startScopes["$scope/$id"] = true;
+        $rows = $before['scopes'][$table];
+        if (array_intersect_key($after['scopes'][$table] ?? [], $rows) !== $rows) return false;
+        foreach ($rows as $id => $unused) $startScopes["$scope/$id"] = true;
+
+        $knownCodes = array_map('strtolower', array_merge(
+            array_values($start['scopes'][$scope] ?? []),
+            array_keys($start['scopeCodes'][$scope] ?? []),
+        ));
+        foreach (array_diff_key($now['scopes'][$scope] ?? [], $rows) as $id => $code) {
+            $code = strtolower($code);
+            if (in_array($code, $knownCodes, true)) continue;
+            $addedScopeIds["$scope/$id"] = true;
+            $addedScopeCodes["$scope/$code"] = true;
+        }
     }
     foreach ($before['theme'] + $after['theme'] as $scope => $unused) {
         if (isset($startScopes[$scope]) && ($before['theme'][$scope] ?? null) !== ($after['theme'][$scope] ?? null)) return false;
     }
     return $before['deployment'] === $after['deployment'] && !array_diff($after['themes'], $before['themes'])
-        && xmlManifestWithoutStoredData($start) === xmlManifestWithoutStoredData($now);
+        && array_diff_key($before['values'], $addedScopeIds) === array_diff_key($after['values'], $addedScopeIds)
+        && xmlManifestWithoutAddedScopes($start, $addedScopeCodes) === xmlManifestWithoutAddedScopes($now, $addedScopeCodes);
 }
 
-function xmlManifestWithoutStoredData(array $manifest): array
+function xmlManifestWithoutAddedScopes(array $manifest, array $addedScopeCodes): array
 {
-    unset($manifest['id'], $manifest['configuration'], $manifest['scopes'], $manifest['scopeCodes'], $manifest['storeWebsites'],
-        $manifest['origins'], $manifest['valueHashes']);
-    // Which config declarations are effective follows from the stored values.
+    unset($manifest['id'], $manifest['configuration'], $manifest['scopes'], $manifest['scopeCodes'], $manifest['storeWebsites']);
+    $keep = static function (string $key) use ($addedScopeCodes): bool {
+        [$type, $code] = explode('/', $key, 3);
+        return !isset($addedScopeCodes[$type . '/' . strtolower($code)]);
+    };
+    foreach (['origins', 'valueHashes'] as $field) {
+        $manifest[$field] = array_filter($manifest[$field], $keep, ARRAY_FILTER_USE_KEY);
+    }
+    // A declaration can become effective solely because an added scope uses it.
     foreach ($manifest['files'] as &$file) foreach ($file['declarations'] as &$item) {
         if ($item['family'] === 'config') unset($item['effective']);
     }
