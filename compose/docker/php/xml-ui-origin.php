@@ -101,7 +101,7 @@ final class UiOrigin
         if ($class !== Reader::class) return;
         $filename = (new \ReflectionProperty(Reader::class, 'fileName'))->getValue($subject);
         $name = basename($filename, '.xml');
-        $cacheId = $this->cacheReads[array_key_last($this->cacheReads)] ?? null;
+        $cacheId = $this->cacheReads[array_key_last($this->cacheReads) ?? ''] ?? null;
         $active = $filename === "$name.xml" && $cacheId === self::CACHE_ID . $name
             && isset($this->instances[$name]) && $this->admin();
         $this->reads[] = [
@@ -242,7 +242,7 @@ final class UiOrigin
     private function cacheName($subject, $identifier): ?string
     {
         if (!$subject instanceof Config || !is_string($identifier) || !str_starts_with($identifier, self::CACHE_ID)) return null;
-        if (($this->cacheReads[array_key_last($this->cacheReads)] ?? null) !== $identifier) return null;
+        if (($this->cacheReads[array_key_last($this->cacheReads) ?? ''] ?? null) !== $identifier) return null;
         $name = substr($identifier, strlen(self::CACHE_ID));
         return isset($this->instances[$name]) && $this->admin() ? $name : null;
     }

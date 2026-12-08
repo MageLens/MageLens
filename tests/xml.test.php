@@ -61,6 +61,25 @@ $cycle['self'] = &$cycle;
 set_error_handler(static function ($severity, $message): never { throw new RuntimeException($message); });
 try {
     checkXml(Xml::scalarTreeSignature($cycle) === null, 'Recursive runtime data has no scalar signature');
+    $routing = new RoutingRuntime(['routes' => [], 'webapi' => ['GET' => []]]);
+    $requestOutsideRest = new stdClass();
+    foreach ($routing->hooks() as [$class, $method, , $after]) {
+        if ($class === \Magento\Framework\ObjectManagerInterface::class && $method === 'get') {
+            $after($requestOutsideRest, ['service'], new stdClass(), null);
+            $restHookChecked = true;
+        }
+    }
+    checkXml($restHookChecked ?? false, 'Object Manager calls outside REST leave routing evidence untouched');
+    require_once (require __DIR__ . '/project-root.php') . '/docker/php/xml-layout-page-values.php';
+    $pageValues = new \MageLens\XmlCoverage\LayoutPageValuesCoverage(static fn() => null);
+    foreach ($pageValues->hooks() as [$class, $method, $before, $after]) {
+        if ($class !== \Magento\Framework\View\Page\Config::class || $method !== 'getContentType') continue;
+        $before($requestOutsideRest, [], $class, $method);
+        $after($requestOutsideRest, [], 'text/html', null, $class, $method);
+        $metadataHookChecked = true;
+    }
+    checkXml($metadataHookChecked ?? false, 'Metadata calls outside rendering leave evidence untouched');
+    $pageValues->finish();
 } finally {
     restore_error_handler();
 }
@@ -161,8 +180,8 @@ $start = ['id' => 'start', 'run' => 'test', 'scopes' => ['default' => ['' => '']
         'scopes' => ['store' => ['1' => 'store-row'], 'store_website' => ['1' => 'website-row']],
         'values' => ['websites/1' => 'existing-override']]];
 $added = array_replace_recursive($start, ['id' => 'now', 'scopes' => ['stores' => ['2' => 'added'], 'websites' => ['2' => 'new_website']],
-    'scopeCodes' => ['stores' => ['added' => true]], 'origins' => ["stores/added/$path" => 'default-id'],
-    'valueHashes' => ["stores/added/$path" => 'added-hash'],
+    'scopeCodes' => ['stores' => ['added' => true]], 'origins' => ["stores/added/$path" => 'default-id', "stores/2/$path" => 'default-id', "websites/2/$path" => 'default-id'],
+    'valueHashes' => ["stores/added/$path" => 'added-hash', "stores/2/$path" => 'added-hash', "websites/2/$path" => 'new-website-hash'],
     'configuration' => ['scopes' => ['store' => ['2' => 'added-row'], 'store_website' => ['2' => 'added-website']],
         'values' => ['stores/2' => 'added-store-override', 'websites/2' => 'added-website-override'],
         'theme' => ['stores/2' => 'added-store-theme'],
@@ -194,6 +213,11 @@ $previouslyReadable = $start;
 $previouslyReadable['scopeCodes']['stores']['added'] = true;
 checkXml(!xmlManifestUnchanged($previouslyReadable, $added),
     'A new store ID does not exempt stored configuration for a code the recorder could already attribute');
+$recognizedAlias = $start;
+$recognizedAlias['scopeCodes']['stores'][2] = true;
+$recognizedAlias['origins']["stores/2/$path"] = 'old-origin';
+checkXml(!xmlManifestUnchanged($recognizedAlias, $added),
+    'A new numeric ID must not hide a changed XML origin if its alias was readable before collection');
 $layoutDirectory = __DIR__ . '/fixtures/compatibility/module/view/frontend/layout/';
 $originFile = 'app/code/MageLens/Compatibility/view/frontend/layout/coverageprobe_layout_base.xml';
 $layoutSource = file_get_contents($layoutDirectory . basename($originFile));

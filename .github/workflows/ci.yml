@@ -91,24 +91,29 @@ jobs:
             platform: mageos
             theme: luma
             runner: cypress
+            php: '8.4'
           - os: ubuntu-latest
             platform: mageos
             theme: luma
             runner: playwright
+            php: '8.4'
           - os: ubuntu-latest
             platform: mageos
             theme: hyva
             runner: cypress
+            php: '8.5'
           - os: ubuntu-latest
             platform: mageos
             theme: hyva
             runner: playwright
+            php: '8.4'
     uses: ./.github/workflows/e2e-case.yml
     with:
       os: ${{ matrix.os }}
       platform: ${{ matrix.platform }}
       theme: ${{ matrix.theme }}
       runner: ${{ matrix.runner }}
+      php: ${{ matrix.php }}
       sha: ${{ github.sha }}
   magento:
     if: github.event.label.name == 'run-ci'
@@ -117,8 +122,19 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        theme: [luma, hyva]
-        runner: [cypress, playwright]
+        include:
+          - theme: luma
+            runner: cypress
+            php: '8.4'
+          - theme: luma
+            runner: playwright
+            php: '8.5'
+          - theme: hyva
+            runner: cypress
+            php: '8.4'
+          - theme: hyva
+            runner: playwright
+            php: '8.4'
     uses: ./.github/workflows/e2e-case.yml
     secrets:
       COMPOSER_AUTH: ${{ vars.COMPOSER_AUTH }}
@@ -127,6 +143,7 @@ jobs:
       platform: magento
       theme: ${{ matrix.theme }}
       runner: ${{ matrix.runner }}
+      php: ${{ matrix.php }}
       sha: ${{ github.sha }}
   images:
     if: github.event.label.name == 'run-ci'
@@ -146,7 +163,7 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - run: bash tests/ci/prepare-disk.sh
-      - name: Build and validate all three native images without publishing
+      - name: Build and validate both PHP variants and both browser runner images without publishing
         run: bash tests/release/build-images.sh test
   gate:
     name: Required CI gate

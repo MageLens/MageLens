@@ -63,6 +63,8 @@ To install a specific release, prefix the command with `MAGELENS_VERSION=v1.8.2`
 
 If you have already cloned or downloaded MageLens, run `./install.sh` from its project directory. When upgrading an existing installation, repeat its platform, theme and runner flags to install the PHP extension required for XML coverage.
 
+New installations use PHP 8.5 by default. Add `--php 8.4` to select PHP 8.4. Reinstalling keeps the saved PHP version, including PHP 8.4 for older profiles. Use `--php 8.5` to switch an existing installation. PHP 8.6 is planned.
+
 Installation pulls compatible, digest-pinned Cypress or Playwright and PHP/PCOV images from GHCR when the checkout matches a published release. PHP applies a small local UID/GID layer. Use `./install.sh --build-from-source` (with your platform, theme and runner flags) to build everything locally. Unpublished or modified image inputs and unsupported architectures fall back to source builds; registry or provenance failures stop installation. Linux amd64 and arm64 images are published, including native images for Apple Silicon. GHCR retains prebuilt images for at least three years (1,096 days) after a MageLens release is published. The latest release, the five most recently published releases and pinned releases keep their images beyond that window. Checkouts without published images or with modified inputs build from source. Application packages, credentials and databases remain local. Custom npm dependencies are installed when the project lock differs from the bundled dependencies.
 
 The command above installs Magento Open Source with Luma and Cypress. Add `--mageos` to install Mage-OS instead. On Linux and Apple Silicon macOS, both platforms are tested with every storefront and browser runner combination:
@@ -162,7 +164,7 @@ Read the [coverage guide](compose/docs/coverage.md) for collector configuration,
 
 ## Magento environment
 
-MageLens extends the Compose services from the selected [Mark Shust Docker Magento](https://github.com/markshust/docker-magento) release with local mounts and coverage tooling. That release selects the PHP build recipe, nginx, MariaDB, OpenSearch, and the cache service. PHP is built on the official base selected by `PHP_IMAGE`. A separate image supplies the selected runner and its live desktop.
+MageLens extends the Compose services from the selected [Mark Shust Docker Magento](https://github.com/markshust/docker-magento) release with local mounts and coverage tooling. That release selects the PHP build recipe, nginx, MariaDB, OpenSearch, and the cache service. PHP is built from the official base for the selected PHP series. A separate image supplies the selected runner and its live desktop.
 
 The selected platform is installed through Composer. Its modules, framework, and themes live in `src/vendor/magento/` for Magento Open Source or `src/vendor/mage-os/` for Mage-OS; client modules live in `src/app/code/`. Both run in developer mode, generating code and static assets on demand, with page and block caches disabled for coverage collection.
 
@@ -185,7 +187,7 @@ This is the single place to choose the main dependency versions:
 | Magento Open Source | `MAGENTO_VERSION` |
 | Mage-OS | `MAGEOS_VERSION` |
 | Mark Shust Docker Magento PHP recipe and service images | `MARKSHUST_DOCKER_MAGENTO_VERSION` |
-| Official PHP base image | `PHP_IMAGE` |
+| Official PHP 8.5 and 8.4 base images | `PHP_IMAGE`, `PHP_IMAGE_84` |
 | Composer in the PHP image | `COMPOSER_VERSION` |
 | [PCOV fork](https://github.com/MageLens/PCOV) / PIE installer | `PCOV_VERSION` / `PIE_VERSION` |
 | OpenTelemetry PHP extension for XML runtime hooks | `OPENTELEMETRY_VERSION` / `OPENTELEMETRY_SHA256` |
@@ -201,7 +203,7 @@ This is the single place to choose the main dependency versions:
 | Cypress runner's Node and browser system dependencies | `RUNNER_IMAGE` |
 | Playwright runner’s Node base image | `PLAYWRIGHT_RUNNER_IMAGE` |
 
-Use exact release versions and keep values quoted. `RUNNER_IMAGE` is an image with a version tag. `PHP_IMAGE` uses `php:X.Y.Z-fpm-bookworm`, optionally pinned with `@sha256:<digest>`. Choose a PHP version supported by both the selected Mark Shust release and your platform. The defaults pair Magento Open Source 2.4.9 and Mage-OS 4.0.0, which share the same Magento foundation.
+Use exact release versions and keep values quoted. `RUNNER_IMAGE` is an image with a version tag. PHP images use `php:X.Y.Z-fpm-bookworm`, optionally pinned with `@sha256:<digest>`. Choose a PHP version supported by both the selected Mark Shust release and your platform. The defaults pair Magento Open Source 2.4.9 and Mage-OS 4.0.0, which share the same Magento foundation.
 
 The PHP image uses PIE 1.5.5 to install PCOV 2.1.3, including the [PIE installer security fix](https://github.com/php/pie/security/advisories/GHSA-4538-pqqf-mv67). After updating MageLens, rerun the installer with your existing platform, theme and runner flags to rebuild the PHP image.
 

@@ -21,12 +21,20 @@ export MAGELENS_IMAGE_PLATFORM="linux/$architecture"
 output="$ROOT/.runtime/release-images/$architecture"
 mkdir -p "$output" coverage
 version=$(node -p 'require("./package.json").version')
-for kind in php runner-cypress runner-playwright; do
+image_kinds=$(node -p 'require("./bin/image-inputs.cjs").kinds.join(" ")')
+[[ $# -lt 2 ]] || { [[ "$mode" == test && " $image_kinds " == *" $2 "* ]] || fail 'Choose a known image kind in test mode.'; image_kinds=$2; }
+if [[ " $image_kinds " == *' php '* || " $image_kinds " == *' php-8.5 '* ]]; then
+    [[ -d .runtime/docker-magento/.git ]] || git clone --depth 1 --branch "$MARKSHUST_DOCKER_MAGENTO_VERSION" https://github.com/markshust/docker-magento.git .runtime/docker-magento
+    [[ "$(git -C .runtime/docker-magento describe --tags --exact-match HEAD)" == "$MARKSHUST_DOCKER_MAGENTO_VERSION" ]] || fail 'Use the pinned Mark Shust checkout.'
+fi
+for kind in $image_kinds; do
     image="magelens-release-$kind:build"
-    if [[ "$kind" == php ]]; then
+    if [[ "$kind" == php || "$kind" == php-8.5 ]]; then
         fingerprint=$(node bin/image-inputs.cjs inputs "$kind")
-        git clone --depth 1 --branch "$MARKSHUST_DOCKER_MAGENTO_VERSION" https://github.com/markshust/docker-magento.git .runtime/docker-magento
-        "$ROOT/bin/build-php-image"
+        series=8.4
+        [[ "$kind" != php-8.5 ]] || series=8.5
+        select_php "$series"
+        "$ROOT/bin/build-php-image" "$series"
         docker build --target portable --file docker/php/Dockerfile --tag "$image" \
             --label "org.magelens.inputs=$fingerprint" --label "org.opencontainers.image.source=$release_source" \
             --build-arg "PHP_IMAGE=$APPLICATION_PHP_IMAGE" --build-arg "EXPECTED_PHP_VERSION=$PHP_VERSION" \
@@ -56,7 +64,10 @@ for kind in php runner-cypress runner-playwright; do
     # Push directly: Docker/OCI archives never enter Actions artifact storage.
     # A retry must not move the tag off the currently published digest. GHCR
     # requires a tagged version to remain when deleting a failed candidate.
-    reference="$release_registry/$kind:$version-linux-$architecture-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+    package=$(node -p 'require("./bin/image-inputs.cjs").packageFor(process.argv[1])' "$kind")
+    tag="$version-linux-$architecture-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+    [[ "$kind" == "$package" ]] || tag="$tag-$kind"
+    reference="$release_registry/$package:$tag"
     # Docker v2 schema 2 keeps HEALTHCHECK; the OCI image config has no field for it.
     skopeo copy --format v2s2 --digestfile "$output/$kind.digest" "docker-daemon:$image" "docker://$reference"
     digest=$(cat "$output/$kind.digest")
@@ -70,8 +81,9 @@ for kind in php runner-cypress runner-playwright; do
     node "$TESTS_ROOT/release/images.cjs" record "$kind" "$fingerprint" "$digest" "$output/$kind.json"
 done
 [[ "$mode" == publish ]] || exit 0
-for kind in php runner-cypress runner-playwright; do
+for kind in $image_kinds; do
+    package=$(node -p 'require("./bin/image-inputs.cjs").packageFor(process.argv[1])' "$kind")
     digest=$(cat "$output/$kind.digest")
-    skopeo inspect --no-creds "docker://$release_registry/$kind@$digest" >/dev/null || \
+    skopeo inspect --no-creds "docker://$release_registry/$package@$digest" >/dev/null || \
         fail 'Anonymous image pull failed. For the first image release, set all three MageLens GHCR packages to Public in package settings, then rerun the publisher.'
 done

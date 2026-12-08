@@ -528,7 +528,7 @@ final class LayoutStructureCoverage
 
     private function uiGroup($structure, array $params, $result, ?\Throwable $error, string $class): void
     {
-        $frame = $this->generating[array_key_last($this->generating)] ?? null;
+        $frame = $this->generating[array_key_last($this->generating) ?? ''] ?? null;
         if ($error || $class !== DataStructure::class || !$frame || $frame['structure'] !== $structure) return;
         $caller = self::caller($structure, 'addToParentGroup');
         if (($caller['class'] ?? null) !== UiGenerator::class || ($caller['function'] ?? null) !== 'generateComponent') return;
@@ -542,7 +542,7 @@ final class LayoutStructureCoverage
     {
         if ($error || $class !== UiGenerator::class || !$wrapper instanceof UiWrapper) return;
         [$structure, $name] = $params;
-        $frame = $this->generating[array_key_last($this->generating)] ?? null;
+        $frame = $this->generating[array_key_last($this->generating) ?? ''] ?? null;
         if (!$frame || $frame['structure'] !== $structure || $wrapper->getNameInLayout() !== $name) return;
         $origin = $frame['state'][$name]['ui'] ?? null;
         if ($origin) {
@@ -561,7 +561,7 @@ final class LayoutStructureCoverage
     private function createContainer($generator, array $params, $result, ?\Throwable $error, string $class): void
     {
         if ($error || $class !== ContainerGenerator::class) return;
-        $frame = $this->generating[array_key_last($this->generating)] ?? null;
+        $frame = $this->generating[array_key_last($this->generating) ?? ''] ?? null;
         [$structure, $name] = $params;
         if (!$frame || $frame['structure'] !== $structure || !$structure->hasElement($name)) return;
         $entry = $frame['state'][$name] ?? [];
@@ -576,7 +576,7 @@ final class LayoutStructureCoverage
         $state = $this->structures[$structure] ?? [];
         $previous = $state[$name][$attribute] ?? null;
         unset($state[$name][$attribute]);
-        $frame = $this->generating[array_key_last($this->generating)] ?? null;
+        $frame = $this->generating[array_key_last($this->generating) ?? ''] ?? null;
         $caller = self::caller($structure, 'setAttribute');
         if ($frame && $frame['structure'] === $structure
             && in_array([$caller['class'] ?? '', $caller['function'] ?? ''],

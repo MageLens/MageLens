@@ -164,6 +164,7 @@ final class RoutingRuntime
             [InputParamsResolver::class, 'getRoute', null,
                 function ($resolver, array $params, $result, ?\Throwable $error): void {
                     $index = array_key_last($this->rest);
+                    if ($index === null) return;
                     $processor = array_key_last($this->rest[$index]['processors'] ?? []);
                     if ($processor === null || $error || !$result instanceof RestRoute) return;
                     if (self::calledBy('getRoute', SynchronousRequestProcessor::class, 'process')) {
@@ -173,6 +174,7 @@ final class RoutingRuntime
             [RestRoute::class, 'getServiceMethod', null,
                 function ($route, array $params, $result, ?\Throwable $error): void {
                     $index = array_key_last($this->rest);
+                    if ($index === null) return;
                     $processor = array_key_last($this->rest[$index]['processors'] ?? []);
                     if ($processor === null || $error || !self::calledBy('getServiceMethod', SynchronousRequestProcessor::class, 'process')) return;
                     $selected = $this->rest[$index]['processors'][$processor]['selected'];
@@ -184,6 +186,7 @@ final class RoutingRuntime
             [ObjectManagerInterface::class, 'get', null,
                 function ($manager, array $params, $result, ?\Throwable $error): void {
                     $index = array_key_last($this->rest);
+                    if ($index === null) return;
                     $processor = array_key_last($this->rest[$index]['processors'] ?? []);
                     if ($processor === null || $error || !is_object($result)) return;
                     $selected = $this->rest[$index]['processors'][$processor]['selected'];
@@ -397,6 +400,7 @@ final class RoutingRuntime
     private function restHandler($subject, string $class, string $method, ?\Throwable $error, string $file, int $line): void
     {
         $index = array_key_last($this->rest);
+        if ($index === null) return;
         $processor = array_key_last($this->rest[$index]['processors'] ?? []);
         if ($processor === null) return;
         $frame =& $this->rest[$index]['processors'][$processor];

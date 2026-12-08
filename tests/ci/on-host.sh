@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-FileCopyrightText: Private Entrepreneur Vitalii Boiko
+# Copyright (c)  MageLens
 # SPDX-License-Identifier: Elastic-2.0
 # License: see LICENSE in the repository root.
 
@@ -26,6 +26,7 @@ wsl.exe --distribution Ubuntu-24.04 --user magelens --exec env \
     GITHUB_ACTIONS="${GITHUB_ACTIONS:-}" GITHUB_EVENT_NAME="${GITHUB_EVENT_NAME:-}" \
     GITHUB_STEP_SUMMARY="$summary" MAGELENS_CI_HOST_PATH="$host_workspace" \
     MAGELENS_E2E_PLATFORM="$MAGELENS_E2E_PLATFORM" MAGELENS_E2E_THEME="$MAGELENS_E2E_THEME" MAGELENS_E2E_RUNNER="$MAGELENS_E2E_RUNNER" \
+    MAGELENS_E2E_PHP="${MAGELENS_E2E_PHP:-}" \
     MAGELENS_E2E_RESULT_FILE=/tmp/magelens-ci/magelens-result \
     MAGELENS_E2E_RESOURCE_FILE=/tmp/magelens-ci/magelens-resource \
     bash -c 'mkdir -p "$MAGELENS_TEST_TMPDIR"; cd /home/magelens/project; exec "$@"' bash "$@" || result=$?

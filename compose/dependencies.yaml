@@ -11,8 +11,9 @@ MAGENTO_VERSION: "2.4.9"
 MAGEOS_VERSION: "4.0.0"
 # Selects Mark Shust's PHP build recipe and nginx, database, cache, and search images.
 MARKSHUST_DOCKER_MAGENTO_VERSION: "53.2.0"
-# Official PHP base used to rebuild the selected recipe.
-PHP_IMAGE: "php:8.4.28-fpm-bookworm@sha256:e4b1eec29a5be22428aa93fb43da75a0e39006e403da0c3e93631dde92f067df"
+# Official PHP bases used to rebuild the selected recipe.
+PHP_IMAGE: "php:8.5.13-fpm-bookworm@sha256:b339335d5afbf13a15433bfb93fc3030942c7f922b512fe4dd2341854c825daa"
+PHP_IMAGE_84: "php:8.4.28-fpm-bookworm@sha256:e4b1eec29a5be22428aa93fb43da75a0e39006e403da0c3e93631dde92f067df"
 COMPOSER_VERSION: "2.11.3"
 PCOV_VERSION: "2.1.4"
 OPENTELEMETRY_VERSION: "1.5.0"

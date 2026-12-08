@@ -61,7 +61,7 @@ function xmlManifestUnchanged(array $start, array $now): bool
 {
     $before = $start['configuration']; $after = $now['configuration'];
     $startScopes = ['default/0' => true];
-    $addedScopeIds = $addedScopeCodes = [];
+    $addedScopeIds = $addedScopeKeys = [];
     // The theme selection of scopes that existed at the start must not change. An
     // active store, added or not, may use only themes that were prepared for the run.
     foreach (['store_website' => 'websites', 'store' => 'stores'] as $table => $scope) {
@@ -77,7 +77,10 @@ function xmlManifestUnchanged(array $start, array $now): bool
             $code = strtolower($code);
             if (in_array($code, $knownCodes, true)) continue;
             $addedScopeIds["$scope/$id"] = true;
-            $addedScopeCodes["$scope/$code"] = true;
+            $addedScopeKeys["$scope/$code"] = true;
+            // Magento also indexes scoped values by the numeric ID. Keep any
+            // alias that already identified a scope when collection started.
+            if (!in_array((string) $id, $knownCodes, true)) $addedScopeKeys["$scope/$id"] = true;
         }
     }
     foreach ($before['theme'] + $after['theme'] as $scope => $unused) {
@@ -85,15 +88,15 @@ function xmlManifestUnchanged(array $start, array $now): bool
     }
     return $before['deployment'] === $after['deployment'] && !array_diff($after['themes'], $before['themes'])
         && array_diff_key($before['values'], $addedScopeIds) === array_diff_key($after['values'], $addedScopeIds)
-        && xmlManifestWithoutAddedScopes($start, $addedScopeCodes) === xmlManifestWithoutAddedScopes($now, $addedScopeCodes);
+        && xmlManifestWithoutAddedScopes($start, $addedScopeKeys) === xmlManifestWithoutAddedScopes($now, $addedScopeKeys);
 }
 
-function xmlManifestWithoutAddedScopes(array $manifest, array $addedScopeCodes): array
+function xmlManifestWithoutAddedScopes(array $manifest, array $addedScopeKeys): array
 {
     unset($manifest['id'], $manifest['configuration'], $manifest['scopes'], $manifest['scopeCodes']);
-    $keep = static function (string $key) use ($addedScopeCodes): bool {
+    $keep = static function (string $key) use ($addedScopeKeys): bool {
         [$type, $code] = explode('/', $key, 3);
-        return !isset($addedScopeCodes[$type . '/' . strtolower($code)]);
+        return !isset($addedScopeKeys[$type . '/' . strtolower($code)]);
     };
     foreach (['origins', 'valueHashes'] as $field) {
         $manifest[$field] = array_filter($manifest[$field], $keep, ARRAY_FILTER_USE_KEY);

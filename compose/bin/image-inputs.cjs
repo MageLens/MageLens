@@ -8,7 +8,10 @@ const {createHash} = require('node:crypto');
 const repository = 'MageLens/MageLens';
 const repositoryUrl = `https://github.com/${repository}`;
 const imageRegistry = `ghcr.io/${repository.split('/')[0].toLowerCase()}`;
-const kinds = ['php', 'runner-cypress', 'runner-playwright'];
+// Keep the legacy manifest fields and package names for older installers.
+const packages = ['php', 'runner-cypress', 'runner-playwright'];
+const kinds = ['php', 'php-8.5', ...packages.slice(1)];
+const packageFor = kind => kind === 'php-8.5' ? 'php' : kind;
 const legacyPlatform = 'linux/amd64';
 const platforms = [legacyPlatform, 'linux/arm64'];
 const manifestFilename = 'images.json';
@@ -25,7 +28,7 @@ const normalizeLineEndings = source => source.replace(windowsLineEndingPattern, 
 function inputs(root, kind) {
     if (!kinds.includes(kind)) throw new Error('Unknown image kind');
     const files = ['dependencies.yaml', '.dockerignore', 'bin/image-inputs.cjs'];
-    if (kind === 'php') files.push('bin/build-php-image', ...['Dockerfile', 'composer.json', 'composer.lock', 'coverage.ini', 'collect.php', 'collection.php', 'configure-user.sh'].map(file => `docker/php/${file}`));
+    if (packageFor(kind) === 'php') files.push('bin/dependencies', 'bin/build-php-image', ...['Dockerfile', 'composer.json', 'composer.lock', 'coverage.ini', 'collect.php', 'collection.php', 'configure-user.sh'].map(file => `docker/php/${file}`));
     else {
         const visit = directory => {
             for (const entry of fs.readdirSync(path.join(root, directory), {withFileTypes: true})) {
@@ -58,6 +61,7 @@ function timestampMillis(timestamp, message = 'Invalid manifest retirement time'
 }
 function validateManifest(manifest) {
     if (!manifest || manifest.schema !== 1 || !releaseVersionPattern.test(manifest.version)
+        || (manifest.phpVariants !== undefined && manifest.phpVariants !== true)
         || (manifest.expired !== undefined && typeof manifest.expired !== 'boolean')
         || (manifest.expirationProtocol !== undefined && (!Number.isSafeInteger(manifest.expirationProtocol) || manifest.expirationProtocol < 1))) throw new Error('Invalid image manifest');
     if (manifest.expiredAt !== undefined || (manifest.expired === true && manifest.expirationProtocol === expirationProtocol)) {
@@ -65,16 +69,17 @@ function validateManifest(manifest) {
     }
     if (manifest.expired === true) return manifest;
     const entries = platformImages(manifest);
-    const expected = manifest.platforms ? platforms : [legacyPlatform];
+    const expected = manifest.phpVariants || manifest.platforms ? platforms : [legacyPlatform];
+    const expectedKinds = manifest.phpVariants ? kinds : packages;
     if (manifest.platform !== legacyPlatform) throw new Error('Invalid image manifest platform');
     if (!entries || Object.keys(entries).sort().join() !== [...expected].sort().join()) throw new Error('Invalid image manifest platforms');
-    for (const platform of expected) for (const kind of kinds) {
+    for (const platform of expected) for (const kind of expectedKinds) {
         const entry = entries[platform]?.[kind];
         if (!entry || !inputHashPattern.test(entry.inputs) || !digestPattern.test(entry.digest)) {
             throw new Error(`Invalid ${platform} ${kind} image provenance`);
         }
     }
-    const legacyImagesMismatch = manifest.platforms && kinds.some(kind => {
+    const legacyImagesMismatch = manifest.platforms && expectedKinds.some(kind => {
         const legacy = manifest.images?.[kind];
         const native = entries[legacyPlatform][kind];
         return legacy?.inputs !== native.inputs || legacy?.digest !== native.digest;
@@ -82,17 +87,20 @@ function validateManifest(manifest) {
     if (legacyImagesMismatch) throw new Error('Invalid legacy image provenance');
     return manifest;
 }
-function select(root, manifest, platform, runner) {
+function select(root, manifest, platform, runner, phpSeries) {
     validateManifest(manifest);
     const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'))).version;
     if (manifest.expired === true) {
         if (manifest.version !== version) throw new Error('Expired image manifest version mismatch');
         return Object.fromEntries(['php', `runner-${runner}`].map(kind => [kind, null]));
     }
-    return Object.fromEntries(['php', `runner-${runner}`].map(kind => {
-        const entry = platformImages(manifest)[platform]?.[kind];
-        return [kind, manifest.version === version && entry?.inputs === inputs(root, kind)
-            ? {...entry, image: `${imageRegistry}/${kind}@${entry.digest}`} : null];
+    const phpKind = phpSeries === '8.4' ? 'php' : 'php-8.5';
+    const entries = platformImages(manifest)[platform];
+    return Object.fromEntries([phpKind, `runner-${runner}`].map(kind => {
+        const imagePackage = packageFor(kind);
+        const entry = kind === 'php-8.5' && !manifest.phpVariants ? undefined : entries?.[kind];
+        return [imagePackage, manifest.version === version && entry?.inputs === inputs(root, kind)
+            ? {...entry, image: `${imageRegistry}/${imagePackage}@${entry.digest}`} : null];
     }));
 }
 async function lookupManifest(root, request, allowMissing) {
@@ -107,17 +115,17 @@ async function lookupManifest(root, request, allowMissing) {
 }
 async function resolve(root, env = process.env, request = fetch) {
     const result = await lookupManifest(root, request, true);
-    return result ? select(root, result.manifest, env.MAGELENS_IMAGE_PLATFORM, env.MAGELENS_RUNNER) : {};
+    return result ? select(root, result.manifest, env.MAGELENS_IMAGE_PLATFORM, env.MAGELENS_RUNNER, env.MAGELENS_PHP_SERIES) : {};
 }
 async function confirmExpiration(root, env = process.env, request = fetch) {
     const {version, manifest} = await lookupManifest(root, request, false);
     if (manifest.version !== version || manifest.expired !== true) {
         throw new Error('Missing release image without confirmed intentional expiration');
     }
-    return select(root, manifest, env.MAGELENS_IMAGE_PLATFORM, env.MAGELENS_RUNNER);
+    return select(root, manifest, env.MAGELENS_IMAGE_PLATFORM, env.MAGELENS_RUNNER, env.MAGELENS_PHP_SERIES);
 }
 module.exports = {
-    inputs, validateManifest, select, resolve, confirmExpiration, kinds, platforms, legacyPlatform, platformImages,
+    inputs, validateManifest, select, resolve, confirmExpiration, kinds, packages, packageFor, platforms, legacyPlatform, platformImages,
     repository, repositoryUrl, imageRegistry, manifestFilename, releaseVersionPattern, releaseTagPattern,
     digestPattern, normalizeLineEndings, expirationProtocol, timestampMillis
 };

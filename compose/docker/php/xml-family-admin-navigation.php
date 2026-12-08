@@ -121,7 +121,7 @@ final class AdminNavigationFamily
         $targets = ['acl' => [], 'menu' => []];
         foreach ($files as $path => &$file) {
             $family = $file['family'];
-            if (!isset($targets[$family])) continue;
+            if ($family === null || !isset($targets[$family])) continue;
             $nativePath = BP . '/' . $path;
             foreach ($file['declarations'] as &$item) {
                 if (!$item['supported']) continue;
@@ -219,7 +219,7 @@ final class AdminNavigationFamily
         $resourceId ??= new \ReflectionProperty(GenericResource::class, 'resourceId');
         $evaluatedResource ??= new \ReflectionProperty(LaminasAcl::class, 'isAllowedResource');
         $resources = $storage->getValue($acl);
-        if ($evaluated && $evaluatedResource->getValue($acl) !== ($resources[array_key_first($ancestry)]['instance'] ?? null)) {
+        if ($evaluated && $evaluatedResource->getValue($acl) !== ($resources[array_key_first($ancestry) ?? '']['instance'] ?? null)) {
             return false;
         }
         foreach ($ancestry as $id => ['parent' => $parent]) {
@@ -330,7 +330,7 @@ final class AdminNavigationFamily
                     }
                 },
                 static function ($subject, array $args, $result, ?\Throwable $error, string $class) use ($observer): void {
-                    $frame = $observer->blocks[array_key_last($observer->blocks)] ?? null;
+                    $frame = $observer->blocks[array_key_last($observer->blocks) ?? ''] ?? null;
                     if ($class !== AbstractBlock::class || $frame === null || $frame['subject'] !== $subject) return;
                     array_pop($observer->blocks);
                     if (!$error && is_string($result) && $result !== '') $observer->menuOutput($frame, $result);

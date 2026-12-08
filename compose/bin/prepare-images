@@ -11,7 +11,7 @@ authorization_error_pattern='unauthorized|denied|forbidden|authentication requir
 resolve_images() {
     docker run --rm --pull never --user "$LOCAL_UID:$LOCAL_GID" \
         --mount "type=bind,source=$ROOT,target=/workspace" --workdir /workspace \
-        --env MAGELENS_RUNNER \
+        --env MAGELENS_RUNNER --env MAGELENS_PHP_SERIES \
         --env "MAGELENS_IMAGE_PLATFORM=$architecture" \
         --entrypoint node "$bootstrap_image" bin/image-inputs.cjs "$1"
 }

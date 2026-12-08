@@ -27,7 +27,7 @@ for (const index of [1, 2]) {
     verify('falsy', `/page/head/meta[${index}]`, 'layout-metadata-empty-suppressed', false, ['name', 'content']);
 }
 verify('falsy', '/page/head/meta[3]', 'layout-metadata-rendered', true, ['name', 'content']);
-verify('falsy', '/page/head/meta[4]', 'layout-metadata-rendered', true, ['content']);
+verify('falsy', '/page/head/meta[4]', 'layout-metadata-rendered', true, ['name', 'content']);
 for (const [element, same] of [['html', 'attribute'], ['head', 'attribute[1]']]) {
     verify('base', `/page/${element}/attribute`, 'layout-page-attribute-removed-before-output', false, ['name', 'value']);
     verify('falsy', `/page/${element}/${same}`, 'layout-page-attribute-removed', true, ['name', 'value']);

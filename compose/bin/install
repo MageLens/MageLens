@@ -9,7 +9,7 @@ build_from_source=0
 demo=0
 requested_domain=''
 requested_project=''
-usage='Usage: ./install.sh [--build-from-source] [--project-name NAME] [--mageos] [--hyva] [--playwright] [--demo] [--container-only] [domain]'
+usage='Usage: ./install.sh [--build-from-source] [--project-name NAME] [--php 8.4|8.5] [--mageos] [--hyva] [--playwright] [--demo] [--container-only] [domain]'
 previous_platform=$MAGELENS_PLATFORM
 export MAGELENS_THEME=luma MAGELENS_RUNNER=cypress MAGELENS_PLATFORM=magento
 while (( $# )); do
@@ -22,6 +22,11 @@ while (( $# )); do
         --project-name=*)
             requested_project=${argument#*=}
             [[ -n "$requested_project" ]] || fail '--project-name requires a name, for example: --project-name client-shop.' ;;
+        --php)
+            [[ $# -gt 1 && -n "$2" && "$2" != -* ]] || fail '--php requires 8.4 or 8.5.'
+            select_php "$2"
+            shift ;;
+        --php=*) select_php "${argument#*=}" ;;
         --container-only) container_only=1 ;;
         --build-from-source) build_from_source=1 ;;
         --demo) demo=1 ;;
@@ -32,6 +37,7 @@ while (( $# )); do
         --help|-h)
             printf '%s\n' "$usage"
             printf 'Default: Magento Open Source, Luma and Cypress. --mageos selects Mage-OS; --hyva selects Hyva CSP; --playwright selects Playwright. Legacy non-CSP Hyva is no longer supported.\n'
+            printf 'PHP: new installations default to 8.5. Use --php 8.4 or --php 8.5 to select a version. Reinstallation keeps the saved PHP version unless you specify one.\n'
             printf 'Demo: --demo installs Magefan Blog and the selected browser sample suite.\n'
             printf 'Images: pull compatible, digest-pinned release images by default; --build-from-source builds locally. Missing compatible release images fall back to source builds.\n'
             printf 'Project name: --project-name NAME > COMPOSE_PROJECT_NAME environment > saved .env > magelens. Saved for all commands; an existing installation cannot change projects. Domain and ports are independent.\n'
@@ -65,7 +71,7 @@ if [[ ! -f .env ]]; then
 fi
 save_compose_project
 rm -f .runtime/installed
-printf '%s %s %s\n' "$MAGELENS_THEME" "$MAGELENS_RUNNER" "$MAGELENS_PLATFORM" > .runtime/install-profile
+printf '%s %s %s %s\n' "$MAGELENS_THEME" "$MAGELENS_RUNNER" "$MAGELENS_PLATFORM" "$MAGELENS_PHP_SERIES" > .runtime/install-profile
 # Retire the old Playwright overlay that disabled the live viewer.
 rm -f .runtime/compose.runner.yaml
 mkdir -p .runtime/template-package

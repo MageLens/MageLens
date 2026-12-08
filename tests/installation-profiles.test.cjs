@@ -76,7 +76,7 @@ function profileWorkspace(t, profile) {
     return directory;
 }
 
-function rejectWithoutChanges(t, profile, command) {
+function rejectWithoutChanges(t, profile, command, error) {
     const directory = profileWorkspace(t, profile);
     const preserved = {
         '.runtime/install-profile': profile + '\n',
@@ -96,9 +96,13 @@ function rejectWithoutChanges(t, profile, command) {
     const result = spawnSync('bash', command, {cwd: directory, encoding: 'utf8',
         env: {...process.env, PATH: `${directory}/commands:${process.env.PATH}`}});
     assert.equal(result.status, 1, result.stderr);
-    assert.match(result.stderr, /Legacy non-CSP Hyva.*no longer supported/);
-    assert.match(result.stderr, /separate checkout using --hyva, the same platform flag/);
-    assert.match(result.stderr, /Keep the existing profile, Docker project and data unchanged/);
+    if (error) {
+        assert.match(result.stderr, error);
+    } else {
+        assert.match(result.stderr, /Legacy non-CSP Hyva.*no longer supported/);
+        assert.match(result.stderr, /separate checkout using --hyva, the same platform flag/);
+        assert.match(result.stderr, /Keep the existing profile, Docker project and data unchanged/);
+    }
     for (const [file, contents] of Object.entries(preserved)) {
         assert.equal(fs.readFileSync(path.join(directory, file), 'utf8'), contents, file);
     }
@@ -125,22 +129,23 @@ for (const platform of ['', ' magento', ' mageos']) {
     }
 }
 
-for (const [profile, platform, versionKey] of [
+for (const [profile, platform, versionKey, phpSeries = '8.4'] of [
     ['hyva playwright', 'magento', 'MAGENTO_VERSION'],
     ['luma cypress magento', 'magento', 'MAGENTO_VERSION'],
-    ['hyva playwright mageos', 'mageos', 'MAGEOS_VERSION']
+    ['hyva playwright mageos', 'mageos', 'MAGEOS_VERSION'],
+    ['hyva playwright mageos 8.5', 'mageos', 'MAGEOS_VERSION', '8.5']
 ]) {
-    test(`saved profile ${profile} selects the platform for subsequent commands`, t => {
+    test(`saved profile ${profile} selects the platform and PHP for subsequent commands`, t => {
         const directory = profileWorkspace(t, profile);
-        const result = spawnSync('bash', ['-c', 'source "$1/bin/common"; printf "%s %s %s\\n" "$MAGELENS_THEME" "$MAGELENS_RUNNER" "$MAGELENS_PLATFORM:$MAGELENS_PLATFORM_VERSION"', 'test', directory],
+        const result = spawnSync('bash', ['-c', 'source "$1/bin/common"; printf "%s %s %s\\n" "$MAGELENS_THEME" "$MAGELENS_RUNNER" "$MAGELENS_PLATFORM:$MAGELENS_PLATFORM_VERSION:$MAGELENS_PHP_SERIES"', 'test', directory],
             {encoding: 'utf8', env: {...process.env, MAGELENS_PLATFORM: 'invalid', MAGELENS_PLATFORM_VERSION: 'stale'}});
         assert.equal(result.status, 0, result.stderr);
         const version = fs.readFileSync(path.join(directory, 'dependencies.yaml'), 'utf8').match(new RegExp(`^${versionKey}: "([^"]+)"`, 'm'))[1];
-        assert.equal(result.stdout.trim(), `${profile.split(' ').slice(0, 2).join(' ')} ${platform}:${version}`);
+        assert.equal(result.stdout.trim(), `${profile.split(' ').slice(0, 2).join(' ')} ${platform}:${version}:${phpSeries}`);
     });
 }
 
-for (const profile of ['luma cypress unknown', 'luma cypress mageos extra']) {
+for (const profile of ['luma cypress unknown', 'luma cypress mageos 8.6', 'luma cypress mageos 8.4 extra']) {
     test(`invalid profile ${profile} fails before invoking Docker`, t => {
         const directory = profileWorkspace(t, profile);
         const result = spawnSync('bash', [path.join(directory, 'bin/common')], {encoding: 'utf8'});
@@ -166,3 +171,11 @@ for (const platform of ['magento', 'mageos']) {
         assert.equal(fs.existsSync(path.join(directory, '.runtime/workflow.lock')), false);
     });
 }
+
+test('both installer entry points reject unsupported and missing PHP values before changes', t => {
+    for (const entry of ['install.sh', 'bin/install']) {
+        for (const args of [['--php', '8.6'], ['--php=8.6'], ['--php'], ['--php', '--mageos']]) {
+            rejectWithoutChanges(t, 'luma cypress magento', [entry, ...args], /choose 8\.4 or 8\.5|requires 8\.4 or 8\.5/i);
+        }
+    }
+});

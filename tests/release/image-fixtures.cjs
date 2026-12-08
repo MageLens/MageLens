@@ -6,7 +6,7 @@ const {projectFile} = require('../project-path.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const {kinds, inputs, platforms, repository, imageRegistry, manifestFilename, expirationProtocol} = require(projectFile('bin/image-inputs.cjs'));
+const {packages: kinds, inputs, platforms, repository, imageRegistry, manifestFilename, expirationProtocol} = require(projectFile('bin/image-inputs.cjs'));
 const digest = letter => 'sha256:' + letter.repeat(64);
 const root = projectFile();
 const now = Date.parse('2026-06-01T00:00:00Z');

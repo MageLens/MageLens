@@ -28,8 +28,8 @@ class Index implements HttpGetActionInterface
             'context_magic', 'engine_magic', 'resolver_redeclared', 'lock_magic', 'lock_shadow'] as $case) {
             $fragment = $this->layouts->create();
             $layout = $fragment->getLayout();
-            if ($instances->contains($layout)) throw new \LogicException('Dependency fixtures require independent native layouts');
-            $instances->attach($layout);
+            if ($instances->offsetExists($layout)) throw new \LogicException('Dependency fixtures require independent native layouts');
+            $instances->offsetSet($layout);
             $fragment->addHandle('coverageprobe_dependencies_' . $case);
             $block = $layout->getBlock('magelens.layout.dependency.' . $case);
             $class = get_class($block);

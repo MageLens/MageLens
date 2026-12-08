@@ -211,20 +211,22 @@ test('dependency YAML overrides stale environment variables and accepts comments
     assert.equal(result.stdout, [...['MAGENTO_VERSION', 'MAGEOS_VERSION', 'MARKSHUST_DOCKER_MAGENTO_VERSION', 'RUNNER_IMAGE', 'PHP_IMAGE'].map(configured), phpVersion].join('\n') + '\n');
 });
 
-test('PHP images require an official exact patch version and accept a pinned digest', t => {
+test('PHP image pins require the selected series, exact patch version and official Bookworm base', t => {
     const file = path.join(workspace(t), 'dependencies.yaml');
-    for (const image of ['php:8.4.27-fpm-bookworm', `php:8.4.27-fpm-bookworm@sha256:${'a'.repeat(64)}`]) {
-        fs.writeFileSync(file, select(yaml, {PHP_IMAGE: image}));
-        const result = parse(file);
-        assert.equal(result.status, 0, result.stderr);
-        assert.ok(result.stdout.endsWith(`${image}\n8.4.27\n`));
-    }
-    for (const image of ['php:latest', 'php:8.4-fpm-bookworm', 'php:8.4.27-fpm-alpine', 'php:8.4.27-cli-bookworm',
-        'example/php:8.4.27-fpm-bookworm', 'php:8.4.27-fpm-bookworm@sha256:1234']) {
-        fs.writeFileSync(file, select(yaml, {PHP_IMAGE: image}));
-        const result = parse(file);
-        assert.notEqual(result.status, 0, image);
-        assert.match(result.stderr, /PHP_IMAGE/);
+    for (const [key, version] of [['PHP_IMAGE', '8.5.13'], ['PHP_IMAGE_84', '8.4.28']]) {
+        for (const suffix of ['', `@sha256:${'a'.repeat(64)}`]) {
+            fs.writeFileSync(file, select(yaml, {[key]: `php:${version}-fpm-bookworm${suffix}`}));
+            const result = parse(file);
+            assert.equal(result.status, 0, result.stderr);
+        }
+        for (const image of ['php:latest', 'php:8.5-fpm-bookworm', 'php:8.5.13-fpm-alpine', 'php:8.5.13-cli-bookworm',
+            'example/php:8.5.13-fpm-bookworm', 'php:8.5.13-fpm-bookworm@sha256:1234',
+            key === 'PHP_IMAGE' ? 'php:8.4.28-fpm-bookworm' : 'php:8.5.13-fpm-bookworm']) {
+            fs.writeFileSync(file, select(yaml, {[key]: image}));
+            const result = parse(file);
+            assert.notEqual(result.status, 0, image);
+            assert.ok(result.stderr.includes(key));
+        }
     }
 });
 
@@ -246,6 +248,7 @@ test('dependency YAML rejects missing, duplicate, unknown and unsafe values', t 
         yaml.replace(/^CHROME_LINUX_ARM64_SHA256:.*\n/m, ''),
         yaml.replace(/^MAGEOS_VERSION:.*\n/m, ''),
         yaml.replace(/^PHP_IMAGE:.*\n/m, ''),
+        yaml.replace(/^PHP_IMAGE_84:.*\n/m, ''),
         select(yaml, {MAGEOS_VERSION: '^2.3.0'}),
         ...Object.keys(browserVersions).flatMap(key => [
             yaml.replace(new RegExp(`^${key}:.*\\n`, 'm'), ''),
@@ -267,7 +270,7 @@ test('PHP base rebuild pins PHP and Composer and rejects incompatible upstream r
         fs.copyFileSync(path.join(root, file), path.join(directory, file));
     }
     const image = `php:8.4.27-fpm-bookworm@sha256:${'b'.repeat(64)}`;
-    fs.writeFileSync(path.join(directory, 'dependencies.yaml'), select(yaml, {PHP_IMAGE: image}));
+    fs.writeFileSync(path.join(directory, 'dependencies.yaml'), select(yaml, {PHP_IMAGE_84: image}));
     const context = path.join(directory, '.runtime/docker-magento/images/php/8.4');
     fs.mkdirSync(context, {recursive: true});
     const recipe = path.join(context, 'Dockerfile');
@@ -281,7 +284,7 @@ const fs = require('node:fs');
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({args, recipe: fs.readFileSync(args[args.indexOf('--file') + 1], 'utf8')}) + '\\n');
 `, {mode: 0o755});
-    const run = () => spawnSync('bash', ['bin/build-php-image'], {
+    const run = () => spawnSync('bash', ['bin/build-php-image', '8.4'], {
         cwd: directory, encoding: 'utf8', env: {...process.env, PATH: `${commands}:${process.env.PATH}`}
     });
     const result = run();
@@ -372,12 +375,14 @@ test(`installer selects ${platform}/${theme}/${runner} with ${containerOnly ? 'c
         fs.mkdirSync(path.dirname(path.join(directory, file)), {recursive: true});
         fs.copyFileSync(path.join(root, file), path.join(directory, file));
     }
+    const phpSeries = containerOnly ? '8.4' : '8.5';
+    const selectedPhp = containerOnly ? '8.4.27' : phpVersion;
     fs.writeFileSync(path.join(directory, 'dependencies.yaml'), select(yaml, {MARKSHUST_DOCKER_MAGENTO_VERSION: '54.0.0', MAGENTO_VERSION: '2.4.9',
-        PCOV_VERSION: '2.2.0', PHP_IMAGE: 'php:8.4.27-fpm-bookworm', ...browserVersions,
+        PCOV_VERSION: '2.2.0', PHP_IMAGE_84: 'php:8.4.27-fpm-bookworm', ...browserVersions,
         RUNNER_IMAGE: 'cypress/base:24.16.0'}));
-    const recipe = path.join(directory, '.runtime/docker-magento/images/php/8.4');
+    const recipe = path.join(directory, '.runtime/docker-magento/images/php', phpSeries);
     fs.mkdirSync(recipe, {recursive: true});
-    fs.writeFileSync(path.join(recipe, 'Dockerfile'), 'FROM php:8.4-fpm-bookworm AS base\nRUN true\n' + composerInstall + '\nFROM base AS test\nRUN true\n');
+    fs.writeFileSync(path.join(recipe, 'Dockerfile'), `FROM php:${phpSeries}-fpm-bookworm AS base\nRUN true\n` + composerInstall + '\nFROM base AS test\nRUN true\n');
     for (const child of ['bin', 'lib', 'env']) fs.mkdirSync(path.join(directory, '.runtime/docker-magento/compose', child), {recursive: true});
     fs.writeFileSync(path.join(directory, '.runtime/docker-magento/compose/bin/status'), '#!/bin/sh\n');
     // Keep the upstream entry points in the installer contract; Docker is mocked below.
@@ -405,7 +410,7 @@ if (args.includes('--print-viewer')) console.log('https://shop.magelens.test:608
 `;
     for (const command of ['docker', 'git', 'sudo']) fs.writeFileSync(path.join(commands, command), script, {mode: 0o755});
     const project = containerOnly ? `client-${platform}-${theme}-${runner}` : 'magelens';
-    execFileSync('bash', ['install.sh', ...(platform === 'mageos' ? ['--mageos'] : []), ...(theme === 'hyva' ? ['--hyva'] : []), ...(runner === 'playwright' ? ['--playwright'] : []), ...(containerOnly ? ['--container-only', '--project-name', project] : []), 'shop.magelens.test'],
+    execFileSync('bash', ['install.sh', ...(platform === 'mageos' ? ['--mageos'] : []), ...(theme === 'hyva' ? ['--hyva'] : []), ...(runner === 'playwright' ? ['--playwright'] : []), ...(containerOnly ? ['--container-only', '--project-name', project, '--php', phpSeries] : []), 'shop.magelens.test'],
         {cwd: directory, env: {...process.env, COMPOSE_PROJECT_NAME: '', PATH: `${commands}:${process.env.PATH}`}, stdio: 'pipe'});
     const calls = fs.readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse);
     assert.ok(calls.filter(call => call.command === 'docker' && call.args[0] === 'compose' && !call.args.includes('version')).every(call => call.project === project));
@@ -426,7 +431,7 @@ if (args.includes('--print-viewer')) console.log('https://shop.magelens.test:608
     assert.ok(baseBuild, 'Build the patched official PHP base with the upstream recipe');
     assert.ok(baseBuild.args.includes('--pull'));
     assert.equal(baseBuild.args[baseBuild.args.indexOf('--target') + 1], 'base');
-    assert.ok(baseBuild.args.includes(phpBase('8.4.27', '54.0.0')));
+    assert.ok(baseBuild.args.includes(phpBase(selectedPhp, '54.0.0')));
     const build = calls.find(call => call.args.includes('compose') && call.args.includes('build') && call.args.includes('phpfpm'));
     const runnerBuild = calls.find(call => call.args.includes('compose') && call.args.includes('build') && call.args.includes('runner'));
     assert.ok(build && runnerBuild);
@@ -435,14 +440,14 @@ if (args.includes('--print-viewer')) console.log('https://shop.magelens.test:608
     assert.ok(runnerBuild.args.includes('--pull'), 'Refresh the published runner base separately');
     assert.equal(build.theme, theme);
     assert.equal(build.runner, runner);
-    assert.equal(fs.readFileSync(path.join(directory, '.runtime/install-profile'), 'utf8'), `${theme} ${runner} ${platform}\n`);
+    assert.equal(fs.readFileSync(path.join(directory, '.runtime/install-profile'), 'utf8'), `${theme} ${runner} ${platform} ${phpSeries}\n`);
     assert.equal(build.platform, platform);
     assert.equal(build.platformVersion, platform === 'mageos' ? configured('MAGEOS_VERSION') : '2.4.9');
     assert.equal(fs.existsSync(path.join(directory, '.runtime/compose.runner.yaml')), false, 'Retire the overlay that hid the Playwright viewer');
     assert.equal(build.magento, '2.4.9');
     assert.equal(build.pcov, '2.2.0');
-    assert.equal(build.php, phpBase('8.4.27', '54.0.0'));
-    assert.equal(build.phpVersion, '8.4.27');
+    assert.equal(build.php, phpBase(selectedPhp, '54.0.0'));
+    assert.equal(build.phpVersion, selectedPhp);
     assert.ok(calls.indexOf(sync) < calls.indexOf(build));
     const auth = calls.find(call => call.args.includes('upstream-composer-auth'));
     const volumeSetup = calls.find(call => call.args.includes('chown') && call.args.includes('/sock'));

@@ -6,7 +6,7 @@ License: see LICENSE in the repository root.
 -->
 
 <page xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:framework:View/Layout/etc/page_configuration.xsd">
-    <html><attribute value="layout-unnamed-html">ignored attribute text</attribute></html>
+    <html><attribute name="" value="layout-unnamed-html">ignored attribute text</attribute></html>
     <head>
         <title>Metadata title fallback</title>
         <meta name="charset" content="UTF-8"/>

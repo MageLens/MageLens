@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {execFileSync, spawnSync} = require('node:child_process');
-const {kinds, inputs, platforms, resolve, repository, repositoryUrl, manifestFilename, expirationProtocol} = require(projectFile('bin/image-inputs.cjs'));
+const {packages: kinds, kinds: variants, inputs, platforms, resolve, repository, repositoryUrl, manifestFilename, expirationProtocol} = require(projectFile('bin/image-inputs.cjs'));
 const {manifest} = require('./release/images.cjs');
 const {obsoleteVersions, prune, RETIREMENT_GRACE_PERIOD_MS} = require('./release/prune-images.cjs');
 const {
@@ -106,17 +106,18 @@ test('cleanup allows only the exact historical images known to have been purged'
         assert.equal(deleteRequests(api.calls).length, 0);
     }
 });
-test('release manifest accepts only all six native images from the current commit, run and attempt', t => {
+test('release manifest accepts only both PHP variants and both runner images on each architecture from the current commit, run and attempt', t => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-release-manifest-'));
     t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
     const env = {RELEASE_SHA: 'candidate', GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '2'};
+    const images = {...published.images, 'php-8.5': {inputs: inputs(root, 'php-8.5'), digest: digest('b')}};
     for (const platform of platforms) {
         fs.mkdirSync(path.join(directory, platform.split('/')[1]));
-        for (const kind of kinds) fs.writeFileSync(path.join(directory, platform.split('/')[1], `${kind}.json`), JSON.stringify({kind, platform, ...published.images[kind], sha: 'candidate', run: '123', attempt: '2'}));
+        for (const kind of variants) fs.writeFileSync(path.join(directory, platform.split('/')[1], `${kind}.json`), JSON.stringify({kind, platform, ...images[kind], sha: 'candidate', run: '123', attempt: '2'}));
     }
-    assert.deepEqual(manifest(directory, root, env), {schema: 1, expirationProtocol, platform: 'linux/amd64', images: published.images, version: published.version,
-        platforms: Object.fromEntries(platforms.map(platform => [platform, published.images]))});
-    const arm = path.join(directory, 'arm64/php.json');
+    assert.deepEqual(manifest(directory, root, env), {schema: 1, phpVariants: true, expirationProtocol, platform: 'linux/amd64', images, version: published.version,
+        platforms: Object.fromEntries(platforms.map(platform => [platform, images]))});
+    const arm = path.join(directory, 'arm64/php-8.5.json');
     const original = fs.readFileSync(arm);
     for (const [key, value] of Object.entries({platform: 'linux/amd64', inputs: '0'.repeat(64), digest: 'latest', run: 'old', attempt: 'old', sha: 'old'})) {
         fs.writeFileSync(arm, JSON.stringify({...JSON.parse(original), [key]: value}));
@@ -124,7 +125,7 @@ test('release manifest accepts only all six native images from the current commi
     }
     fs.writeFileSync(arm, original);
     for (const key of Object.keys(env)) assert.throws(() => manifest(directory, root, {...env, [key]: 'stale'}), /Wrong release/);
-    fs.rmSync(path.join(directory, 'arm64/php.json'));
+    fs.rmSync(arm);
     assert.throws(() => manifest(directory, root, env), /ENOENT/);
 });
 
@@ -141,6 +142,19 @@ test('cleanup retains both native digests from the extended manifest', () => {
         return legacy.execute(args);
     }, {now});
     assertDeletions(legacy.calls, [3]);
+});
+
+test('cleanup protects both PHP variants on both architectures in the PHP package', () => {
+    const amd64 = {...published.images, 'php-8.5': {inputs: inputs(root, 'php-8.5'), digest: digest('c')}};
+    const arm64 = {...amd64, php: {...amd64.php, digest: digest('b')}, 'php-8.5': {...amd64['php-8.5'], digest: digest('d')}};
+    const images = ['a', 'b', 'c', 'd', 'e'].map((letter, index) => oldImage(index + 1, digest(letter)));
+    const assets = {123: {...published, phpVariants: true, images: amd64, platforms: {'linux/amd64': amd64, 'linux/arm64': arm64}}};
+    const api = mockApi({assets, inventories: {php: images}});
+    prune(api.execute, {now});
+    assert.deepEqual(deleteRequests(api.calls).map(args => args.at(-1)).filter(endpoint => endpoint.includes('/php/')), [`${packagesEndpoint}/php/versions/5`]);
+    const missing = mockApi({assets, inventories: {php: images.filter(image => image.id !== 4)}});
+    assert.throws(() => prune(missing.execute, {now}), /Published image missing/);
+    assert.deepEqual(deleteRequests(missing.calls), []);
 });
 
 test('reproduction: protected release without manifest aborts cleanup before any DELETE request', () => {
@@ -326,7 +340,7 @@ test('real expiration retires an ordinary active manifest, selects source builds
         return {ok: true, status: 200, json: async () => api.asset(id)};
     };
     for (const platform of platforms) for (const runner of ['cypress', 'playwright']) {
-        const selected = await resolve(directory, {MAGELENS_IMAGE_PLATFORM: platform, MAGELENS_RUNNER: runner}, request);
+        const selected = await resolve(directory, {MAGELENS_IMAGE_PLATFORM: platform, MAGELENS_RUNNER: runner, MAGELENS_PHP_SERIES: '8.4'}, request);
         assert.ok(Object.values(selected).every(entry => entry?.image), 'Ordinary active manifest must select prebuilt images before expiration');
     }
     prune(api.execute, {now});
@@ -344,7 +358,7 @@ test('real expiration retires an ordinary active manifest, selects source builds
     assert.ok(retiredAtDeletion.length > 0);
     for (const retired of retiredAtDeletion) assert.deepEqual(retired, {...fixture.assets[101], expired: true, expiredAt: new Date(now).toISOString()});
     for (const platform of platforms) for (const runner of ['cypress', 'playwright']) {
-        assert.deepEqual(await resolve(directory, {MAGELENS_IMAGE_PLATFORM: platform, MAGELENS_RUNNER: runner}, request), {php: null, [`runner-${runner}`]: null});
+        assert.deepEqual(await resolve(directory, {MAGELENS_IMAGE_PLATFORM: platform, MAGELENS_RUNNER: runner, MAGELENS_PHP_SERIES: '8.4'}, request), {php: null, [`runner-${runner}`]: null});
     }
     const removed = deleteRequests(api.calls).map(args => args.at(-1));
     assert.ok(removed.includes(`${packagesEndpoint}/php/versions/10`));

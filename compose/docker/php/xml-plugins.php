@@ -169,7 +169,7 @@ final class Plugins
     private static function leave(object $object, ?\Throwable $error): void
     {
         $depth = array_key_last(self::$dispatches);
-        $frame = self::$dispatches[$depth] ?? null;
+        $frame = $depth === null ? null : self::$dispatches[$depth];
         if (!$frame || $frame['object'] !== $object) {
             self::$errors['Unbalanced native plugin dispatch hooks'] = true;
             return;
