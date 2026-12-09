@@ -141,48 +141,6 @@ final class Xml
         return false;
     }
 
-    // The query for the stored rows a tracked leaf depends on: its own, those of its
-    // ancestors and those below it, since a row on either side can replace a
-    // scalar leaf with a subtree or the subtree with a scalar. LIKE wildcards in a
-    // path can match more rows; storedRowAffects() drops them, whatever the SQL mode.
-    public static function storedRowsQuery(string $table, string $leaf): array
-    {
-        $paths = [$leaf];
-        for ($path = $leaf; ($separator = strrpos($path, '/')) !== false;) $paths[] = $path = substr($path, 0, $separator);
-        return ['SELECT path, scope, scope_id, value FROM ' . $table . ' WHERE path IN (' . implode(', ', array_fill(0, count($paths), '?'))
-            . ') OR path LIKE ?', [...$paths, $leaf . '/%']];
-    }
-
-    // Whether a leaf depends on a stored row of $path: its own row, an ancestor's
-    // or one below it. Compared exactly, whatever collation the query matched with.
-    public static function storedRowAffects(string $leaf, string $path): bool
-    {
-        return $leaf === $path || str_starts_with($leaf, $path . '/') || str_starts_with($path, $leaf . '/');
-    }
-
-    public static function storedRowLeaves(array $paths, string $path): array
-    {
-        return array_keys(array_filter($paths, static fn($tracked, $leaf) => $tracked && self::storedRowAffects((string) $leaf, $path), ARRAY_FILTER_USE_BOTH));
-    }
-
-    // One hash per "scope/scope_id" of the stored rows of one leaf, so that a read
-    // compares only the rows it falls back through. Database drivers may return
-    // scope_id as an integer, and stored values need not be valid UTF-8.
-    public static function storedValues(array $rows): array
-    {
-        $values = [];
-        foreach ($rows as $row) {
-            $values[$row['scope'] . '/' . $row['scope_id']][(string) $row['path']] = $row['value'] === null ? null : (string) $row['value'];
-        }
-        foreach ($values as &$paths) {
-            ksort($paths);
-            $paths = hash('sha256', serialize($paths));
-        }
-        unset($paths);
-        ksort($values);
-        return $values;
-    }
-
     public static function canonical(array $data): string
     {
         ksort($data);

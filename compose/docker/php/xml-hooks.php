@@ -78,7 +78,7 @@ function startXmlHooks(string $run): void
     }
     $writer = 'Magento\\Framework\\App\\Config\\Storage\\Writer';
     $hooks[] = [$writer, 'save', null, static function ($subject, array $params, $result, ?Throwable $error) {
-        if (!$error) Recorder::mutation((string) $params[0], (string) ($params[2] ?? 'default'), (string) ($params[3] ?? 0));
+        if (!$error) Recorder::mutation((string) $params[0]);
     }];
     $hooks[] = [$writer, 'delete',
         static function ($subject, array $params) {

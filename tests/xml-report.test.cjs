@@ -32,110 +32,27 @@ test('XML line unions preserve uncovered declarations and neutral/unsupported li
     assert.equal(result.files[0].lines[1], undefined);
     assert.equal(result.files[0].declarations[0].evidence[0].requestedScope.code, 'reading');
 });
-test('XML reads in a store added during collection are unmeasured, not failures (#139)', () => {
+test('An uncertain read leaves only the affected scope candidates unmeasured', () => {
     const {manifest, record, sources} = fixture();
-    manifest.origins = {'default/blog/display/first': 'first', 'default/blog/display/second': 'second'};
-    const added = {...record, request: 'added', events: [], addedScopes: [
-        {path: 'blog/display', scope: {type: 'stores', code: 'added_during_test'}},
-        {path: 'blog/display/unsupported', scope: {type: 'websites', id: '7'}},
-    ]};
-    const result = merge(manifest, [record, added], sources);
-    const [first, second, unsupported] = result.files[0].declarations;
-    const reason = /not present when collection started/;
-    assert.equal(first.state, 'covered');
-    assert.match(first.reason, reason);
-    assert.equal(second.state, 'unmeasured');
-    assert.match(second.reason, reason);
-    assert.equal(unsupported.state, 'unmeasured');
-    assert.doesNotMatch(unsupported.reason || '', reason);
-    assert.equal(result.total, 1);
-    assert.equal(result.covered, 1);
-    assert.deepEqual(result.warnings.filter(warning => reason.test(warning.reason)).map(warning => warning.declaration), ['first', 'second']);
-    for (const scope of [{type: 'default', code: ''}, {type: 'stores'}, {type: 'stores', code: 'a', id: '1'}, {type: 'stores', code: ''},
-        {type: 'websites', id: 'a'}, {type: 'websites', code: 'a', website: 'base'}, {type: 'stores', code: 'a', website: ''}, {type: 'stores', code: 'a', group: '1'}]) {
-        assert.throws(() => merge(manifest, [record, {...added, addedScopes: [{path: 'blog', scope}]}], sources), /Invalid added scope/);
-    }
-    for (const entry of [{path: 7, scope: added.addedScopes[0].scope}, {family: 'config', path: 'blog', scope: added.addedScopes[0].scope}]) {
-        assert.throws(() => merge(manifest, [record, {...added, addedScopes: [entry]}], sources), /Invalid added-scope read/);
-    }
-});
-test('XML reads in an added scope limit only the declarations that can supply their value (#139)', () => {
-    // One leaf declared for default, two websites, a run-start store and the store a test adds.
-    const file = 'app/code/Acme/Blog/etc/config.xml';
-    const scopes = [['default', ''], ['websites', 'base'], ['websites', 'other_website'], ['stores', 'existing_store'], ['stores', 'added_store']];
-    const source = `<config>\n${scopes.map(([type, code]) => `<${type}>${code}</${type}>`).join('\n')}\n</config>`;
-    const id = (type, code) => `${type}-${code}`;
-    const manifest = {id: 'manifest', run: 'fresh', files: [{path: file, sourceHash: createHash('sha256').update(source).digest('hex'),
-        declarations: scopes.map(([type, code], index) => ({id: id(type, code), path: 'blog/display/heading', family: 'config',
-            declaredScope: {type, code}, startLine: index + 2, endLine: index + 2, supported: true}))}],
-    // Run-start scopes; db_website takes its value from the database, so it has no XML origin.
-    scopes: {default: {'': ''}, websites: {1: 'base', 2: 'other_website', 3: 'db_website'}, stores: {1: 'existing_store', 2: 'db_store'}},
-    // db_store belongs to the base website and takes its value from the database, so it has no XML origin either.
-    storeWebsites: {1: '1', 2: '1'},
-    // Run-start origins as the platform fallback resolves them: websites and stores take their own value.
-    origins: {'default/blog/display/heading': id('default', ''), 'websites/base/blog/display/heading': id('websites', 'base'),
-        'websites/other_website/blog/display/heading': id('websites', 'other_website'),
-        'stores/existing_store/blog/display/heading': id('stores', 'existing_store')}};
-    const sources = {[file]: Buffer.from(source)};
-    const read = {run: 'fresh', manifest: 'manifest', request: 'read', readHook: true, events: []};
-    const limited = scope => merge(manifest, [{...read, addedScopes: [{path: 'blog/display', scope}]}], sources)
-        .files[0].declarations.filter(item => item.state === 'unmeasured').map(item => item.id);
-    // A new store of the base website without its own declaration takes the base website's value.
-    assert.deepEqual(limited({type: 'stores', code: 'new_store', website: 'base'}), [id('websites', 'base')]);
-    // The run-start origin is keyed by the website's own code, whatever the letter case of the read.
-    assert.deepEqual(limited({type: 'stores', code: 'new_store', website: 'BASE'}), [id('websites', 'base')]);
-    // A run-start website whose value came from the database: no XML declaration supplied it.
-    assert.deepEqual(limited({type: 'stores', code: 'new_store', website: 'db_website'}), []);
-    // Its website is unknown: any run-start website or a website added with it can supply it.
-    assert.deepEqual(limited({type: 'stores', code: 'new_store'}), [id('default', ''), id('websites', 'base'), id('websites', 'other_website')]);
-    // A store declared in XML before it existed takes its own declaration.
-    assert.deepEqual(limited({type: 'stores', code: 'added_store', website: 'base'}), [id('stores', 'added_store')]);
-    // Magento matches store codes in XML case-insensitively.
-    assert.deepEqual(limited({type: 'stores', code: 'Added_Store', website: 'base'}), [id('stores', 'added_store')]);
-    // A store known only by ID can be any store declared in XML but missing at run start, or none of them.
-    assert.deepEqual(limited({type: 'stores', id: '7', website: 'base'}), [id('websites', 'base'), id('stores', 'added_store')]);
-    assert.deepEqual(limited({type: 'websites', id: '9'}), [id('default', '')]);
-    // A new website without its own declaration takes the default value.
-    assert.deepEqual(limited({type: 'websites', code: 'new_website'}), [id('default', '')]);
-    // A store of a website that was also added falls back to that website, then to default.
-    assert.deepEqual(limited({type: 'stores', code: 'new_store', website: 'new_website'}), [id('default', '')]);
-    const result = merge(manifest, [{...read, addedScopes: [{path: 'blog/display', scope: {type: 'stores', code: 'new_store', website: 'base'}}]}], sources);
-    assert.equal(result.total, 4);
-    assert.equal(result.warnings.length, 1);
-    // A changed value limits only the run-start origin of the scope it was read in.
-    const changed = scope => merge(manifest, [{...read, changedValues: [{path: 'blog/display', scope}]}], sources)
-        .files[0].declarations.filter(item => item.state === 'unmeasured').map(item => item.id);
-    assert.deepEqual(changed({type: 'stores', code: 'existing_store'}), [id('stores', 'existing_store')]);
-    assert.deepEqual(changed({type: 'websites', code: 'other_website'}), [id('websites', 'other_website')]);
-    assert.deepEqual(changed({type: 'default', code: ''}), [id('default', '')]);
-    // Removing a database override can expose any declaration along the scope's fallback chain, and no other.
-    assert.deepEqual(changed({type: 'stores', code: 'db_store'}), [id('default', ''), id('websites', 'base')]);
-    assert.deepEqual(changed({type: 'stores', code: '2'}), [id('default', ''), id('websites', 'base')]);
-    assert.deepEqual(changed({type: 'websites', code: 'db_website'}), [id('default', '')]);
-});
-test('XML reads after a value changed during collection are unmeasured, not failures (#139)', () => {
-    const {manifest, record, sources} = fixture();
-    manifest.origins = {'default/blog/display/first': 'first', 'default/blog/display/second': 'second',
-        'stores/reading/blog/display/second': 'second'};
-    const changed = {...record, request: 'changed', events: [], changedValues: [
-        {path: 'blog/display/first', scope: {type: 'default', code: ''}},
-        {path: 'blog/display/second', scope: {type: 'stores', code: 'reading'}},
-    ]};
-    const added = {...record, request: 'added', events: [], addedScopes: [
-        {path: 'blog/display/second', scope: {type: 'stores', code: 'added_during_test'}},
-    ]};
-    const result = merge(manifest, [record, changed, added], sources);
-    const [first, second] = result.files[0].declarations;
-    assert.equal(first.state, 'covered');
-    assert.match(first.reason, /changed during collection/);
-    assert.equal(second.state, 'unmeasured');
-    assert.match(second.reason, /changed during collection.*\. Used in a store or website scope that was not present/);
-    assert.deepEqual([result.total, result.covered], [1, 1]);
-    assert.deepEqual(result.warnings.filter(warning => /changed during collection/.test(warning.reason)).map(warning => warning.declaration), ['first', 'second']);
-    for (const entry of [{path: '', scope: {type: 'default', code: ''}}, {path: 'blog', scope: {type: 'group', code: 'a'}},
-        {path: 'blog', scope: {type: 'stores', id: '1'}}, {path: 'blog', scope: {type: 'default', code: ''}, family: 'config'},
-        {path: 'blog', scope: {type: 'default', code: 'reading'}}, {path: 'blog', scope: {type: 'stores', code: ''}}]) {
-        assert.throws(() => merge(manifest, [record, {...changed, changedValues: [entry]}], sources), /Invalid changed-value read/);
+    const leaf = 'blog/display/second';
+    const second = manifest.files[0].declarations[1];
+    const site = (id, code) => ({...second, id, declaredScope: {type: 'websites', code}});
+    const store = {...second, id: 'existing', declaredScope: {type: 'stores', code: 'reading'}};
+    manifest.files[0].declarations.push(site('base', 'base'), site('other', 'other'), store);
+    manifest.scopes = {websites: {1: 'base', 2: 'other'}, stores: {4: 'reading'}};
+    manifest.storeWebsites = {4: '1'};
+    manifest.modularOrigins = {'default/blog/display/first': 'first', [`default/${leaf}`]: 'second',
+        [`websites/base/${leaf}`]: 'base', [`websites/other/${leaf}`]: 'other', [`stores/reading/${leaf}`]: 'existing'};
+    const uncertain = scope => ({...record, events: [], cacheReads: [{path: leaf, scope}]});
+    const limited = scope => merge(manifest, [record, uncertain(scope)], sources).warnings
+        .filter(warning => /without confirmed XML provenance/.test(warning.reason)).map(warning => warning.declaration);
+    assert.deepEqual(limited({type: 'stores', code: 'added_store', website: 'BASE'}), ['second', 'base']);
+    assert.deepEqual(limited({type: 'stores', code: '4'}), ['second', 'base', 'existing']);
+    assert.deepEqual(limited({type: 'websites', code: 'new_site'}), ['second']);
+    assert.deepEqual(limited({type: 'stores', code: 'added_store'}), ['second', 'base', 'other']);
+    for (const scope of [{type: 'group', code: 'a'}, {type: 'stores', id: '1'}, {type: 'default', code: 'reading'},
+        {type: 'websites', code: 'base', website: 'other'}, {type: 'stores', code: 'reading', website: ''}]) {
+        assert.throws(() => merge(manifest, [record, uncertain(scope)], sources), /Invalid cache read/);
     }
 });
 test('XML reports reject stale, unknown, incomplete and changed-source evidence', () => {
@@ -147,47 +64,24 @@ test('XML reports reject stale, unknown, incomplete and changed-source evidence'
     assert.throws(() => merge(manifest, [], sources));
     assert.throws(() => merge(manifest, [record], {[manifest.files[0].path]: Buffer.from('changed')}), /source changed/);
 });
-test('Cached configuration without XML provenance is unmeasured for its run-start origin', () => {
+test('Cache uncertainty and proven XML reads aggregate independently of scope creation', () => {
     const {manifest, record, sources} = fixture();
-    manifest.origins = {'default/blog/display/first': 'first'};
-    const cached = {...record, events: [], cacheReads: [{path: 'blog/display/first', scope: {type: 'default', code: ''}}]};
+    manifest.modularOrigins = {'default/blog/display/first': 'first', 'default/blog/display/second': 'second'};
+    const scope = {type: 'stores', code: 'new_store', website: 'base'};
+    const cached = {...record, events: [{...record.events[0], requestedScope: {type: scope.type, code: scope.code}}], cacheReads: [
+        {path: 'blog/display/first', scope}, {path: 'blog/display/second', scope},
+    ]};
     const result = merge(manifest, [cached], sources);
     const [first, second] = result.files[0].declarations;
-    assert.equal(first.state, 'unmeasured');
-    assert.equal(second.state, 'uncovered');
-    assert.match(result.warnings.find(warning => warning.declaration === first.id)?.reason, /without confirmed XML provenance/);
-});
-test('Added-scope stored overrides and hidden leaves leave run-start XML measurement intact', () => {
-    const {manifest, record, sources} = fixture();
-    manifest.origins = {'default/blog/display/first': 'first', 'default/blog/display/second': 'second'};
-    for (const field of ['storedOverrides', 'maskedLeaves']) {
-        const added = {path: 'blog/display', scope: {type: 'websites', code: 'new_site'}, [field]: ['blog/display/first']};
-        const result = merge(manifest, [{...record, events: [], addedScopes: [added]}], sources);
-        const [first, second] = result.files[0].declarations;
-        assert.equal(first.state, 'uncovered');
-        assert.equal(second.state, 'unmeasured');
-        assert.equal(result.total, 1);
-        assert.ok(!result.warnings.some(warning => warning.declaration === first.id));
-        assert.throws(() => merge(manifest, [{...record, addedScopes: [{...added, [field]: ['other/leaf']}]}], sources),
-            /Invalid added-scope (stored override|masked leaf)/);
+    assert.equal(first.state, 'covered');
+    assert.equal(first.evidence[0].requestedScope.code, 'new_store');
+    assert.equal(second.state, 'unmeasured');
+    for (const item of [first, second]) {
+        assert.match(result.warnings.find(warning => warning.declaration === item.id)?.reason, /without confirmed XML provenance/);
     }
-});
-test('Ambiguous cached values in an added scope keep shadowed XML unmeasured', () => {
-    const {manifest, record, sources} = fixture();
-    manifest.origins = {'default/blog/display/second': 'second'};
-    const added = {
-        path: 'blog/display',
-        scope: {type: 'websites', code: 'new_site'},
-        ambiguousLeaves: ['blog/display/first'],
-        storedOverrides: ['blog/display/second'],
-    };
-    const result = merge(manifest, [{...record, events: [], addedScopes: [added]}], sources);
-    const [first, second] = result.files[0].declarations;
-    assert.equal(first.state, 'unmeasured');
-    assert.equal(second.state, 'uncovered');
-    assert.match(result.warnings.find(warning => warning.declaration === first.id)?.reason, /XML origin.*unmeasured/);
-    assert.throws(() => merge(manifest, [{...record, addedScopes: [{...added, ambiguousLeaves: ['other/leaf']}]}], sources),
-        /Invalid added-scope ambiguous leaf/);
+    const external = merge(manifest, [{...record, events: []}], sources);
+    assert.equal(external.files[0].declarations[0].state, 'uncovered');
+    assert.equal(external.files[0].declarations[1].state, 'uncovered');
 });
 test('XML HTML preserves nested directories, source anchors, escaping and line colors', t => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-xml-report-'));

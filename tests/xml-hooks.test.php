@@ -12,14 +12,12 @@ namespace Magento\Framework\App {
     }
     class ResourceConnection {
         public static array $configRows = [];
-        public static array $storedRows = [];
         public function getTableName(string $table): string { return 'prefix_' . $table; }
         public function getConnection(): self { return $this; }
         public function fetchOne(string $sql, array $bind): int|false {
             [$path, $scope, $id] = $bind;
             return self::$configRows["$scope/$id/$path"] ?? false;
         }
-        public function fetchAll(string $sql, array $bind): array { return self::$storedRows; }
         public function fetchRow(string $sql, array $bind): array {
             if (str_contains($sql, 'prefix_store_website') && $bind === ['new_site']) return ['scope_id' => '9', 'code' => 'new_site'];
             return [];
@@ -41,7 +39,23 @@ namespace Magento\Framework\App\Config {
     class Interceptor extends \Magento\Framework\App\Config {
         public function getValue($path = null, $scope = 'default', $code = null) { parent::getValue($path, $scope, $code); return '0'; }
     }
-    class InitialConfigSource {
+    interface ConfigSourceInterface { public function get($path = ''); }
+    class ConfigSourceAggregated implements ConfigSourceInterface {
+        public function __construct(private array $sources) {}
+        public function get($path = '') {
+            $data = [];
+            foreach ($this->sources as $item) $data = array_replace_recursive($data, $item['source']->get($path));
+            return $data;
+        }
+    }
+    class PreProcessorComposite {
+        public function __construct(private array $processors) {}
+        public function process(array $data): array {
+            foreach ($this->processors as $processor) $data = $processor->process($data);
+            return $data;
+        }
+    }
+    class InitialConfigSource implements ConfigSourceInterface {
         public static array $overrides = [];
         public function __construct(private string $configType) {}
         public function get($path = ''): array { return self::$overrides[$this->configType] ?? []; }
@@ -73,8 +87,40 @@ namespace Magento\Framework\Cache\Frontend\Decorator {
 namespace Magento\Framework\App\Cache\Type {
     class Config extends \Magento\Framework\Cache\Frontend\Decorator\TagScope {}
 }
+namespace Magento\Framework\Config {
+    interface FileResolverInterface { public function get($file, $scope); }
+    class FixtureResolver implements FileResolverInterface {
+        public function get($file, $scope): FileIterator { return new FileIterator(['/fixture/config.xml' => '<config/>']); }
+    }
+    class FileIterator extends \ArrayIterator {
+        public function current(): mixed { return parent::current(); }
+    }
+}
+namespace Magento\Framework\App\Config\Initial {
+    class Reader {
+        public function read(): array {
+            foreach ((new \Magento\Framework\Config\FixtureResolver())->get('config.xml', 'global') as $file) {
+                if ($file !== '<config/>') throw new \RuntimeException('Unexpected fixture XML');
+            }
+            return ['default' => ['journal' => ['title' => '1', 'disabled' => '0', 'backend-value' => '1', 'backend-flag' => '1']],
+                'stores' => ['reading' => ['journal' => ['title' => '1']], 'UK_English' => ['journal' => ['title' => '1']]]];
+        }
+    }
+}
+namespace Magento\Framework\Stdlib {
+    class ArrayManager {
+        public function set(string $path, array $data, $value): array {
+            [$scope, $section, $key] = explode('/', $path);
+            $data[$scope][$section][$key] = $value;
+            return $data;
+        }
+    }
+}
 namespace Magento\Config\App\Config\Source {
-    class RuntimeConfigSource {
+    class ModularConfigSource implements \Magento\Framework\App\Config\ConfigSourceInterface {
+        public function get($path = ''): array { return (new \Magento\Framework\App\Config\Initial\Reader())->read(); }
+    }
+    class RuntimeConfigSource implements \Magento\Framework\App\Config\ConfigSourceInterface {
         public static array $rows = [];
         public function get($path = ''): array { return self::$rows; }
     }
@@ -96,6 +142,29 @@ namespace Magento\Config\Model\Config\Processor {
         }
     }
 }
+namespace Magento\Theme\Model\Config\Processor\DesignTheme {
+    class Proxy {
+        public function process(array $data): array { return $data; }
+    }
+}
+namespace Magento\Store\Model\Config\Processor {
+    class Fallback {
+        private function prepareWebsitesConfig(array $default, array $websites): array {
+            return ['new_site' => array_replace_recursive($default, $websites['new_site'] ?? [])];
+        }
+        private function prepareStoresConfig(array $default, array $websites, array $stores): array {
+            return ['reading' => array_replace_recursive($default, $stores['reading'] ?? []),
+                'UK_English' => array_replace_recursive($default, $stores['UK_English'] ?? []),
+                'uk_english' => array_replace_recursive($default, $stores['UK_English'] ?? [])];
+        }
+        public function process(array $data): array {
+            $default = $data['default'];
+            $websites = $data['websites'] ?? [];
+            return ['default' => $default, 'websites' => $this->prepareWebsitesConfig($default, $websites),
+                'stores' => $this->prepareStoresConfig($default, $websites, $data['stores'] ?? [])];
+        }
+    }
+}
 namespace Magento\Config\App\Config\Type {
     class System {
         public const CONFIG_TYPE = 'system';
@@ -103,13 +172,7 @@ namespace Magento\Config\App\Config\Type {
         private ?array $data = null;
         public function __construct(private ?\Magento\Framework\App\Cache\Type\Config $cache = null) {}
         private function readData(): array {
-            $database = (new \Magento\Config\App\Config\Source\RuntimeConfigSource)->get();
-            $initial = (new \Magento\Framework\App\Config\InitialConfigSource('system'))->get();
-            (new \Magento\Framework\App\Config\InitialConfigSource('scopes'))->get();
-            $data = array_replace_recursive(['default' => ['journal' => ['title' => '1', 'disabled' => '0']]], $database, $initial);
-            $data = (new \Magento\Config\Model\Config\Processor\EnvironmentPlaceholder())->process($data);
-            $data['websites']['new_site'] = array_replace_recursive($data['default'], $data['websites']['new_site'] ?? []);
-            return $this->data = $data;
+            return $this->data = (new System\Reader())->read();
         }
         private function cacheData(array $data): void {
             $payload = '0:3:' . base64_encode(random_bytes(12) . json_encode($data));
@@ -162,6 +225,20 @@ namespace Magento\Config\App\Config\Type {
     }
 }
 namespace Magento\Config\App\Config\Type\System {
+    class Reader {
+        public function read(): array {
+            $sources = new \Magento\Framework\App\Config\ConfigSourceAggregated([
+                ['source' => new \Magento\Config\App\Config\Source\ModularConfigSource()],
+                ['source' => new \Magento\Config\App\Config\Source\RuntimeConfigSource()],
+                ['source' => new \Magento\Framework\App\Config\InitialConfigSource('system')],
+            ]);
+            $pre = new \Magento\Framework\App\Config\PreProcessorComposite([
+                new \Magento\Config\Model\Config\Processor\EnvironmentPlaceholder(),
+                new \Magento\Theme\Model\Config\Processor\DesignTheme\Proxy(),
+            ]);
+            return (new \Magento\Store\Model\Config\Processor\Fallback())->process($pre->process($sources->get()));
+        }
+    }
     class Interceptor extends \Magento\Config\App\Config\Type\System {
         public function get($path = '') { parent::get($path); return '0'; }
     }
@@ -195,26 +272,23 @@ namespace Magento\Config\Model\Config\Structure\Element {
 }
 namespace {
     require (require __DIR__ . '/project-root.php') . '/docker/php/xml-hooks.php';
-    use MageLens\XmlCoverage\{Recorder, Xml};
+    use MageLens\XmlCoverage\{ConfigCache, Recorder, Xml};
     function verifyHook(bool $condition, string $message): void { if (!$condition) throw new \RuntimeException($message); }
     @mkdir('/coverage');
     $manifest = ['run' => 'test', 'id' => 'manifest', 'paths' => ['journal/title' => true, 'journal/disabled' => true],
-        'originScopes' => ['default' => ['journal/title' => 'title', 'journal/disabled' => 'disabled'], 'stores/reading' => ['journal/title' => 'store-title']],
-        'valueHashes' => ['default' => ['journal/title' => hash('sha256', json_encode('1')), 'journal/disabled' => hash('sha256', json_encode('0'))],
-            'stores/reading' => ['journal/title' => hash('sha256', json_encode('1'))]],
+        'configProviders' => ConfigCache::providerDigest(['/fixture/config.xml' => hash('sha256', '<config/>')]),
+        'modularOrigins' => ['default/journal/title' => 'title', 'default/journal/disabled' => 'disabled',
+            'stores/reading/journal/title' => 'store-title', 'stores/UK_English/journal/title' => 'mixed-title'],
         'scopes' => ['stores' => ['1' => 'reading']], 'fields' => ['journal/display/title' => ['field']], 'fieldHashes' => ['journal/display/title' => hash('sha256', \MageLens\XmlCoverage\Xml::canonical(['path' => 'journal/display', 'id' => 'title']))]];
     foreach (['backend-value', 'backend-flag', 'replacement', 'stale'] as $leaf) {
         $manifest['paths']['journal/' . $leaf] = true;
-        $manifest['originScopes']['default']['journal/' . $leaf] = $leaf;
-        $manifest['valueHashes']['default']['journal/' . $leaf] = hash('sha256', json_encode('1'));
+        $manifest['modularOrigins']['default/journal/' . $leaf] = $leaf;
     }
     $manifest['paths'] = Xml::configurationPaths([['declarations' => array_map(
         static fn(string $path) => ['family' => 'config', 'supported' => true, 'path' => $path],
         array_keys($manifest['paths'])
     )]]);
     foreach (['UK_English', 'uk_english'] as $code) {
-        $manifest['originScopes']['stores/' . $code] = ['journal/title' => 'mixed-title'];
-        $manifest['valueHashes']['stores/' . $code] = ['journal/title' => hash('sha256', json_encode('1'))];
         $manifest['scopeCodes']['stores'][$code] = true;
     }
     $manifest['scopes']['stores'][2] = 'UK_English';
@@ -280,9 +354,7 @@ namespace {
     verifyHook($record['renderHook'] === true && $record['events'][7]['type'] === 'system-field-render', 'Real native rendering hook');
     verifyHook($record['events'][7]['hits'] === 2, 'Source metadata validates both plain and plugin-decorated rendering');
     $config->getValue('journal/stale');
-    try { Recorder::finish(); throw new \LogicException('Stale configuration accepted'); }
-    catch (\RuntimeException $exception) { verifyHook(str_contains($exception->getMessage(), 'Cached configuration differs'), 'A stale native value must still fail measurement'); }
-    (new \ReflectionProperty(Recorder::class, 'errors'))->setValue(null, []);
+    verifyHook((Recorder::finish()['cacheReads'][0]['path'] ?? null) === 'journal/stale', 'A read with incomplete provenance is unmeasured');
     // A decorator cannot hide stale cached source data behind a current-looking
     // form element. The original metadata remains the strict comparison target.
     $stale = new \Magento\Config\Model\Config\Structure\Element\DecoratedField(['path' => 'journal/display', 'id' => 'title', 'label' => 'stale']);
@@ -303,31 +375,16 @@ namespace {
     try { $writer->save('journal/title', null); throw new \RuntimeException('Write exception suppressed'); }
     catch (\LogicException $exception) { verifyHook($exception->getMessage() === 'write failed', 'Writer exception preserved'); }
     Recorder::finish();
-    // A tracked write marks the path changed for later reads in the request that
-    // fall back through the written row (#139). A website row cannot change a default value.
-    $writer->save('journal/title/', '1', 'websites', 1);
     $beforeWrite = array_column(Recorder::finish()['events'], null, 'id')['title']['hits'];
-    $config->getValue('journal/title');
-    $written = Recorder::finish();
-    verifyHook(array_column($written['events'], null, 'id')['title']['hits'] === $beforeWrite + 1 && !isset($written['changedValues']),
-        'A website write leaves a default read XML evidence');
     $writer->save('journal/title/', '1');
     $config->getValue('journal/title');
-    $written = Recorder::finish();
-    verifyHook(array_column($written['events'], null, 'id')['title']['hits'] === $beforeWrite + 1
-        && $written['changedValues'] === [['path' => 'journal/title', 'scope' => ['type' => 'default', 'code' => '']]],
-        'A read after a tracked write is a changed value, not XML evidence');
-    $beforeDelete = array_column($written['events'], null, 'id')['disabled']['hits'];
-    \Magento\Framework\App\ResourceConnection::$configRows['websites/1/journal/disabled'] = 1;
+    verifyHook(array_column(Recorder::finish()['events'], null, 'id')['title']['hits'] === $beforeWrite + 1,
+        'A write leaves a read from the same XML-backed generation covered');
+    $beforeDelete = array_column(Recorder::finish()['events'], null, 'id')['disabled']['hits'];
     $writer->delete('journal/disabled/');
     $config->getValue('journal/disabled');
-    $unchanged = Recorder::finish();
-    verifyHook(array_column($unchanged['events'], null, 'id')['disabled']['hits'] === $beforeDelete + 1
-        && $unchanged['changedValues'] === $written['changedValues'], 'Deleting a missing row preserves the XML hit');
-    \Magento\Framework\App\ResourceConnection::$configRows['default/0/journal'] = 2;
-    $writer->delete('journal');
-    $config->getValue('journal/disabled');
-    verifyHook(count(Recorder::finish()['changedValues']) === 2, 'An ancestor write marks its leaves changed');
+    verifyHook(array_column(Recorder::finish()['events'], null, 'id')['disabled']['hits'] === $beforeDelete + 1,
+        'Deleting a missing row preserves the XML hit');
     foreach (['save', 'delete'] as $method) {
         (new \ReflectionProperty(Recorder::class, 'errors'))->setValue(null, []);
         $path = 'admin/system_admin_design/active_theme';
@@ -341,10 +398,9 @@ namespace {
             verifyHook(str_contains($exception->getMessage(), 'changed'), 'Mage-OS Admin theme selection is guarded without a measured declaration');
         }
     }
-    foreach (['errors', 'events', 'changedValues', 'writtenRows', 'cacheReads'] as $property) {
+    foreach (['errors', 'events', 'cacheReads'] as $property) {
         (new \ReflectionProperty(Recorder::class, $property))->setValue(null, []);
     }
-    (new \ReflectionProperty(Recorder::class, 'manifest'))->setValue(null, $manifest + ['storedValues' => []]);
     $cache = new \Magento\Framework\App\Cache\Type\Config();
     \Magento\Config\App\Config\Source\RuntimeConfigSource::$rows = ['default' => ['journal' => ['title' => '1']]];
     $system = new \Magento\Config\App\Config\Type\System($cache);
@@ -354,9 +410,7 @@ namespace {
         $cached = new \Magento\Framework\App\Config($cachedSystem);
         verifyHook($cached->getValue('journal/title') === '1', 'The native accessor still returns the cached value');
         $data = Recorder::finish();
-        verifyHook(!$data['events'] && ($data['cacheReads'] ?? []) === [
-            ['path' => 'journal/title', 'scope' => ['type' => 'default', 'code' => '']],
-        ], 'An equal cached database value must not inherit XML coverage after the row is removed');
+        verifyHook(!$data['events'] && !isset($data['cacheReads']), 'An equal cached database value has proven external provenance');
     }
     unset($cache::$entries['system_default']);
     foreach ([new \Magento\Config\App\Config\Type\System($cache), new \Magento\Config\App\Config\Type\System($cache)] as $cleanSystem) {
@@ -377,7 +431,6 @@ namespace {
     (new \Magento\Framework\App\Config(new \Magento\Config\App\Config\Type\System($cache)))->getValue('journal/title');
     verifyHook(Recorder::finish()['events'][0]['hits'] === 3, 'A rewritten equal-value cache entry without provenance must not earn credit');
 
-    $read = ['path' => 'journal/title', 'scope' => ['type' => 'default', 'code' => '']];
     $envName = 'CONFIG__DEFAULT__JOURNAL__TITLE';
     foreach (['deployment files', 'environment variables'] as $source) {
         $cache::$entries = [];
@@ -392,34 +445,10 @@ namespace {
             $cached = new \Magento\Framework\App\Config($cachedSystem);
             verifyHook($cached->getValue('journal/title') === '1', 'A removed deployment override still has its cached value');
             $record = Recorder::finish();
-            verifyHook($record['events'][0]['hits'] === 3 && ($record['cacheReads'] ?? []) === [$read],
+            verifyHook($record['events'][0]['hits'] === 3 && !isset($record['cacheReads']),
                 "An equal cached override from $source cannot earn XML credit");
         }
     }
 
-    $row = ['path' => 'journal/title', 'scope' => 'default', 'scope_id' => '0', 'value' => '1'];
-    $external = $manifest;
-    unset($external['originScopes']['default']['journal/title'], $external['valueHashes']['default']['journal/title']);
-    $external['storedValues']['journal/title'] = Xml::storedValues([$row]);
-    $external['externalValueHashes']['default']['journal/title'] = hash('sha256', json_encode('1'));
-    (new \ReflectionProperty(Recorder::class, 'manifest'))->setValue(null, $external);
-    $added = ['path' => 'journal/title', 'scope' => ['type' => 'websites', 'code' => 'new_site']];
-    foreach ([false, true] as $suppliedByDatabase) {
-        $cache::$entries = [];
-        \Magento\Config\App\Config\Source\RuntimeConfigSource::$rows = $suppliedByDatabase ? ['default' => ['journal' => ['title' => '1']]] : [];
-        $system = new \Magento\Config\App\Config\Type\System($cache);
-        verifyHook($system->get('websites/new_site/journal/title') === '1', 'The native scope caches the initial source');
-        \Magento\Config\App\Config\Source\RuntimeConfigSource::$rows = ['default' => ['journal' => ['title' => '1']]];
-        \Magento\Framework\App\ResourceConnection::$storedRows = [$row];
-        foreach ([$system, new \Magento\Config\App\Config\Type\System($cache)] as $cachedSystem) {
-            (new \ReflectionProperty(Recorder::class, 'addedScopes'))->setValue(null, []);
-            $cached = new \Magento\Framework\App\Config($cachedSystem);
-            verifyHook($cached->getValue('journal/title', 'website', 'new_site') === '1', 'The restored parent leaves the cached value unchanged');
-            $record = Recorder::finish();
-            $expected = $suppliedByDatabase ? $added : $added + ['ambiguousLeaves' => ['journal/title']];
-            verifyHook(($record['addedScopes'] ?? []) === [$expected] && !isset($record['changedValues']),
-                'An equal cached fallback keeps its XML warning only when the database did not supply it');
-        }
-    }
     echo "Native OpenTelemetry callbacks preserve configuration cache provenance, results, flags and exceptions; decorated Admin fields retain strict source validation.\n";
 }

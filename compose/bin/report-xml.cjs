@@ -15,66 +15,22 @@ const {assertSourcePath, readSources} = require('./xml-report/source-files.cjs')
 const {writeXmlPages} = require('./report-views/xml.cjs');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const callbackKey = ({subject, method, phase}) => hash(JSON.stringify([subject, method, phase]));
-const ADDED_SCOPE_REASON = 'Used in a store or website scope that was not present when collection started; its XML origin in that scope is unmeasured.';
-const CHANGED_VALUE_REASON = 'Read after its stored value changed during collection; the XML origin of the new value is unmeasured.';
 const CACHE_READ_REASON = 'Read from configuration without confirmed XML provenance in the cache.';
 const sameCode = (left, right) => left.toLowerCase() === right.toLowerCase();
-const leavesUnder = (configs, read) => [...configs.keys()].filter(leaf => read === '' || leaf === read || leaf.startsWith(`${read}/`));
-// The supported config declarations (by path in `configs`) that can supply a value read under `read` in a
-// store or website added during collection. Like Magento's fallback, the scope takes its own declaration,
-// else its website's value, else the default one; store and website codes compare case-insensitively.
-// A run-start parent normally supplies its run-start origin. An ambiguous cached read can still use XML
-// that was shadowed when the run started.
-// An unknown code or website widens the candidates, so nothing is credited wrongly.
-function addedScopeOrigins(manifest, configs, read, scope, excludedLeaves, ambiguousLeaves) {
-    const startCodes = type => Object.values(manifest.scopes?.[type] || {});
-    const startCode = (type, code) => startCodes(type).find(start => sameCode(start, code));
-    const startOrigins = (type, code, leaf) => {
-        const key = type === 'default' ? 'default/' + leaf : `${type}/${code}/${leaf}`;
-        const origin = manifest.origins?.[key];
-        if (origin) return [origin];
-        return ambiguousLeaves.has(leaf) ? [...valueOrigins(manifest, configs, [leaf], {type, code})] : [];
-    };
-    // The leaf's XML declarations for an added scope; with an unknown code, for any
-    // scope of the type that did not exist when collection started.
-    const addedDeclarations = (type, code, leaf) => (configs.get(leaf) || []).filter(item => item.declaredScope.type === type
-        && (code === undefined ? !startCode(type, item.declaredScope.code) : sameCode(item.declaredScope.code, code))).map(item => item.id);
-    // An added scope's own declaration ends the fallback when its code is known;
-    // otherwise its parent can supply the value as well.
-    const addedLevel = (type, code, leaf, parent) => {
-        const own = addedDeclarations(type, code, leaf);
-        return code !== undefined && own.length ? own : [...own, ...parent()];
-    };
-    const defaultLevel = leaf => startOrigins('default', '', leaf);
-    // A run-start website supplies its resolved run-start origin; an added one its own declaration, else default.
-    const websiteLevel = (code, leaf) => {
-        const start = code === undefined ? undefined : startCode('websites', code);
-        return start !== undefined ? startOrigins('websites', start, leaf) : addedLevel('websites', code, leaf, () => defaultLevel(leaf));
-    };
-    // A store's website; when it is unknown, any run-start website or an added one.
-    const storeParent = leaf => scope.website !== undefined ? websiteLevel(scope.website, leaf)
-        : [...startCodes('websites').flatMap(code => websiteLevel(code, leaf)), ...websiteLevel(undefined, leaf)];
-    return new Set(leavesUnder(configs, read).filter(leaf => !excludedLeaves.has(leaf)).flatMap(leaf => scope.type === 'websites'
-        ? addedLevel('websites', scope.code, leaf, () => defaultLevel(leaf))
-        : addedLevel('stores', scope.code, leaf, () => storeParent(leaf))));
-}
-// A run-start scope's original XML declaration, or the declarations along its fallback
-// chain that can be exposed when an external override is removed.
-function valueOrigins(manifest, configs, leaves, scope) {
-    const startId = (type, code) => Object.entries(manifest.scopes?.[type] || {}).find(([id, start]) => id === code || sameCode(start, code))?.[0];
+function cacheReadOrigins(manifest, candidates, scope) {
+    const startId = (type, code) => Object.entries(manifest.scopes?.[type] || {})
+        .find(([id, start]) => id === code || sameCode(start, code))?.[0];
+    const code = (type, requested) => manifest.scopes?.[type]?.[startId(type, requested)]
+        ?? (/^\d+$/.test(requested) || !requested ? undefined : requested);
     const chain = [['default', '']];
-    if (scope.type === 'websites') chain.push(['websites', manifest.scopes?.websites?.[startId('websites', scope.code)]]);
+    if (scope.type === 'websites') chain.push(['websites', code('websites', scope.code)]);
     if (scope.type === 'stores') {
         const store = startId('stores', scope.code);
-        chain.push(['websites', manifest.scopes?.websites?.[manifest.storeWebsites?.[store]]], ['stores', manifest.scopes?.stores?.[store]]);
+        chain.push(['websites', scope.website ?? manifest.scopes?.websites?.[manifest.storeWebsites?.[store]]],
+            ['stores', code('stores', scope.code)]);
     }
-    const inChain = item => chain.some(([type, code]) => item.declaredScope.type === type
-        && (type === 'default' || code === undefined || sameCode(item.declaredScope.code, code)));
-    const prefix = scope.type === 'default' ? 'default/' : `${scope.type}/${scope.code}/`;
-    return new Set(leaves.flatMap(leaf => {
-        const origin = manifest.origins?.[prefix + leaf];
-        return origin ? [origin] : (configs.get(leaf) || []).filter(inChain).map(item => item.id);
-    }));
+    return candidates.filter(item => chain.some(([type, candidate]) => item.declaredScope.type === type
+        && (type === 'default' || candidate === undefined || sameCode(item.declaredScope.code, candidate))));
 }
 function pluginCallback(item, area, key) {
     assert.equal(item?.family, 'plugins');
@@ -136,14 +92,9 @@ function merge(manifest, records, sources, browserObservations = []) {
         if (!configs.has(item.path)) configs.set(item.path, []);
         configs.get(item.path).push(item);
     }
-    // Config declarations whose XML origin is unmeasured for some read, with the reasons.
-    // A read limits only the declarations that can supply its value.
-    const limitedConfigs = new Map();
-    const limit = (id, reason) => {
-        if (!limitedConfigs.has(id)) limitedConfigs.set(id, new Set());
-        limitedConfigs.get(id).add(reason);
-    };
-    const limitationReasons = item => (item.family === 'config' && limitedConfigs.get(item.id)) || new Set();
+    // An uncertain read limits only declarations that could have supplied its value.
+    const modularIds = manifest.modularOrigins && new Set(Object.values(manifest.modularOrigins));
+    const limitedConfigs = new Set();
     const requests = [];
     const commands = new Map();
     const warnings = [];
@@ -178,26 +129,15 @@ function merge(manifest, records, sources, browserObservations = []) {
                 limitedHandles.get(key).add(reason);
             }
         }
-        for (const {path: read, scope, storedOverrides = [], maskedLeaves = [], ambiguousLeaves = [], ...other} of record.addedScopes || []) {
-            assert.ok(typeof read === 'string' && !Object.keys(other).length, 'Invalid added-scope read');
-            const withinRead = leaf => typeof leaf === 'string' && leaf && (read === '' || leaf === read || leaf.startsWith(read + '/'));
-            assert.ok(Array.isArray(storedOverrides) && storedOverrides.every(withinRead), 'Invalid added-scope stored override');
-            assert.ok(Array.isArray(maskedLeaves) && maskedLeaves.every(withinRead), 'Invalid added-scope masked leaf');
-            assert.ok(Array.isArray(ambiguousLeaves) && ambiguousLeaves.every(withinRead), 'Invalid added-scope ambiguous leaf');
-            const {type, code, id, website, ...rest} = scope || {};
-            assert.ok(['websites', 'stores'].includes(type) && !Object.keys(rest).length
-                && (code === undefined) !== (id === undefined) && (code === undefined || typeof code === 'string' && code !== '')
-                && (id === undefined || /^\d+$/.test(id))
-                && (website === undefined || type === 'stores' && typeof website === 'string' && website !== ''), 'Invalid added scope');
-            const excluded = new Set([...storedOverrides, ...maskedLeaves]);
-            for (const id of addedScopeOrigins(manifest, configs, read, scope, excluded, new Set(ambiguousLeaves))) limit(id, ADDED_SCOPE_REASON);
-        }
-        for (const [entries, reason, label] of [[record.changedValues, CHANGED_VALUE_REASON, 'changed-value'], [record.cacheReads, CACHE_READ_REASON, 'cache']]) {
-            for (const {path: read, scope, ...rest} of entries || []) {
-                assert.ok(typeof read === 'string' && read && !Object.keys(rest).length && ['default', 'websites', 'stores'].includes(scope?.type)
-                    && Object.keys(scope).length === 2 && typeof scope.code === 'string' && (scope.type === 'default') === (scope.code === ''),
-                    'Invalid ' + label + ' read');
-                for (const id of valueOrigins(manifest, configs, leavesUnder(configs, read), scope)) limit(id, reason);
+        for (const [reads, uncertain] of [[record.externalReads, false], [record.cacheReads, true]]) {
+            for (const {path: read, scope, ...rest} of reads || []) {
+                const {type, code, website, ...scopeRest} = scope || {};
+                assert.ok(typeof read === 'string' && read && !Object.keys(rest).length && !Object.keys(scopeRest).length
+                    && ['default', 'websites', 'stores'].includes(type) && typeof code === 'string' && (type !== 'default' || code === '')
+                    && (website === undefined || (type === 'stores' && typeof website === 'string' && website)), 'Invalid cache read');
+                if (!uncertain) continue;
+                const candidates = (configs.get(read) || []).filter(item => !modularIds || modularIds.has(item.id));
+                for (const item of cacheReadOrigins(manifest, candidates, scope)) limitedConfigs.add(item.id);
             }
         }
         for (const [id, areas] of Object.entries(record.ambiguousPlugins || {})) {
@@ -300,6 +240,7 @@ function merge(manifest, records, sources, browserObservations = []) {
                 assert.equal(event.type, item.family === 'config' ? 'config-read' : 'system-field-render');
                 assert.ok(['default', 'websites', 'stores'].includes(event.requestedScope.type));
                 assert.equal(typeof event.requestedScope.code, 'string');
+                if (item.family === 'config' && modularIds) assert.ok(modularIds.has(item.id), 'Configuration evidence has no modular origin');
                 evidence.requestedScope = event.requestedScope;
             }
             if (covers && (item.family !== 'layout' || countsAsLayoutCoverage(event.type))) item.hits += event.hits;
@@ -382,9 +323,9 @@ function merge(manifest, records, sources, browserObservations = []) {
                         warnings.push({path: file.path, declaration: item.id, area, reason: outcome.reason});
                     }
                 }
-            } else if (item.supported && limitationReasons(item).size) {
-                // The run-start manifest cannot attribute these reads; covered declarations keep their own evidence.
-                item.reason = [...limitationReasons(item)].sort().map(reason => reason.replace(/\.$/, '')).join('. ');
+            } else if (item.supported && limitedConfigs.has(item.id)) {
+                // A proven read still covers a declaration for which another read was uncertain.
+                item.reason = CACHE_READ_REASON;
                 if (!item.hits) item.state = 'unmeasured';
                 warnings.push({path: file.path, declaration: item.id, reason: item.reason});
             } else if (!item.supported) warnings.push({path: file.path, declaration: item.id, reason: item.reason});

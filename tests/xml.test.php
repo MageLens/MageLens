@@ -165,14 +165,13 @@ checkXml($maskedThemes['default']['design'] === $themeData['default']['design']
 $fields[1]['supported'] = false;
 $shared = ['run' => 'test', 'observers' => ['global' => ['event' => ['hash' => 'observer-hash']]]];
 $path = $headings[0]['path'];
+$shared['modularOrigins'] = ["default/$path" => 'default-id'];
+$shared['configProviders'] = 'configuration-provider-digest';
 [$report, $collector] = xmlManifestPayloads($shared, [
     'files' => [['declarations' => $headings], ['declarations' => $fields]],
     'origins' => ["default/$path" => 'default-id', "stores/reading/$path" => 'store-id'],
     'valueHashes' => ["default/$path" => 'default-hash', "stores/reading/$path" => 'store-hash'],
-], [$path => [['scope' => 'default', 'scope_id' => '0', 'value' => 'Stored']], "$path/nested" => [['scope' => 'default', 'scope_id' => '0', 'value' => 'Below']],
-    'application_blog' => [['scope' => 'stores', 'scope_id' => '1', 'value' => 'Above']],
-    'application_blog/display' => [], 'unrelated/path' => []],
-    ["websites/db_website/$path" => 'database-hash', 'default/unrelated/path' => 'unrelated-hash']);
+]);
 checkXml($collector['id'] === $report['id'] && $collector['observers'] === $report['observers'],
     'Report and collector share the same manifest identity and observer registrations');
 checkXml($collector['paths'] === ['' => false, 'design/theme' => true, 'design' => false,
@@ -185,25 +184,8 @@ checkXml(Xml::configurationAffects($collector['paths'], 'admin/system_admin_desi
     'The Mage-OS Admin theme source is guarded without an inventoried declaration, including ancestor writes');
 checkXml($collector['fields'][$fields[0]['path']] === [$fields[0]['id']] && !isset($collector['fields'][$fields[1]['path']]),
     'Collector includes supported fields only');
-checkXml($collector['originScopes'] === ['default' => [$path => 'default-id'], 'stores/reading' => [$path => 'store-id']]
-    && $collector['valueHashes'] === ['default' => [$path => 'default-hash'], 'stores/reading' => [$path => 'store-hash']],
-    'Collector indexes matching origin IDs and hashes by scope and path');
-checkXml($collector['storedValues'] === [$path => ['default/0' => hash('sha256', serialize([$path => 'Stored', "$path/nested" => 'Below'])), 'stores/1' => hash('sha256', serialize(['application_blog' => 'Above']))]]
-    && !isset($report['storedValues']),
-    'Collector snapshots stored rows of tracked configuration leaves only');
-checkXml($collector['externalValueHashes'] === ['websites/db_website' => [$path => 'database-hash']] && !isset($report['externalValueHashes']),
-    'Collector keeps the run-start hashes of tracked values the database supplied');
-checkXml(Xml::storedValues([['path' => 'a/b', 'scope' => 'stores', 'scope_id' => 1, 'value' => null],
-        ['path' => 'a/b/c', 'scope' => 'default', 'scope_id' => '0', 'value' => '5'], ['path' => 'a/b', 'scope' => 'default', 'scope_id' => 0, 'value' => 5]])
-    === ['default/0' => hash('sha256', serialize(['a/b' => '5', 'a/b/c' => '5'])), 'stores/1' => hash('sha256', serialize(['a/b' => null]))],
-    'Stored rows of a leaf and below it are grouped by scope and ID, whatever types the driver returns');
-$tracked = ['' => false, 'a' => false, 'a/b' => true, 'a/c' => true, 'a/c/d' => true, 'x' => false];
-checkXml(Xml::storedRowLeaves($tracked, 'a/b/c/d') === ['a/b'] && Xml::storedRowLeaves($tracked, 'a') === ['a/b', 'a/c', 'a/c/d']
-    && Xml::storedRowLeaves($tracked, 'a/c') === ['a/c', 'a/c/d'] && Xml::storedRowLeaves($tracked, 'a/c/d/e') === ['a/c', 'a/c/d']
-    && Xml::storedRowLeaves($tracked, 'a/x') === [] && Xml::storedRowLeaves($tracked, 'unrelated') === [],
-    'A stored row belongs to every tracked leaf whose query returns it, including nested tracked paths');
-checkXml(Xml::storedRowsQuery('core_config_data', 'a_b/c%/d') === ['SELECT path, scope, scope_id, value FROM core_config_data WHERE path IN (?, ?, ?) OR path LIKE ?',
-    ['a_b/c%/d', 'a_b/c%', 'a_b', 'a_b/c%/d/%']], 'Stored rows of a leaf, its ancestors and below it are queried');
+checkXml($collector['modularOrigins'] === $shared['modularOrigins'] && $collector['configProviders'] === $shared['configProviders'],
+    'The collector indexes XML declarations by their declaring scope and configuration source digest');
 // Finalization permits new scopes while protecting XML evidence for run-start scopes (#139).
 $start = ['id' => 'start', 'run' => 'test', 'scopes' => ['default' => ['' => ''], 'stores' => ['1' => 'default'], 'websites' => ['1' => 'base']],
     'storeWebsites' => ['1' => '1'], 'scopeCodes' => ['stores' => ['default' => true]], 'origins' => ["default/$path" => 'default-id', "stores/default/$path" => 'default-id'],

@@ -6,12 +6,13 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/xml-data.php';
+require_once __DIR__ . '/xml-config-cache.php';
 require_once __DIR__ . '/xml-family-evidence.php';
 require_once __DIR__ . '/xml-layout-manifest.php';
 require_once __DIR__ . '/xml-observer-manifest.php';
 require_once __DIR__ . '/xml-plugin-manifest.php';
 require_once __DIR__ . '/xml-preference-manifest.php';
-use MageLens\XmlCoverage\{Xml, FamilyEvidence, LayoutManifest, ObserverManifest, PluginManifest, PreferenceManifest};
+use MageLens\XmlCoverage\{Xml, ConfigCache, FamilyEvidence, LayoutManifest, ObserverManifest, PluginManifest, PreferenceManifest};
 
 // The database and deployment state the manifest is prepared from, in parts so
 // that `check` can accept what tests may change during collection.
@@ -177,6 +178,10 @@ function prepareXmlManifests($om, array $run): array
     $property->setValue($reader, $resolver);
     $symbolic = $reader->read()['data'];
     $providers = $resolver->providers;
+    $configProviders = ConfigCache::providerDigest($providers);
+    $modularOrigins = array_filter(Xml::leaves($symbolic), static fn($id, $key) => !Xml::transformedThemePath($key)
+        && is_string($id) && isset($ids[$id]), ARRAY_FILTER_USE_BOTH);
+    ksort($modularOrigins);
     // Follow the installed aggregate's ordered source list. Every non-modular
     // provider masks XML ownership, including custom/equal-valued overrides.
     $aggregate = $om->get('systemConfigSourceAggregated');
@@ -195,8 +200,6 @@ function prepareXmlManifests($om, array $run): array
     // Use the platform preprocessor and fallback for scope inheritance, including
     // case/code aliases and environment overrides; retain only known origin IDs.
     $symbolic = $om->get(\Magento\Framework\App\Config\PreProcessorComposite::class)->process($symbolic);
-    // Keep each scope's direct configuration for shape masks and future scopes.
-    $scopedConfiguration = $symbolic;
     $symbolic = $om->get(\Magento\Store\Model\Config\Processor\Fallback::class)->process($symbolic);
     $origins = [];
     foreach (Xml::leaves($symbolic) as $key => $id) {
@@ -213,15 +216,6 @@ function prepareXmlManifests($om, array $run): array
     foreach ($origins as $key => $id) {
         $valueHashes[$key] = hash('sha256', json_encode($freshLeaves[$key] ?? null, JSON_THROW_ON_ERROR));
     }
-    // Values the database or env.php supplied: a test that removes such an
-    // override during collection can expose an XML declaration.
-    $externalValueHashes = [];
-    $tracked = Xml::configurationPaths($files);
-    foreach (array_diff_key($freshLeaves, $origins) as $key => $value) {
-        $leaf = preg_replace('~^(?:default|(?:websites|stores)/[^/]+)/~', '', $key);
-        if (!empty($tracked[$leaf])) $externalValueHashes[$key] = hash('sha256', json_encode($value, JSON_THROW_ON_ERROR));
-    }
-
     $fields = []; $activeSystem = [];
     foreach (['global', 'adminhtml'] as $scope) foreach ($originalResolver->get('system.xml', $scope) as $file => $source) {
         $providers[$file] = hash('sha256', $source);
@@ -295,14 +289,6 @@ function prepareXmlManifests($om, array $run): array
         \Magento\Config\Block\System\Config\Form\Field::class => ['render']] as $class => $methods) {
         foreach ($methods as $method) if (!(new ReflectionMethod($class, $method))->isPublic()) throw new RuntimeException('Unsupported XML hook method');
     }
-    // Run-start snapshot of stored values: a later read that differs from the
-    // manifest is a change during collection only if these rows changed.
-    $resource = $om->get(\Magento\Framework\App\ResourceConnection::class);
-    $stored = [];
-    foreach ($resource->getConnection()->fetchAll('SELECT path, scope, scope_id, value FROM '
-        . $resource->getTableName('core_config_data') . ' ORDER BY path, scope, scope_id') as $row) {
-        $stored[$row['path']][] = ['scope' => $row['scope'], 'scope_id' => $row['scope_id'], 'value' => $row['value']];
-    }
     return xmlManifestPayloads(
         [
             'run' => $run['id'],
@@ -314,6 +300,8 @@ function prepareXmlManifests($om, array $run): array
             'scopeCodes' => $scopeCodes,
             'storeWebsites' => $storeWebsites,
             'fieldHashes' => $fieldHashes,
+            'configProviders' => $configProviders,
+            'modularOrigins' => $modularOrigins,
             'familyTargets' => $familyTargets,
             'familyContracts' => $familyContracts,
         ],
@@ -326,127 +314,21 @@ function prepareXmlManifests($om, array $run): array
             'providers' => $providers,
             'valueHashes' => $valueHashes,
             'configuration' => xmlFingerprintParts($om, $files) + ['themes' => array_keys($themes)],
-        ],
-        $stored,
-        $externalValueHashes,
-        $scopedConfiguration
+        ]
     );
 }
 
-function xmlAddedScopeOverrides(array $configuration, array $scopes, array $paths): array
-{
-    $overrides = [];
-    $leaves = array_keys(array_filter($paths));
-    foreach (['websites', 'stores'] as $type) {
-        $existing = array_fill_keys(array_map('strtolower', $scopes[$type] ?? []), true);
-        foreach ($configuration[$type] ?? [] as $code => $values) {
-            $code = strtolower((string) $code);
-            if (isset($existing[$code])) continue;
-            foreach ($leaves as $leaf) {
-                $value = $values;
-                $parts = explode('/', $leaf);
-                $override = true;
-                foreach ($parts as $index => $part) {
-                    if (!is_array($value)) {
-                        // A write under this ancestor can replace the scalar with a subtree.
-                        $override = $index === 0 ? true : implode('/', array_slice($parts, 0, $index));
-                        break;
-                    }
-                    if (!array_key_exists($part, $value)) continue 2;
-                    $value = $value[$part];
-                }
-                $overrides[$type][$code][$leaf] = $override;
-            }
-        }
-    }
-    return $overrides;
-}
-
-// A scalar above a tracked XML leaf can hide it. Rows elsewhere under that
-// branch can restore its array shape, so compare the entire branch in that case.
-function xmlScalarConfigBranches(array $configuration, array $paths): array
-{
-    $ancestors = [];
-    foreach (array_keys(array_filter($paths)) as $path) {
-        while (($separator = strrpos($path, '/')) !== false) {
-            $path = substr($path, 0, $separator);
-            $ancestors[$path] = true;
-        }
-    }
-    $find = static fn(array $values): array => array_fill_keys(
-        array_keys(array_intersect_key(Xml::leaves($values), $ancestors)), true
-    );
-    $branches = ['default' => $find($configuration['default'] ?? [])];
-    foreach (['websites', 'stores'] as $type) {
-        foreach ($configuration[$type] ?? [] as $code => $values) {
-            $prefix = $type . '/' . strtolower((string) $code);
-            $branches[$prefix] = ($branches[$prefix] ?? []) + $find($values);
-        }
-    }
-    return array_filter($branches);
-}
-
-function xmlManifestPayloads(array $shared, array $report, array $stored = [], array $externalValueHashes = [], array $scopedConfiguration = []): array
+function xmlManifestPayloads(array $shared, array $report): array
 {
     $manifest = $shared + $report;
     $id = hash('sha256', json_encode($manifest, JSON_THROW_ON_ERROR));
     $manifest['id'] = $id;
-    $collector = $shared + [
-        'id' => $id,
-        'paths' => Xml::configurationPaths($report['files']),
-        'fields' => [],
-        'originScopes' => [],
-        'originScopeTypes' => [],
-        'valueHashes' => [],
-    ];
-
-    $originIds = array_fill_keys(array_values($report['origins']), true);
+    $collector = $shared + ['id' => $id, 'paths' => Xml::configurationPaths($report['files']), 'fields' => []];
     foreach ($report['files'] as $file) {
         foreach ($file['declarations'] as $item) {
-            if ($item['supported'] && $item['family'] === 'system') {
-                $collector['fields'][$item['path']] = [$item['id']];
-            }
-            if ($item['family'] === 'config' && isset($originIds[$item['id']])) {
-                $collector['originScopeTypes'][$item['id']] = $item['declaredScope']['type'];
-            }
+            if ($item['supported'] && $item['family'] === 'system') $collector['fields'][$item['path']] = [$item['id']];
         }
     }
-    $collector['scalarBranches'] = xmlScalarConfigBranches($scopedConfiguration, $collector['paths']);
-    $comparisonPaths = array_replace($collector['paths'], ...array_values($collector['scalarBranches']));
-    // An ancestor or descendant row can hide a leaf from the fresh values.
-    $rowsByPath = [];
-    $collector['maskedLeaves'] = [];
-    foreach ($stored as $path => $rows) {
-        foreach (Xml::storedRowLeaves($comparisonPaths, (string) $path) as $leaf) {
-            foreach ($rows as $row) {
-                $rowsByPath[$leaf][] = ['path' => $path] + $row;
-                if ($leaf !== $path && !empty($collector['paths'][$leaf])) {
-                    $collector['maskedLeaves'][$leaf][$row['scope'] . '/' . $row['scope_id']] = true;
-                }
-            }
-        }
-    }
-    $collector['storedValues'] = array_map([Xml::class, 'storedValues'], $rowsByPath);
-    $collector['addedScopeOverrides'] = xmlAddedScopeOverrides($scopedConfiguration, $shared['scopes'] ?? [], $collector['paths']);
-    $scopeAndLeaf = static function (string $key): array {
-        [$scope, $leaf] = explode('/', $key, 2);
-        if ($scope !== 'default') {
-            [$code, $leaf] = explode('/', $leaf, 2);
-            $scope .= '/' . $code;
-        }
-        return [$scope, $leaf];
-    };
-    foreach ($report['origins'] as $key => $originId) {
-        [$scope, $leaf] = $scopeAndLeaf($key);
-        $collector['originScopes'][$scope][$leaf] = $originId;
-        $collector['valueHashes'][$scope][$leaf] = $report['valueHashes'][$key];
-    }
-    $collector['externalValueHashes'] = [];
-    foreach ($externalValueHashes as $key => $hash) {
-        [$scope, $leaf] = $scopeAndLeaf($key);
-        if (!empty($collector['paths'][$leaf])) $collector['externalValueHashes'][$scope][$leaf] = $hash;
-    }
-
     return [$manifest, $collector];
 }
 

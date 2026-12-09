@@ -7,22 +7,30 @@
 declare(strict_types=1);
 namespace MageLens\XmlCoverage;
 
-use Magento\Config\App\Config\Source\RuntimeConfigSource;
+use Magento\Config\App\Config\Source\ModularConfigSource;
 use Magento\Config\App\Config\Type\System;
+use Magento\Config\App\Config\Type\System\Reader;
 use Magento\Config\Model\Config\Processor\EnvironmentPlaceholder;
 use Magento\Config\Model\Placeholder\Environment;
 use Magento\Framework\App\Cache\Type\Config;
-use Magento\Framework\App\Config\InitialConfigSource;
+use Magento\Framework\App\Config\ConfigSourceAggregated;
+use Magento\Framework\App\Config\ConfigSourceInterface;
+use Magento\Framework\App\Config\Initial\Reader as InitialReader;
+use Magento\Framework\App\Config\PreProcessorComposite;
 use Magento\Framework\Cache\Frontend\Decorator\Bare;
 use Magento\Framework\Cache\Frontend\Decorator\TagScope;
+use Magento\Framework\Config\FileIterator;
+use Magento\Framework\Config\FileResolverInterface;
+use Magento\Framework\Stdlib\ArrayManager;
+use Magento\Store\Model\Config\Processor\Fallback;
+use Magento\Theme\Model\Config\Processor\DesignTheme;
 use function OpenTelemetry\Instrumentation\hook;
 
 require_once __DIR__ . '/xml-data.php';
 
 final class ConfigCache
 {
-    private const PROVENANCE_KEY = 'magelens_system_config_origins_v2';
-    private const EXTERNAL_SOURCES = [RuntimeConfigSource::class, InitialConfigSource::class];
+    private const PROVENANCE_KEY = 'magelens_system_config_origins_v3';
     private static ?\WeakMap $loaded = null;
     private static ?\WeakMap $prepared = null;
     private static array $reading = [];
@@ -34,10 +42,13 @@ final class ConfigCache
         self::$loaded = new \WeakMap();
         self::$prepared = new \WeakMap();
         hook(System::class, 'readData', self::beginRead(...), self::endRead(...));
-        foreach (self::EXTERNAL_SOURCES as $source) {
-            hook($source, 'get', null, self::externalSource(...));
-        }
+        hook(ConfigSourceAggregated::class, 'get', self::beginAggregate(...), self::endAggregate(...));
+        hook(ConfigSourceInterface::class, 'get', null, self::source(...));
+        hook(FileResolverInterface::class, 'get', null, self::xmlFiles(...));
+        hook(FileIterator::class, 'current', null, self::xmlFileBytes(...));
         hook(Environment::class, 'restore', null, self::environmentPath(...));
+        hook(PreProcessorComposite::class, 'process', null, self::preprocessed(...));
+        hook(Fallback::class, 'process', null, self::fallback(...));
         hook(System::class, 'cacheData', self::beginSave(...), self::endSave(...));
         hook(System::class, 'prepareDataForCache', null, self::prepared(...));
         hook(System::class, 'cachePreparedData', self::beginPreparedSave(...), self::endSave(...));
@@ -48,86 +59,178 @@ final class ConfigCache
         }
     }
 
-    // Null when the cache entry has no verified source paths.
-    public static function externalAffects(System $system, string $scope, string $leaf, array $fallback): ?bool
+    // A declaring XML path, false for a known external source, or null when the
+    // generation cannot establish the origin. Scope keys are Magento's exact aliases.
+    public static function origin(System $system, string $scope, string $leaf, ?string $providers, bool $scalar = true): string|false|null
     {
         $loaded = self::$loaded[$system] ?? [];
-        $scope = strtolower($scope);
-        $paths = array_key_exists($scope, $loaded) ? $loaded[$scope] : ($loaded[''] ?? null);
-        if ($paths === null) return null;
-        foreach ($fallback as $prefix) {
-            $stored = $paths[strtolower($prefix)] ?? [];
-            if (!is_array($stored)) return null;
-            foreach ($stored as $path) {
-                if (!is_string($path)) return null;
-                if (Xml::storedRowAffects($leaf, $path)) return true;
-            }
+        $proof = array_key_exists($scope, $loaded) ? $loaded[$scope] : ($loaded[''] ?? null);
+        if ($proof === null) return null;
+        $origin = $proof['origins'];
+        foreach (explode('/', "$scope/$leaf") as $part) {
+            if (!is_array($origin) || !array_key_exists($part, $origin)) return $origin === false ? false : null;
+            $origin = $origin[$part];
         }
-        return false;
+        if ($origin === false || (!$scalar && is_array($origin))) return false;
+        return $scalar && is_string($origin) && $providers !== null && $providers === $proof['providers'] ? $origin : null;
+    }
+
+    public static function providerDigest(array $providers): string
+    {
+        return hash('sha256', serialize($providers));
+    }
+
+    private static function caller(string $class, string $method): bool
+    {
+        $caller = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 4)[3] ?? [];
+        return ($caller['class'] ?? null) === $class && $caller['function'] === $method;
     }
 
     private static function beginRead(System $system): void
     {
-        self::$reading[] = ['system' => $system, 'sources' => [], 'paths' => [], 'valid' => true];
+        self::$reading[] = ['system' => $system, 'aggregate' => null, 'input' => null, 'resolved' => null];
     }
 
-    private static function externalSource($source, array $params, $result, ?\Throwable $error, string $class): void
+    private static function beginAggregate(ConfigSourceAggregated $aggregate, array $params, string $class): void
     {
         $index = array_key_last(self::$reading);
-        if ($index === null || !in_array($class, self::EXTERNAL_SOURCES, true)) return;
-        if ($class === InitialConfigSource::class) {
-            // The same native class also reads module and scope metadata during a system read.
-            static $configType = null;
-            $configType ??= new \ReflectionProperty(InitialConfigSource::class, 'configType');
-            if ($configType->getValue($source) !== System::CONFIG_TYPE) return;
+        if ($index === null || $class !== ConfigSourceAggregated::class || !self::caller(Reader::class, 'read')) return;
+        static $sources = null;
+        $sources ??= new \ReflectionProperty(ConfigSourceAggregated::class, 'sources');
+        $entries = $sources->getValue($aggregate);
+        if (!is_array($entries)) return;
+        self::$reading[$index]['aggregate'] = [
+            'subject' => $aggregate, 'sources' => array_values(array_column($entries, 'source')),
+            'next' => 0, 'origins' => [], 'providers' => [], 'iterator' => null, 'valid' => true,
+        ];
+    }
+
+    private static function xmlFiles($resolver, array $params, $result, ?\Throwable $error): void
+    {
+        $index = array_key_last(self::$reading);
+        if ($index === null || $error || ($params[0] ?? null) !== 'config.xml'
+            || !self::caller(InitialReader::class, 'read')) return;
+        $frame = &self::$reading[$index]['aggregate'];
+        $expected = $frame['sources'][$frame['next'] ?? 0] ?? null;
+        if (!$expected instanceof ModularConfigSource) return;
+        if ($result instanceof FileIterator) {
+            // Observe the bytes as the native reader consumes its lazy file iterator.
+            $frame['iterator'] = $result;
+            return;
         }
-        $frame = &self::$reading[$index];
-        if (isset($frame['sources'][$class]) || $error || ($params[0] ?? '') !== '' || !is_array($result)) {
+        if (!is_array($result)) { $frame['valid'] = false; return; }
+        $frame['iterator'] = null;
+        foreach ($result as $file => $bytes) {
+            if (!is_string($file) || !is_string($bytes)) { $frame['valid'] = false; return; }
+            $frame['providers'][$file] = hash('sha256', $bytes);
+        }
+    }
+
+    private static function xmlFileBytes(FileIterator $iterator, array $params, $result, ?\Throwable $error): void
+    {
+        $index = array_key_last(self::$reading);
+        if ($index === null || (self::$reading[$index]['aggregate']['iterator'] ?? null) !== $iterator) return;
+        $frame = &self::$reading[$index]['aggregate'];
+        $file = $iterator->key();
+        if ($error || !is_string($file) || !is_string($result)) { $frame['valid'] = false; return; }
+        $frame['providers'][$file] = hash('sha256', $result);
+    }
+
+    private static function source($source, array $params, $result, ?\Throwable $error, string $class): void
+    {
+        $index = array_key_last(self::$reading);
+        if ($index === null) return;
+        $frame = &self::$reading[$index]['aggregate'];
+        if ($frame === null) return;
+        $caller = debug_backtrace(DEBUG_BACKTRACE_PROVIDE_OBJECT | DEBUG_BACKTRACE_IGNORE_ARGS, 3)[2] ?? [];
+        if (($caller['object'] ?? null) !== $frame['subject'] || $caller['function'] !== 'get') return;
+        if (($frame['sources'][$frame['next']++] ?? null) !== $source || $error || ($params[0] ?? '') !== '') {
             $frame['valid'] = false;
             return;
         }
-        $frame['sources'][$class] = true;
-        $paths = self::sourcePaths($result);
-        if ($paths === null) $frame['valid'] = false;
-        else $frame['paths'] = array_merge_recursive($frame['paths'], $paths);
+        // Observe the actual ordered providers. Equal array values still replace
+        // earlier ownership, and a scalar replaces the entire previous subtree.
+        $xml = $source instanceof ModularConfigSource
+            ? ($class === ModularConfigSource::class && get_class($source) === ModularConfigSource::class ? true : null)
+            : false;
+        $frame['origins'] = is_array($result)
+            ? array_replace_recursive($frame['origins'], self::mark($result, $xml)) : [];
     }
 
-    private static function sourcePaths(array $result): ?array
+    private static function mark(array $data, ?bool $xml, string $prefix = ''): array
     {
-        // Retain only the paths supplied by the actual native sources.
-        if (!is_array($result['default'] ?? [])) return null;
-        $paths = ['default' => array_map('strval', array_keys(Xml::leaves($result['default'] ?? [])))];
-        foreach (['websites', 'stores'] as $type) {
-            if (!is_array($result[$type] ?? [])) return null;
-            foreach ($result[$type] ?? [] as $code => $data) {
-                if (!is_array($data)) return null;
-                $prefix = $type . '/' . strtolower((string) $code);
-                $paths[$prefix] = array_merge($paths[$prefix] ?? [], array_map('strval', array_keys(Xml::leaves($data))));
-            }
+        foreach ($data as $key => &$value) {
+            $path = $prefix === '' ? (string) $key : "$prefix/$key";
+            $value = is_array($value) ? self::mark($value, $xml, $path) : ($xml === true ? $path : $xml);
         }
-        return $paths;
+        unset($value);
+        return $data;
+    }
+
+    private static function endAggregate(ConfigSourceAggregated $aggregate, array $params, $result, ?\Throwable $error): void
+    {
+        $index = array_key_last(self::$reading);
+        if ($index === null) return;
+        $frame = self::$reading[$index]['aggregate'];
+        if (($frame['subject'] ?? null) !== $aggregate) return;
+        self::$reading[$index]['aggregate'] = null;
+        if (!$error && is_array($result) && $frame['valid'] && $frame['next'] === count($frame['sources']) && $frame['providers']) {
+            self::$reading[$index]['input'] = ['origins' => $frame['origins'], 'providers' => self::providerDigest($frame['providers']), 'preprocessed' => false];
+        }
     }
 
     private static function environmentPath($source, array $params, $result, ?\Throwable $error, string $class): void
     {
         $index = array_key_last(self::$reading);
-        if ($index === null || $error || $class !== Environment::class || !is_string($result)) return;
-        // The preprocessor actually merges these paths. Other callers only inspect them.
-        $caller = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 3)[2] ?? [];
-        if (($caller['class'] ?? null) !== EnvironmentPlaceholder::class || $caller['function'] !== 'process') return;
-        if (!preg_match('~^(default|(?:websites|stores)/[^/]+)/(.+)$~D', $result, $parts)) {
-            if (preg_match('~^(?:default|websites|stores)(?:/|$)~', $result)) self::$reading[$index]['valid'] = false;
-            return;
+        if ($index === null || !isset(self::$reading[$index]['input']) || $error || $class !== Environment::class
+            || !is_string($result) || !self::caller(EnvironmentPlaceholder::class, 'process')) return;
+        $input = &self::$reading[$index]['input'];
+        $input['origins'] = (new ArrayManager())->set($result, $input['origins'], false);
+    }
+
+    private static function preprocessed(PreProcessorComposite $preprocessor, array $params, $result, ?\Throwable $error): void
+    {
+        $index = array_key_last(self::$reading);
+        if ($index === null || !isset(self::$reading[$index]['input']) || !self::caller(Reader::class, 'read')) return;
+        static $processors = null;
+        $processors ??= new \ReflectionProperty(PreProcessorComposite::class, 'processors');
+        $classes = array_values(array_map('get_class', $processors->getValue($preprocessor)));
+        // The native theme processor only transforms theme_id, which the XML manifest handles separately.
+        self::$reading[$index]['input']['preprocessed'] = !$error
+            && !array_diff($classes, [EnvironmentPlaceholder::class, DesignTheme::class, DesignTheme::class . '\\Proxy']);
+    }
+
+    private static function fallback(Fallback $fallback, array $params, $result, ?\Throwable $error, string $class): void
+    {
+        $index = array_key_last(self::$reading);
+        if ($index === null) return;
+        $input = self::$reading[$index]['input'];
+        if ($error || !($input['preprocessed'] ?? false) || $class !== Fallback::class || !self::caller(Reader::class, 'read')) return;
+        try {
+            // Reuse Magento's actual fallback against its already loaded scope tables.
+            // The clone keeps replay out of the application's fallback state.
+            static $websites = null, $stores = null;
+            $websites ??= new \ReflectionMethod(Fallback::class, 'prepareWebsitesConfig');
+            $stores ??= new \ReflectionMethod(Fallback::class, 'prepareStoresConfig');
+            $copy = clone $fallback;
+            $origins = $input['origins'];
+            $default = $origins['default'] ?? [];
+            $websiteOrigins = $origins['websites'] ?? [];
+            self::$reading[$index]['resolved'] = ['providers' => $input['providers'], 'origins' => [
+                'default' => $default,
+                'websites' => $websites->invoke($copy, $default, $websiteOrigins),
+                'stores' => $stores->invoke($copy, $default, $websiteOrigins, $origins['stores'] ?? []),
+            ]];
+        } catch (\Throwable) {
+            // A generation without a complete native trace stays unmeasured.
         }
-        self::$reading[$index]['paths'][$parts[1]][] = $parts[2];
     }
 
     private static function endRead(System $system, array $params, $result, ?\Throwable $error): void
     {
         $frame = array_pop(self::$reading);
-        $valid = !$error && ($frame['system'] ?? null) === $system && $frame['valid']
-            && count($frame['sources']) === count(self::EXTERNAL_SOURCES);
-        self::$loaded[$system] = ['' => $valid ? $frame['paths'] : null];
+        $proof = !$error && ($frame['system'] ?? null) === $system ? $frame['resolved'] : null;
+        self::$loaded[$system] = ['' => $proof];
     }
 
     private static function beginSave(System $system): void
@@ -139,7 +242,7 @@ final class ConfigCache
     {
         $payload = $result[0][0] ?? null;
         if ($error || !is_string($payload)) return;
-        self::$prepared[$system] = ['digest' => hash('sha256', $payload), 'paths' => self::$loaded[$system][''] ?? null];
+        self::$prepared[$system] = ['digest' => hash('sha256', $payload), 'proof' => self::$loaded[$system][''] ?? null];
     }
 
     private static function beginPreparedSave(System $system, array $params): void
@@ -149,12 +252,12 @@ final class ConfigCache
         unset(self::$prepared[$system]);
         $payload = $params[0][0][0] ?? null;
         $matching = $prepared !== null && is_string($payload) && $prepared['digest'] === hash('sha256', $payload);
-        self::saveFrame($system, $matching ? $prepared['paths'] : null);
+        self::saveFrame($system, $matching ? $prepared['proof'] : null);
     }
 
-    private static function saveFrame(System $system, ?array $paths): void
+    private static function saveFrame(System $system, ?array $proof): void
     {
-        self::$saving[] = ['system' => $system, 'cache' => null, 'digests' => [], 'paths' => $paths];
+        self::$saving[] = ['system' => $system, 'cache' => null, 'digests' => [], 'proof' => $proof];
     }
 
     private static function cacheScope(mixed $id): ?string
@@ -162,7 +265,7 @@ final class ConfigCache
         if (!is_string($id)) return null;
         if ($id === 'system') return '';
         if ($id === 'system_default') return 'default';
-        if (preg_match('/^system_(stores|websites)_(.+)$/D', $id, $parts)) return $parts[1] . '/' . strtolower($parts[2]);
+        if (preg_match('/^system_(stores|websites)_(.+)$/D', $id, $parts)) return $parts[1] . '/' . $parts[2];
         return null;
     }
 
@@ -170,6 +273,9 @@ final class ConfigCache
     {
         $index = array_key_last(self::$saving);
         if ($index === null || $error || !$result || !$cache instanceof Config) return;
+        $caller = debug_backtrace(DEBUG_BACKTRACE_PROVIDE_OBJECT | DEBUG_BACKTRACE_IGNORE_ARGS, 3)[2] ?? [];
+        if (($caller['object'] ?? null) !== self::$saving[$index]['system']
+            || !in_array($caller['function'], ['cacheData', 'cachePreparedData'], true)) return;
         [$payload, $id] = $params;
         // Only the native randomized cipher identifies an individual cache write.
         if (self::cacheScope($id) === null || !in_array(System::CACHE_TAG, $params[2] ?? [], true)
@@ -181,10 +287,10 @@ final class ConfigCache
     private static function endSave(System $system, array $params, $result, ?\Throwable $error): void
     {
         $frame = array_pop(self::$saving);
-        if ($error || ($frame['system'] ?? null) !== $system || !$frame['digests'] || $frame['paths'] === null) return;
+        if ($error || ($frame['system'] ?? null) !== $system || !$frame['digests'] || $frame['proof'] === null) return;
         try {
-            $frame['cache']->save(json_encode(['digests' => $frame['digests'], 'paths' => $frame['paths']], JSON_THROW_ON_ERROR),
-                self::PROVENANCE_KEY, [System::CACHE_TAG]);
+            $payload = gzencode(json_encode(['digests' => $frame['digests'], 'proof' => $frame['proof']], JSON_THROW_ON_ERROR));
+            if ($payload !== false) $frame['cache']->save($payload, self::PROVENANCE_KEY, [System::CACHE_TAG]);
         } catch (\Throwable) {
             // A missing provenance entry leaves the corresponding read unmeasured.
         }
@@ -200,18 +306,20 @@ final class ConfigCache
             if (($frame['class'] ?? null) !== System::class || !($frame['object'] ?? null) instanceof System
                 || !in_array($frame['function'], ['loadDefaultScopeData', 'loadScopeData', 'loadAllData'], true)) continue;
             $system = $frame['object'];
-            $paths = null;
+            $proof = null;
             try {
                 $raw = $cache->load(self::PROVENANCE_KEY);
-                $proof = is_string($raw) ? json_decode($raw, true) : null;
-                if (($proof['digests'][$id] ?? null) === hash('sha256', $result) && is_array($proof['paths'] ?? null)) {
-                    $paths = $proof['paths'];
+                $decoded = is_string($raw) ? @gzdecode($raw) : false;
+                $data = is_string($decoded) ? json_decode($decoded, true, flags: JSON_THROW_ON_ERROR) : null;
+                if (($data['digests'][$id] ?? null) === hash('sha256', $result) && is_array($data['proof']['origins'] ?? null)
+                    && is_string($data['proof']['providers'] ?? null)) {
+                    $proof = $data['proof'];
                 }
             } catch (\Throwable) {
                 // The normal cache response remains usable without coverage evidence.
             }
             $loaded = $scope === '' ? [] : (self::$loaded[$system] ?? []);
-            $loaded[$scope] = $paths;
+            $loaded[$scope] = $proof;
             self::$loaded[$system] = $loaded;
             return;
         }
