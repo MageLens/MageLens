@@ -24,7 +24,7 @@ const browserVersions = {
     CYPRESS_VERSION: '16.2.0', CYPRESS_GLOBBY_VERSION: '11.1.0', TEMPLATE_COVERAGE_VERSION: '1.5.2',
     CYPRESS_CODE_COVERAGE_VERSION: '4.1.0', ISTANBUL_LIB_COVERAGE_VERSION: '3.2.3',
     ISTANBUL_LIB_INSTRUMENT_VERSION: '6.0.4', NYC_VERSION: '18.0.1', HTML_VALIDATE_VERSION: '11.21.0',
-    MUSTACHE_VERSION: '4.2.0', CORE_VERSION: '0.1.0-test.1'
+    MUSTACHE_VERSION: '4.2.0', CORE_VERSION: '0.1.0-test.1', CORE_SHA512: configured('CORE_SHA512')
 };
 const browserPackages = {
     ISTANBUL_LIB_REPORT_VERSION: 'istanbul-lib-report',
@@ -42,7 +42,7 @@ const manifestPin = (key, version) => {
 };
 const lockedPin = pin => {
     if (pin.startsWith('https://codeload.github.com/')) {
-        return {resolved: pin, version: pin.split('/').at(-1).slice(1), integrity: 'sha512-fixture'};
+        return {resolved: pin, version: pin.split('/').at(-1).slice(1), integrity: 'sha512-' + Buffer.from(configured('CORE_SHA512'), 'hex').toString('base64')};
     }
     if (pin.startsWith('npm:')) {
         const separator = pin.lastIndexOf('@');
@@ -73,7 +73,7 @@ function checkDependencyContext(directory, runner) {
         if (key === 'CORE_VERSION') {
             assert.equal(entry.resolved, expected);
             assert.equal(entry.version, configured(key));
-            assert.match(entry.integrity, /^sha512-/);
+            assert.equal(entry.integrity, 'sha512-' + Buffer.from(configured('CORE_SHA512'), 'hex').toString('base64'));
         } else if (key === 'CYPRESS_GLOBBY_VERSION') {
             assert.equal(entry.name, 'globby');
             assert.equal(entry.version, configured(key));
@@ -103,6 +103,10 @@ function checkContributorDependencies(contributorRoot, runtimeRoot, runner) {
 const runtimeRunner = () => process.env.MAGELENS_RUNNER || (JSON.parse(fs.readFileSync(path.join(root, 'package.json'))).devDependencies['@playwright/test'] ? 'playwright' : 'cypress');
 test('committed browser dependencies and locks match the central version settings', () => {
     checkDependencyContext(root, runtimeRunner());
+});
+test('the bundled host adapter matches the pinned Core package byte for byte', () => {
+    const upstream = require.resolve('@magelens/core/environmentAdapter/v1/markshust.sh');
+    assert.deepEqual(fs.readFileSync(path.join(root, 'bin/environment')), fs.readFileSync(upstream));
 });
 test('contributor tooling and the selected runtime validate their own runner and shared pins', () => {
     const contributorRoot = path.resolve(__dirname, '..');
@@ -178,7 +182,7 @@ for (const runner of ['cypress', 'playwright']) {
         };
         const contributor = createContext('contributor');
         const runtime = createContext('runtime');
-        syncDependencies(runtime, {...pins, MAGELENS_RUNNER: runner}, (_command, _args, {cwd}) => {
+        syncDependencies(runtime, {...pins, CORE_SHA512: configured('CORE_SHA512'), MAGELENS_RUNNER: runner}, (_command, _args, {cwd}) => {
             writeLock(cwd, JSON.parse(fs.readFileSync(path.join(cwd, 'package.json'))));
         });
         checkContributorDependencies(contributor, runtime, runner);
@@ -353,6 +357,11 @@ test('changing browser versions updates both manifests before npm ci, without ch
     assert.deepEqual(result.nyc, {include: ['keep']});
     assert.equal(syncDependencies(directory, selected, resolve), false);
     assert.equal(resolutions, 1, 'An unchanged rerun must not resolve dependencies again');
+
+    const installedLock = JSON.parse(fs.readFileSync(path.join(directory, 'package-lock.json')));
+    const changedArchive = {...selected, CORE_SHA512: 'ff'.repeat(64)};
+    assert.throws(() => syncDependencies(directory, changedArchive, resolve), /npm did not resolve the configured @magelens\/core/);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(directory, 'package-lock.json'))), installedLock);
 });
 
 test('failed dependency resolution preserves the working manifest and lock', t => {
@@ -371,7 +380,7 @@ for (const [theme, runner] of [['luma', 'cypress'], ['hyva', 'cypress'], ['luma'
 for (const containerOnly of [false, true]) {
 test(`installer selects ${platform}/${theme}/${runner} with ${containerOnly ? 'container-only' : 'host'} HTTPS`, t => {
     const directory = workspace(t);
-    for (const file of ['install.sh', 'bin/install', 'bin/common', 'bin/compose-project', 'bin/dependencies', 'bin/build-php-image', 'bin/prepare-images', 'bin/sync-runner-dependencies', 'bin/expose-tools', 'bin/application-domain']) {
+    for (const file of ['install.sh', 'bin/environment', 'bin/install', 'bin/common', 'bin/compose-project', 'bin/dependencies', 'bin/build-php-image', 'bin/prepare-images', 'bin/sync-runner-dependencies', 'bin/expose-tools', 'bin/application-domain']) {
         fs.mkdirSync(path.dirname(path.join(directory, file)), {recursive: true});
         fs.copyFileSync(path.join(root, file), path.join(directory, file));
     }

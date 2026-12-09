@@ -13,10 +13,10 @@ const {DatabaseSync} = require('node:sqlite');
 
 const runId = '0123456789abcdef0123456789abcdef';
 function workflow(t, args = [], failure = '', interrupted = false, runner = 'cypress', installedVersion = '6', setup = () => {}) {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-workflow-'));
+    const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-workflow-')));
     t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
     for (const name of ['bin', '.runtime', 'coverage']) fs.mkdirSync(path.join(directory, name));
-    for (const file of ['run-coverage', 'project.cjs', 'public-report.cjs']) {
+    for (const file of ['run-coverage', 'environment', 'project.cjs', 'public-report.cjs']) {
         fs.copyFileSync(projectFile('bin', file), path.join(directory, 'bin', file));
     }
     fs.writeFileSync(path.join(directory, '.runtime/installed'), installedVersion + '\n');

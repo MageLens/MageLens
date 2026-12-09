@@ -29,6 +29,7 @@
 !/bin/compose-project
 !/bin/dependencies
 !/bin/deploy-production
+!/bin/environment
 !/bin/expose-tools
 !/bin/export-coverage
 !/bin/export-coverage.cjs

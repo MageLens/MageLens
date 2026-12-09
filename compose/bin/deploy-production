@@ -4,14 +4,15 @@
 # License: see LICENSE in the repository root.
 
 source "$(dirname "$0")/common"
+source "$ROOT/bin/environment"
 [[ $# == 0 ]] || fail 'Usage: ./bin/deploy-production'
 preflight
 [[ -f .runtime/installed ]] || fail 'Run ./install.sh first.'
 lock_workflow
-dc exec -T phpfpm php /application/docker/php/theme-scope.php > .runtime/active-themes.json
-dc exec -T runner node bin/prepare.cjs --runtime-only --theme-roots .runtime/active-themes.json
+php_exec php /application/docker/php/theme-scope.php > .runtime/active-themes.json
+runner_exec node bin/prepare.cjs --runtime-only --theme-roots .runtime/active-themes.json
 script=/application/docker/php/xml-compiled-provenance.php
-inputs=$(dc exec -T phpfpm php "$script")
+inputs=$(php_exec php "$script")
 [[ "$inputs" =~ ^[a-f0-9]{64}$ ]] || fail 'Cannot establish the production DI inputs.'
-dc exec -T phpfpm php bin/magento deploy:mode:set production
-dc exec -T phpfpm php "$script" "$inputs"
+php_exec php bin/magento deploy:mode:set production
+php_exec php "$script" "$inputs"

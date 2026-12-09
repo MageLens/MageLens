@@ -41,6 +41,8 @@ function syncDependencies(root, env = process.env, execute = execFileSync) {
     if (!/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(coreVersion || '')) {
         throw new Error('Missing or invalid configured Core version');
     }
+    if (!/^[a-f0-9]{128}$/.test(env.CORE_SHA512 || '')) throw new Error('Missing or invalid Core archive checksum');
+    const coreIntegrity = 'sha512-' + Buffer.from(env.CORE_SHA512, 'hex').toString('base64');
     const core = '@magelens/core';
     requested[core] = 'https://codeload.github.com/MageLens/Core/tar.gz/refs/tags/v' + coreVersion;
     const localPackage = env.TEMPLATE_COVERAGE_PACKAGE;
@@ -51,7 +53,7 @@ function syncDependencies(root, env = process.env, execute = execFileSync) {
     const matchesPackage = (lock, name, version) => {
         const resolved = lock?.packages?.[`node_modules/${name}`];
         if (name === matcher) return resolved?.name === 'globby' && 'npm:globby@' + resolved.version === version;
-        if (name === core) return resolved?.resolved === version && resolved.version === coreVersion && Boolean(resolved.integrity);
+        if (name === core) return resolved?.resolved === version && resolved.version === coreVersion && resolved.integrity === coreIntegrity;
         if (name === library && localPackage) return resolved?.integrity === integrity;
         return resolved?.version === version;
     };
