@@ -147,6 +147,19 @@ test('XML reports reject stale, unknown, incomplete and changed-source evidence'
     assert.throws(() => merge(manifest, [], sources));
     assert.throws(() => merge(manifest, [record], {[manifest.files[0].path]: Buffer.from('changed')}), /source changed/);
 });
+test('Added-scope database overrides leave run-start XML measurement intact', () => {
+    const {manifest, record, sources} = fixture();
+    manifest.origins = {'default/blog/display/first': 'first', 'default/blog/display/second': 'second'};
+    const added = {path: 'blog/display', scope: {type: 'websites', code: 'new_site'}, storedOverrides: ['blog/display/first']};
+    const result = merge(manifest, [{...record, events: [], addedScopes: [added]}], sources);
+    const [first, second] = result.files[0].declarations;
+    assert.equal(first.state, 'uncovered');
+    assert.equal(second.state, 'unmeasured');
+    assert.equal(result.total, 1);
+    assert.ok(!result.warnings.some(warning => warning.declaration === first.id));
+    assert.throws(() => merge(manifest, [{...record, addedScopes: [{...added, storedOverrides: ['other/leaf']}]}], sources),
+        /Invalid added-scope stored override/);
+});
 test('XML HTML preserves nested directories, source anchors, escaping and line colors', t => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-xml-report-'));
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));

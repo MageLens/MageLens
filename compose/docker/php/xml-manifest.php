@@ -195,8 +195,8 @@ function prepareXmlManifests($om, array $run): array
     // Use the platform preprocessor and fallback for scope inheritance, including
     // case/code aliases and environment overrides; retain only known origin IDs.
     $symbolic = $om->get(\Magento\Framework\App\Config\PreProcessorComposite::class)->process($symbolic);
-    // Keep local values before fallback drops scopes that do not exist yet.
-    $scopedConfiguration = array_intersect_key($symbolic, ['websites' => true, 'stores' => true]);
+    // Keep each scope's direct configuration for shape masks and future scopes.
+    $scopedConfiguration = $symbolic;
     $symbolic = $om->get(\Magento\Store\Model\Config\Processor\Fallback::class)->process($symbolic);
     $origins = [];
     foreach (Xml::leaves($symbolic) as $key => $id) {
@@ -356,6 +356,30 @@ function xmlAddedScopeOverrides(array $configuration, array $scopes, array $path
     return $overrides;
 }
 
+// A scalar above a tracked XML leaf can hide it. Rows elsewhere under that
+// branch can restore its array shape, so compare the entire branch in that case.
+function xmlScalarConfigBranches(array $configuration, array $paths): array
+{
+    $ancestors = [];
+    foreach (array_keys(array_filter($paths)) as $path) {
+        while (($separator = strrpos($path, '/')) !== false) {
+            $path = substr($path, 0, $separator);
+            $ancestors[$path] = true;
+        }
+    }
+    $find = static fn(array $values): array => array_fill_keys(
+        array_keys(array_intersect_key(Xml::leaves($values), $ancestors)), true
+    );
+    $branches = ['default' => $find($configuration['default'] ?? [])];
+    foreach (['websites', 'stores'] as $type) {
+        foreach ($configuration[$type] ?? [] as $code => $values) {
+            $prefix = $type . '/' . strtolower((string) $code);
+            $branches[$prefix] = ($branches[$prefix] ?? []) + $find($values);
+        }
+    }
+    return array_filter($branches);
+}
+
 function xmlManifestPayloads(array $shared, array $report, array $stored = [], array $externalValueHashes = [], array $scopedConfiguration = []): array
 {
     $manifest = $shared + $report;
@@ -381,20 +405,22 @@ function xmlManifestPayloads(array $shared, array $report, array $stored = [], a
             }
         }
     }
+    $collector['scalarBranches'] = xmlScalarConfigBranches($scopedConfiguration, $collector['paths']);
+    $comparisonPaths = array_replace($collector['paths'], ...array_values($collector['scalarBranches']));
     // An ancestor or descendant row can hide a leaf from the fresh values.
-    $rowsByLeaf = [];
+    $rowsByPath = [];
     $collector['maskedLeaves'] = [];
     foreach ($stored as $path => $rows) {
-        foreach (Xml::storedRowLeaves($collector['paths'], (string) $path) as $leaf) {
+        foreach (Xml::storedRowLeaves($comparisonPaths, (string) $path) as $leaf) {
             foreach ($rows as $row) {
-                $rowsByLeaf[$leaf][] = ['path' => $path] + $row;
-                if ($leaf !== $path) {
+                $rowsByPath[$leaf][] = ['path' => $path] + $row;
+                if ($leaf !== $path && !empty($collector['paths'][$leaf])) {
                     $collector['maskedLeaves'][$leaf][$row['scope'] . '/' . $row['scope_id']] = true;
                 }
             }
         }
     }
-    $collector['storedValues'] = array_map([Xml::class, 'storedValues'], $rowsByLeaf);
+    $collector['storedValues'] = array_map([Xml::class, 'storedValues'], $rowsByPath);
     $collector['addedScopeOverrides'] = xmlAddedScopeOverrides($scopedConfiguration, $shared['scopes'] ?? [], $collector['paths']);
     $scopeAndLeaf = static function (string $key): array {
         [$scope, $leaf] = explode('/', $key, 2);

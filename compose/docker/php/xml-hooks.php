@@ -74,10 +74,16 @@ function startXmlHooks(string $run): void
                 if ($class === $accessor) Recorder::leaveAccessor();
             }];
     }
-    // Writer::save($path, $value, $scope, $scopeId) and Writer::delete($path, $scope, $scopeId).
-    foreach (['save' => 2, 'delete' => 1] as $method => $scope) $hooks[] = ['Magento\\Framework\\App\\Config\\Storage\\Writer', $method,
-        null, static function ($subject, array $params, $result, ?Throwable $error) use ($scope) {
-            if (!$error) Recorder::mutation((string) $params[0], (string) ($params[$scope] ?? 'default'), (string) ($params[$scope + 1] ?? 0));
+    $writer = 'Magento\\Framework\\App\\Config\\Storage\\Writer';
+    $hooks[] = [$writer, 'save', null, static function ($subject, array $params, $result, ?Throwable $error) {
+        if (!$error) Recorder::mutation((string) $params[0], (string) ($params[2] ?? 'default'), (string) ($params[3] ?? 0));
+    }];
+    $hooks[] = [$writer, 'delete',
+        static function ($subject, array $params) {
+            Recorder::beforeDelete((string) $params[0], (string) ($params[1] ?? 'default'), (string) ($params[2] ?? 0));
+        },
+        static function ($subject, array $params, $result, ?Throwable $error) {
+            Recorder::afterDelete($error === null);
         }];
     $hooks = array_merge($hooks, Observers::hooks(Recorder::observerTargets()), Plugins::hooks(Recorder::pluginTargets()),
         Preferences::hooks(Recorder::preferenceTargets()), Recorder::layoutHooks(), FamilyEvidence::hooks(Recorder::familyTargets(), $run));

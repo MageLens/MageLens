@@ -183,6 +183,29 @@ namespace {
         && !$data['events'] && ResourceConnection::$queries === [$query, $query, $query],
         'Removing a stored descendant must mark the newly exposed XML scalar as changed');
 
+    // A website XML scalar hides the default leaf even though no stored row masks it.
+    [, $shape] = xmlManifestPayloads($shared, [
+        'files' => [['declarations' => [$config('default-origin', 'default')]]],
+        'origins' => ["default/$path" => 'default-origin'],
+        'valueHashes' => ["default/$path" => hash('sha256', json_encode('12'))],
+    ], scopedConfiguration: ['websites' => ['base' => ['catalog' => ['frontend' => 'masked']]]]);
+    $reset($shape, []);
+    Recorder::read('masked', $ancestor, 'website', 'base');
+    $check(!isset($finish()['changedValues']), 'An unchanged XML scalar must leave the hidden leaf unobserved');
+    ResourceConnection::$rows[$ancestor] = [['path' => "$ancestor/other", 'scope' => 'websites', 'scope_id' => '1', 'value' => '1']];
+    Recorder::read(['grid_per_page' => '12', 'other' => '1'], $ancestor, 'website', 'base');
+    Recorder::read('12', $path, 'store', 'existing_store');
+    $data = $finish();
+    $check(($data['changedValues'] ?? null) === [
+        ['path' => $path, 'scope' => ['type' => 'websites', 'code' => 'base']],
+        ['path' => $path, 'scope' => ['type' => 'stores', 'code' => 'existing_store']],
+    ] && !$data['events'], 'A stored sibling row that exposes a leaf hidden by XML must mark the read changed');
+    $reset($shape, []);
+    Recorder::mutation("$ancestor/other", 'websites', '1');
+    Recorder::read('12', $path, 'website', 'base');
+    $check(($finish()['changedValues'] ?? null) === [['path' => $path, 'scope' => ['type' => 'websites', 'code' => 'base']]],
+        'A read of a cached exposed value must account for a sibling write even after restoration');
+
     // More specific XML stays effective despite parent writes. An inherited XML value can still be overridden.
     $scopedOrigins = [
         "default/$path" => 'default-origin', "websites/base/$path" => 'website-origin',
@@ -332,6 +355,24 @@ namespace {
     Recorder::read(['grid_per_page' => '24', 'other' => '1'], $ancestor, 'website', 'sibling_website');
     $check(($finish()['changedValues'] ?? null) === [['path' => $path, 'scope' => ['type' => 'default', 'code' => '']]],
         'A sibling in the added scope must not hide a changed inherited leaf');
+
+    // The added website supplies a live database value after a default override is removed.
+    $websiteRow = ['scope' => 'websites', 'scope_id' => '9', 'value' => '36'];
+    $reset($added, [$path => [$websiteRow]]);
+    ResourceConnection::$scopeRows = [
+        'local_db' => ['code' => 'local_db', 'scope_id' => '9'],
+        9 => ['code' => 'local_db', 'scope_id' => '9'],
+        8 => ['code' => 'inherits_db', 'scope_id' => '8', 'website' => 'local_db', 'website_id' => '9'],
+    ];
+    Recorder::read('36', $path, 'website', 'local_db');
+    Recorder::read('36', $path, 'store', 8);
+    ResourceConnection::$rows = [];
+    Recorder::read('12', $path, 'website', 9);
+    $data = $finish();
+    $check(($data['changedValues'] ?? null) === [['path' => $path, 'scope' => ['type' => 'default', 'code' => '']]]
+        && array_column($data['addedScopes'], 'storedOverrides') === [[$path], [$path]]
+        && count($data['addedScopes']) === 3 && !$data['events'],
+        'The added website and a store that inherits it must only report a changed parent after the live override is removed');
 
     // Without the object manager the stored rows cannot be read: even a matching
     // value cannot be credited, because the database may supply it now.

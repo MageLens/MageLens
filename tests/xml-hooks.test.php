@@ -6,6 +6,19 @@
  */
 declare(strict_types=1);
 namespace Magento\Framework\App {
+    class ObjectManager {
+        public static function getInstance(): self { return new self(); }
+        public function get(string $class): object { return new $class(); }
+    }
+    class ResourceConnection {
+        public static array $configRows = [];
+        public function getTableName(string $table): string { return 'prefix_' . $table; }
+        public function getConnection(): self { return $this; }
+        public function fetchOne(string $sql, array $bind): int|false {
+            [$path, $scope, $id] = $bind;
+            return self::$configRows["$scope/$id/$path"] ?? false;
+        }
+    }
     class Config {
         public function __construct(private $system = new \Magento\Config\App\Config\Type\System) {}
         public function get($type, $path) { return $this->system->get($path); }
@@ -28,7 +41,10 @@ namespace Magento\Framework\App\Config\Storage {
         public function save($path, $value, $scope = 'default', $scopeId = 0) {
             if ($value === null) throw new \LogicException('write failed');
         }
-        public function delete($path, $scope = 'default', $scopeId = 0) {}
+        public function delete($path, $scope = 'default', $scopeId = 0) {
+            $path = rtrim($path, '/');
+            unset(\Magento\Framework\App\ResourceConnection::$configRows["$scope/$scopeId/$path"]);
+        }
     }
 }
 namespace Magento\Config\App\Config\Type {
@@ -198,6 +214,14 @@ namespace {
     verifyHook(array_column($written['events'], null, 'id')['title']['hits'] === $beforeWrite + 1
         && $written['changedValues'] === [['path' => 'journal/title', 'scope' => ['type' => 'default', 'code' => '']]],
         'A read after a tracked write is a changed value, not XML evidence');
+    $beforeDelete = array_column($written['events'], null, 'id')['disabled']['hits'];
+    \Magento\Framework\App\ResourceConnection::$configRows['websites/1/journal/disabled'] = 1;
+    $writer->delete('journal/disabled/');
+    $config->getValue('journal/disabled');
+    $unchanged = Recorder::finish();
+    verifyHook(array_column($unchanged['events'], null, 'id')['disabled']['hits'] === $beforeDelete + 1
+        && $unchanged['changedValues'] === $written['changedValues'], 'Deleting a missing row preserves the XML hit');
+    \Magento\Framework\App\ResourceConnection::$configRows['default/0/journal'] = 2;
     $writer->delete('journal');
     $config->getValue('journal/disabled');
     verifyHook(count(Recorder::finish()['changedValues']) === 2, 'An ancestor write marks its leaves changed');
@@ -205,7 +229,10 @@ namespace {
         (new \ReflectionProperty(Recorder::class, 'errors'))->setValue(null, []);
         $path = 'admin/system_admin_design/active_theme';
         if ($method === 'save') $writer->save($path, 'Magento/backend');
-        else $writer->delete($path);
+        else {
+            \Magento\Framework\App\ResourceConnection::$configRows["default/0/$path"] = 3;
+            $writer->delete($path);
+        }
         try { Recorder::finish(); throw new \LogicException("Admin theme $method accepted"); }
         catch (\RuntimeException $exception) {
             verifyHook(str_contains($exception->getMessage(), 'changed'), 'Mage-OS Admin theme selection is guarded without a measured declaration');

@@ -17,6 +17,7 @@ final class Recorder
     private static array $addedLookups = [];
     private static array $changedValues = [];
     private static array $writtenRows = [];
+    private static array $pendingDeletes = [];
     private static array $fieldSources = [];
     private static array $accessors = [];
     private static bool $busy = false;
@@ -151,7 +152,7 @@ final class Recorder
 
     public static function mutation(string $path, string $scope = 'default', string $scopeId = '0'): void
     {
-        if (!Xml::configurationAffects(self::$manifest['paths'] ?? [], $path)) return;
+        if (!self::tracksMutation($path)) return;
         // Theme selection also decides layout and source scope; it cannot be
         // narrowed to configuration reads.
         if (Xml::configurationAffects(Xml::configurationPaths([]), $path)) {
@@ -162,6 +163,46 @@ final class Recorder
         $scope = ['store' => 'stores', 'website' => 'websites'][$scope] ?? $scope;
         $path = trim($path, '/');
         self::$writtenRows[$path]["$scope/$scopeId"] = true;
+    }
+
+    private static function tracksMutation(string $path): bool
+    {
+        if (Xml::configurationAffects(self::$manifest['paths'] ?? [], $path)) return true;
+        foreach (self::$manifest['scalarBranches'] ?? [] as $branches) {
+            if (Xml::configurationAffects($branches, $path)) return true;
+        }
+        return false;
+    }
+
+    public static function beforeDelete(string $path, string $scope, string $scopeId): void
+    {
+        // Writer delegates an exact-path delete and does not return the affected-row count.
+        self::$pendingDeletes[] = null;
+        $path = rtrim($path, '/');
+        if (!self::tracksMutation($path)) return;
+        try {
+            $resource = \Magento\Framework\App\ObjectManager::getInstance()->get(\Magento\Framework\App\ResourceConnection::class);
+            $db = $resource->getConnection();
+            $sql = 'SELECT config_id FROM ' . $resource->getTableName('core_config_data') . ' WHERE path = ? AND scope = ? AND scope_id = ?';
+            $bind = [$path, $scope, $scopeId];
+            $id = $db->fetchOne($sql, $bind);
+            if ($id !== false && $id !== null) self::$pendingDeletes[array_key_last(self::$pendingDeletes)] = [$db, $sql, $bind, $id];
+        } catch (\Throwable) {
+            self::$errors['configuration-delete'] = 'Cannot verify stored configuration deletion';
+        }
+    }
+
+    public static function afterDelete(bool $succeeded): void
+    {
+        $before = array_pop(self::$pendingDeletes);
+        if (!$succeeded || $before === null) return;
+        [$db, $sql, $bind, $id] = $before;
+        try {
+            $after = $db->fetchOne($sql, $bind);
+            if ((string) $after !== (string) $id) self::mutation(...$bind);
+        } catch (\Throwable) {
+            self::$errors['configuration-delete'] = 'Cannot verify stored configuration deletion';
+        }
     }
     // Returns ['added' => scope] for a store or website that is not in the
     // run-start manifest, such as one a test created during collection.
@@ -175,12 +216,12 @@ final class Recorder
         elseif (is_numeric($code)) {
             $id = (string) $code;
             $code = self::$manifest['scopes'][$scope][$id] ?? null;
-            if ($code === null && $added) return ['added' => self::addedScope(['type' => $scope, 'id' => $id])];
+            if ($code === null && $added) return self::addedScope(['type' => $scope, 'id' => $id]);
         }
         if ($code === null) throw new \RuntimeException('Unknown XML request scope');
         if (!isset(self::$manifest['scopeCodes'][$scope][(string) $code])
             && !in_array($code, self::$manifest['scopes'][$scope] ?? [], true)) {
-            if ($added) return ['added' => self::addedScope(['type' => $scope, 'code' => (string) $code])];
+            if ($added) return self::addedScope(['type' => $scope, 'code' => (string) $code]);
             throw new \RuntimeException('Unknown XML request scope');
         }
         return ['type' => $scope, 'code' => (string) $code];
@@ -189,37 +230,36 @@ final class Recorder
     {
         return $scope['type'] === 'default' ? 'default' : $scope['type'] . '/' . $scope['code'];
     }
-    // An added store's website decides which website declarations it falls back
-    // to; a store or website read by ID also gets its code. Plain SQL, so the
-    // lookup cannot reach the configuration hooks again. Without a result the
-    // report treats every candidate as possible.
+    // Resolve both the reporting scope and the row IDs of added scopes, including
+    // an added store's website. Plain SQL keeps the lookup outside the read hooks.
     private static function addedScope(array $scope): array
     {
-        if ($scope['type'] === 'websites' && !isset($scope['id'])) return $scope;
         $key = json_encode($scope, JSON_THROW_ON_ERROR);
-        if (!array_key_exists($key, self::$addedLookups)) {
-            try {
-                $resource = \Magento\Framework\App\ObjectManager::getInstance()->get(\Magento\Framework\App\ResourceConnection::class);
-                $website = $resource->getTableName('store_website');
-                $row = $resource->getConnection()->fetchRow($scope['type'] === 'websites'
-                    ? sprintf('SELECT code FROM %s WHERE website_id = ?', $website)
-                    : sprintf('SELECT store.code, website.code AS website FROM %s store JOIN %s website ON website.website_id = store.website_id WHERE store.%s = ?',
-                        $resource->getTableName('store'), $website, isset($scope['id']) ? 'store_id' : 'code'),
-                    [$scope['id'] ?? $scope['code']]);
-            } catch (\Throwable) {
-                $row = null;
-            }
-            $valid = static fn($value) => is_string($value) && $value !== '';
-            self::$addedLookups[$key] = !is_array($row) || !$valid($row['code'] ?? null) ? $scope
-                : ($scope['type'] === 'websites' ? ['type' => 'websites', 'code' => $row['code']]
-                : ($valid($row['website'] ?? null) ? ['type' => 'stores', 'code' => $row['code'], 'website' => $row['website']] : $scope));
+        if (isset(self::$addedLookups[$key])) return self::$addedLookups[$key];
+        $type = $scope['type'];
+        $id = $scope['id'] ?? null;
+        try {
+            $resource = \Magento\Framework\App\ObjectManager::getInstance()->get(\Magento\Framework\App\ResourceConnection::class);
+            $website = $resource->getTableName('store_website');
+            $row = $resource->getConnection()->fetchRow($type === 'websites'
+                ? sprintf('SELECT website_id AS scope_id, code FROM %s WHERE %s = ?', $website, $id === null ? 'code' : 'website_id')
+                : sprintf('SELECT store.store_id AS scope_id, store.website_id, store.code, website.code AS website FROM %s store JOIN %s website ON website.website_id = store.website_id WHERE store.%s = ?',
+                    $resource->getTableName('store'), $website, $id === null ? 'code' : 'store_id'),
+                [$id ?? $scope['code']]);
+        } catch (\Throwable) {
+            $row = null;
         }
-        return self::$addedLookups[$key];
-    }
-    private static function added(string $path, array $scope): void
-    {
-        $entry = ['path' => $path, 'scope' => $scope];
-        self::$addedScopes[json_encode($entry, JSON_THROW_ON_ERROR)] = $entry;
+        $id = $row['scope_id'] ?? $id;
+        $rows = $id === null ? [] : ["$type/$id" => true];
+        $code = $row['code'] ?? null;
+        if (!is_string($code) || $code === '') return ['added' => $scope, 'localRows' => $rows];
+        $scope = ['type' => $type, 'code' => $code];
+        if (isset($row['website'])) {
+            $scope['website'] = $row['website'];
+            $websiteId = $row['website_id'] ?? null;
+            if ($websiteId !== null && !isset(self::$manifest['scopes']['websites'][$websiteId])) $rows["websites/$websiteId"] = true;
+        }
+        return self::$addedLookups[$key] = ['added' => $scope, 'localRows' => $rows];
     }
     private static function event(string $id, string $type, array $scope): void
     {
@@ -239,8 +279,8 @@ final class Recorder
     // A store or website added during collection falls back to a run-start scope: a
     // store to its run-start website, otherwise to default. If a test changed that
     // scope's stored rows, another XML declaration can supply the value; record it
-    // as a changed value of that scope.
-    private static function changedParent(string $path, array $added): void
+    // as a changed value of that scope when the added scope still inherits it.
+    private static function observeAdded(string $path, array $added, array $localRows): void
     {
         $website = $added['type'] === 'stores' ? ($added['website'] ?? null) : null;
         $parent = $website !== null && in_array($website, self::$manifest['scopes']['websites'] ?? [], true)
@@ -252,11 +292,20 @@ final class Recorder
         }
         $origins = self::$manifest['originScopes'][self::scopePrefix($parent)] ?? [];
         $rows = self::fallbackRows($parent);
+        $storedOverrides = [];
         foreach (self::$manifest['paths'] as $leaf => $tracked) {
             if (!$tracked || isset($overrides[$leaf]) || ($path !== '' && $leaf !== $path && !str_starts_with($leaf, $path . '/'))) continue;
+            $current = $localRows ? self::currentStoredValues($leaf) : null;
+            if ($current !== null && array_intersect_key($current, $localRows)) {
+                $storedOverrides[] = $leaf;
+                continue;
+            }
             // Rows that cannot be read may have changed as well.
-            if (self::storedRowsChanged($leaf, $rows, $origins[$leaf] ?? null) !== false) self::changed($leaf, $parent);
+            if (self::storedRowsChanged($leaf, $rows, $origins[$leaf] ?? null, $current) !== false) self::changed($leaf, $parent);
         }
+        $entry = ['path' => $path, 'scope' => $added];
+        if ($storedOverrides) $entry['storedOverrides'] = $storedOverrides;
+        self::$addedScopes[json_encode($entry, JSON_THROW_ON_ERROR)] = $entry;
     }
     private static function changed(string $leaf, array $scope): void
     {
@@ -292,7 +341,7 @@ final class Recorder
     }
     // Null when the current rows cannot be read. A manifest without a snapshot
     // predates this check: false, so a different value stays a stale cache.
-    private static function storedRowsChanged(string $leaf, ?array $rows, ?string $origin): ?bool
+    private static function storedRowsChanged(string $leaf, ?array $rows, ?string $origin, ?array $current = null): ?bool
     {
         // A more specific XML declaration wins over broader rows. Rows in its own
         // scope and any more specific scope can still replace it.
@@ -303,7 +352,7 @@ final class Recorder
         }
         if (self::writtenInRequest($leaf, $rows)) return true;
         if (!isset(self::$manifest['storedValues'])) return false;
-        $current = self::currentStoredValues($leaf);
+        $current ??= self::currentStoredValues($leaf);
         if ($current === null) return null;
         $start = self::$manifest['storedValues'][$leaf] ?? [];
         if ($rows !== null) {
@@ -373,6 +422,29 @@ final class Recorder
         }
         return [true, $value];
     }
+    private static function scalarBranches(?array $rows, string $prefix): array
+    {
+        $scopes = self::$manifest['scalarBranches'] ?? [];
+        $branches = ($scopes['default'] ?? []) + ($scopes[strtolower($prefix)] ?? []);
+        foreach ($rows ?? [] as $row => $type) {
+            if ($type === 'default') continue;
+            [, $id] = explode('/', $row, 2);
+            $code = self::$manifest['scopes'][$type][$id] ?? '';
+            $branches += $scopes[$type . '/' . strtolower($code)] ?? [];
+        }
+        return $branches;
+    }
+
+    private static function scalarAncestor(string $leaf, array $branches): ?string
+    {
+        $ancestor = null;
+        while (($separator = strrpos($leaf, '/')) !== false) {
+            $leaf = substr($leaf, 0, $separator);
+            if (isset($branches[$leaf])) $ancestor = $leaf;
+        }
+        return $ancestor;
+    }
+
     public static function read($result, $path, $scope, $code): void
     {
         if (!self::$manifest || self::$busy) return;
@@ -383,8 +455,7 @@ final class Recorder
         try {
             $requested = self::scope($scope, $code);
             if (isset($requested['added'])) {
-                self::added($path, $requested['added']);
-                self::changedParent($path, $requested['added']);
+                self::observeAdded($path, $requested['added'], $requested['localRows']);
                 return;
             }
             $prefix = self::scopePrefix($requested);
@@ -393,11 +464,21 @@ final class Recorder
             $rows = self::fallbackRows($requested);
             $masked = self::$manifest['maskedLeaves'] ?? [];
             if ($rows !== null) $masked = array_filter($masked, static fn(array $scopes) => array_intersect_key($scopes, $rows));
-            foreach ($origins + $external + $masked as $leaf => $unused) {
+            $branches = self::scalarBranches($rows, $prefix);
+            $leaves = $origins + $external + $masked;
+            if ($branches) $leaves += array_filter(self::$manifest['paths']);
+            foreach ($leaves as $leaf => $unused) {
                 if ($leaf !== $path && $path !== '' && !str_starts_with($leaf, $path . '/')) continue;
                 $origin = $origins[$leaf] ?? null;
+                [$present, $value] = self::valueAt($result, $path, $leaf);
+                $comparisonPath = $leaf;
+                if ($origin === null && !isset($external[$leaf])) {
+                    $branch = $present && !is_array($value) ? self::scalarAncestor($leaf, $branches) : null;
+                    if ($branch === null && !isset($masked[$leaf])) continue;
+                    $comparisonPath = $branch ?? $leaf;
+                }
                 // Compare stored rows even if the returned value no longer contains this leaf.
-                $stored = self::storedRowsChanged($leaf, $rows, $origin);
+                $stored = self::storedRowsChanged($comparisonPath, $rows, $origin);
                 if ($stored === null) {
                     self::$errors[] = 'Cannot compare stored configuration with the run start';
                     continue;
@@ -406,9 +487,7 @@ final class Recorder
                     self::changed($leaf, $requested);
                     continue;
                 }
-                if ($origin === null) continue;
-                [$present, $value] = self::valueAt($result, $path, $leaf);
-                if ($present) self::observe($origin, $requested, $prefix, $leaf, $value);
+                if ($origin !== null && $present) self::observe($origin, $requested, $prefix, $leaf, $value);
             }
         } catch (\Throwable $error) { self::$errors[] = 'Cannot attribute configuration read'; }
         finally { self::$busy = false; }
