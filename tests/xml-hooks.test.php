@@ -55,10 +55,30 @@ namespace Magento\Framework\App\Config {
             return $data;
         }
     }
+    class PostProcessorComposite {
+        public function __construct(private array $processors = []) {}
+        public function process(array $data): array {
+            foreach ($this->processors as $processor) $data = $processor->process($data);
+            return $data;
+        }
+    }
+    class MetadataConfigTypeProcessor {
+        public function __construct(private array $_metadata, private string $value) {}
+        public function process(array $data): array {
+            $data['default']['journal']['title'] = $this->value;
+            return $data;
+        }
+    }
     class InitialConfigSource implements ConfigSourceInterface {
         public static array $overrides = [];
         public function __construct(private string $configType) {}
         public function get($path = ''): array { return self::$overrides[$this->configType] ?? []; }
+    }
+}
+namespace Magento\Framework\App\Config\PostProcessorComposite {
+    class Proxy extends \Magento\Framework\App\Config\PostProcessorComposite {
+        public function __construct(private \Magento\Framework\App\Config\PostProcessorComposite $subject) {}
+        public function process(array $data): array { return $this->subject->process($data); }
     }
 }
 namespace Magento\Framework\App\Config\Storage {
@@ -115,6 +135,11 @@ namespace Magento\Framework\Stdlib {
             $data[$scope][$section][$key] = $value;
             return $data;
         }
+        public function remove(string $path, array $data): array {
+            [$section, $key] = explode('/', $path);
+            unset($data[$section][$key]);
+            return $data;
+        }
     }
 }
 namespace Magento\Config\App\Config\Source {
@@ -148,7 +173,22 @@ namespace Magento\Theme\Model\Config\Processor\DesignTheme {
         public function process(array $data): array { return $data; }
     }
 }
+namespace Magento\Store\Model\Config {
+    class Placeholder {
+        public function process(array $data): array {
+            if ($data['journal']['title'] === '{{unsecure_base_url}}') $data['journal']['title'] = 'resolved';
+            return $data;
+        }
+    }
+}
 namespace Magento\Store\Model\Config\Processor {
+    class Placeholder {
+        public function __construct(private \Magento\Store\Model\Config\Placeholder $configPlaceholder) {}
+        public function process(array $data): array {
+            $data['default'] = $this->configPlaceholder->process($data['default']);
+            return $data;
+        }
+    }
     class Fallback {
         private function prepareWebsitesConfig(array $default, array $websites): array {
             return ['new_site' => array_replace_recursive($default, $websites['new_site'] ?? [])];
@@ -171,9 +211,12 @@ namespace Magento\Config\App\Config\Type {
         public const CONFIG_TYPE = 'system';
         public const CACHE_TAG = 'config_scopes';
         private ?array $data = null;
-        public function __construct(private ?\Magento\Framework\App\Cache\Type\Config $cache = null) {}
+        public function __construct(
+            private ?\Magento\Framework\App\Cache\Type\Config $cache = null,
+            private \Magento\Framework\App\Config\PostProcessorComposite $postProcessor = new \Magento\Framework\App\Config\PostProcessorComposite()
+        ) {}
         private function readData(): array {
-            return $this->data = (new System\Reader())->read();
+            return $this->data = $this->postProcessor->process((new System\Reader())->read());
         }
         private function cacheData(array $data): void {
             $payload = '0:3:' . base64_encode(random_bytes(12) . json_encode($data));
@@ -228,7 +271,7 @@ namespace Magento\Config\App\Config\Type {
             if ($path === '') return $this->data;
             if ($path === 'default/') return ['journal' => ['title' => '1', 'disabled' => '0']];
             if ($path === 'default/journal') return ['title' => '1', 'disabled' => '0'];
-            return str_ends_with($path, '/disabled') ? '0' : '1';
+            return $this->data['default']['journal'][basename($path)] ?? '1';
         }
     }
 }
@@ -467,6 +510,59 @@ namespace {
     $aliases = array_filter($record['events'], static fn($event) => $event['id'] === 'mixed-title');
     verifyHook(array_column(array_column($aliases, 'requestedScope'), 'code') === ['UK_English', 'uk_english']
         && !isset($record['cacheReads']), 'Both aliases use the proven origin of the case-folded native cache entry');
+
+    $placeholder = new \Magento\Store\Model\Config\Processor\Placeholder(new \Magento\Store\Model\Config\Placeholder());
+    $post = new \Magento\Framework\App\Config\PostProcessorComposite\Proxy(
+        new \Magento\Framework\App\Config\PostProcessorComposite([$placeholder])
+    );
+    $cache::$entries = [];
+    foreach (['events', 'cacheReads'] as $property) {
+        (new \ReflectionProperty(Recorder::class, $property))->setValue(null, []);
+    }
+    \Magento\Config\App\Config\Source\RuntimeConfigSource::$rows = ['default' => ['journal' => ['title' => '{{unsecure_base_url}}']]];
+    $system = new \Magento\Config\App\Config\Type\System($cache, $post);
+    $system->get('default/journal/title');
+    \Magento\Config\App\Config\Source\RuntimeConfigSource::$rows = [];
+    $config = new \Magento\Framework\App\Config(new \Magento\Config\App\Config\Type\System($cache));
+    verifyHook($config->getValue('journal/title') === 'resolved', 'The native placeholder replacement is cached');
+    verifyHook((Recorder::finish()['cacheReads'][0]['path'] ?? null) === 'journal/title',
+        'A changed value cannot retain its preprocessor provenance');
+    $config->getValue('journal/disabled');
+    verifyHook((Recorder::finish()['events'][0]['id'] ?? null) === 'disabled',
+        'An untouched XML leaf keeps its provenance through the native postprocessor proxy');
+
+    foreach (['1', '2'] as $value) {
+        $metadata = new \Magento\Framework\App\Config\MetadataConfigTypeProcessor(
+            ['journal/title' => ['backendModel' => 'replacement']], $value
+        );
+        $custom = new class($value) {
+            public function __construct(private string $value) {}
+            public function process(array $data): array {
+                $data['default']['journal']['title'] = $this->value;
+                return $data;
+            }
+        };
+        foreach ([$metadata, $custom] as $processor) {
+            $cache::$entries = [];
+            $post = new \Magento\Framework\App\Config\PostProcessorComposite([$processor]);
+            $system = new \Magento\Config\App\Config\Type\System($cache, $post);
+            foreach ([$system, new \Magento\Config\App\Config\Type\System($cache)] as $reader) {
+                foreach (['events', 'cacheReads'] as $property) {
+                    (new \ReflectionProperty(Recorder::class, $property))->setValue(null, []);
+                }
+                $config = new \Magento\Framework\App\Config($reader);
+                verifyHook($config->getValue('journal/title') === $value, 'The accessor returns the postprocessed value');
+                $record = Recorder::finish();
+                verifyHook(!$record['events'] && ($record['cacheReads'][0]['path'] ?? null) === 'journal/title',
+                    'Postprocessor replacements leave the XML declaration unmeasured, including equal values and cache reloads');
+                $config->getValue('journal/disabled');
+                if ($processor === $metadata) {
+                    verifyHook((Recorder::finish()['events'][0]['id'] ?? null) === 'disabled',
+                        'A native metadata processor preserves credit for unrelated leaves');
+                }
+            }
+        }
+    }
 
     echo "Native OpenTelemetry callbacks preserve configuration cache provenance, results, flags and exceptions; decorated Admin fields retain strict source validation.\n";
 }
