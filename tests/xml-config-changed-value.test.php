@@ -10,6 +10,7 @@ namespace Magento\Framework\App {
     class ResourceConnection {
         public static array $rows = [];
         public static array $queries = [];
+        public static array $scopeRows = [];
         public function getTableName(string $table): string { return 'prefix_' . $table; }
         public function getConnection(): self { return $this; }
         public function fetchAll(string $sql, array $bind): array
@@ -18,6 +19,7 @@ namespace Magento\Framework\App {
             // Rows below the leaf name their own path.
             return array_map(static fn(array $row) => $row + ['path' => $bind[0]], self::$rows[$bind[0]] ?? []);
         }
+        public function fetchRow(string $sql, array $bind): ?array { return self::$scopeRows[$bind[0]] ?? null; }
     }
     class ObjectManager {
         // $finish() treats an uninitialized object manager as a CLI
@@ -56,12 +58,13 @@ namespace {
         'storedValues' => [$path => $values($start)],
     ];
     $reset = static function (array $manifest, array $rows): void {
-        foreach (['events', 'errors', 'addedScopes', 'changedValues', 'writtenRows'] as $property) {
+        foreach (['events', 'errors', 'addedScopes', 'addedLookups', 'changedValues', 'writtenRows'] as $property) {
             if (property_exists(Recorder::class, $property)) (new ReflectionProperty(Recorder::class, $property))->setValue(null, []);
         }
         (new ReflectionProperty(Recorder::class, 'manifest'))->setValue(null, $manifest);
         ResourceConnection::$rows = $rows;
         ResourceConnection::$queries = [];
+        ResourceConnection::$scopeRows = [];
     };
     $finish = static function (): array {
         \Magento\Framework\App\ObjectManager::$initialized = false;
@@ -161,6 +164,24 @@ namespace {
         ['path' => $path, 'scope' => ['type' => 'stores', 'code' => 'existing_store']],
     ]
         && !$data['events'], 'Removing a stored ancestor must mark the newly exposed XML leaf as changed');
+
+    // A descendant row can hide the scalar at run start as well.
+    $descendant = "$path/custom";
+    [, $masked] = xmlManifestPayloads($shared, [
+        'files' => [['declarations' => [$config('default-origin', 'default')]]],
+        'origins' => [], 'valueHashes' => [],
+    ], [$descendant => [$ancestorRow]]);
+    $reset($masked, [$path => [$ancestorRow + ['path' => $descendant]]]);
+    Recorder::read(['custom' => 'masked'], $path, 'default', null);
+    $check(!isset($finish()['changedValues']), 'An unchanged descendant override must leave the XML scalar unobserved');
+    ResourceConnection::$rows = [];
+    Recorder::read('12', $path, 'default', null);
+    ResourceConnection::$rows = [$path => [$ancestorRow + ['path' => $descendant]]];
+    Recorder::read(['custom' => 'masked'], $path, 'default', null);
+    $data = $finish();
+    $check(($data['changedValues'] ?? null) === [['path' => $path, 'scope' => ['type' => 'default', 'code' => '']]]
+        && !$data['events'] && ResourceConnection::$queries === [$query, $query, $query],
+        'Removing a stored descendant must mark the newly exposed XML scalar as changed');
 
     // More specific XML stays effective despite parent writes. An inherited XML value can still be overridden.
     $scopedOrigins = [
@@ -273,6 +294,44 @@ namespace {
     $reset($manifest, [$path => $start]);
     Recorder::read('24', $path, 'store', 'added_store');
     $check(!isset($finish()['changedValues']), 'An unchanged parent adds no changed value');
+
+    // A new website, store, or store's new website can supply its own value.
+    $localValue = ['catalog' => ['frontend' => ['grid_per_page' => '36']]];
+    $scopedConfiguration = [
+        'websites' => [
+            'own_website' => $localValue,
+            'masked_website' => ['catalog' => ['frontend' => 'masked']],
+            'sibling_website' => ['catalog' => ['frontend' => ['other' => '1']]],
+        ],
+        'stores' => ['own_store' => $localValue],
+    ];
+    [, $added] = xmlManifestPayloads($shared, [
+        'files' => [['declarations' => [
+            $config('default-origin', 'default'),
+            $config('added-website-origin', 'websites', 'own_website'),
+            $config('added-store-origin', 'stores', 'own_store'),
+        ]]],
+        'origins' => ["default/$path" => 'default-origin'],
+        'valueHashes' => ["default/$path" => hash('sha256', json_encode('12'))],
+    ], [$path => $start], [], $scopedConfiguration);
+    $changedDefault = [$path => [['scope' => 'default', 'scope_id' => '0', 'value' => '24']]];
+    $reset($added, $changedDefault);
+    ResourceConnection::$scopeRows = [
+        '7' => ['code' => 'own_website'],
+        '8' => ['code' => 'inherits_website', 'website' => 'own_website'],
+        'own_store' => ['code' => 'own_store', 'website' => 'base'],
+    ];
+    Recorder::read('36', $path, 'website', 'OWN_WEBSITE');
+    Recorder::read('36', $path, 'website', 7);
+    Recorder::read(['grid_per_page' => '36'], $ancestor, 'store', 8);
+    Recorder::read('36', $path, 'store', 'own_store');
+    Recorder::read('masked', $ancestor, 'website', 'masked_website');
+    $data = $finish();
+    $check(count($data['addedScopes'] ?? []) === 5 && !isset($data['changedValues']) && !$data['events'],
+        'Added scopes that supply their own value must not report a changed parent');
+    Recorder::read(['grid_per_page' => '24', 'other' => '1'], $ancestor, 'website', 'sibling_website');
+    $check(($finish()['changedValues'] ?? null) === [['path' => $path, 'scope' => ['type' => 'default', 'code' => '']]],
+        'A sibling in the added scope must not hide a changed inherited leaf');
 
     // Without the object manager the stored rows cannot be read: even a matching
     // value cannot be credited, because the database may supply it now.

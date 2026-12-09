@@ -245,10 +245,15 @@ final class Recorder
         $website = $added['type'] === 'stores' ? ($added['website'] ?? null) : null;
         $parent = $website !== null && in_array($website, self::$manifest['scopes']['websites'] ?? [], true)
             ? ['type' => 'websites', 'code' => $website] : ['type' => 'default', 'code' => ''];
+        $local = self::$manifest['addedScopeOverrides'] ?? [];
+        $overrides = $local[$added['type']][strtolower($added['code'] ?? '')] ?? [];
+        if ($website !== null && $parent['type'] === 'default') {
+            $overrides += $local['websites'][strtolower($website)] ?? [];
+        }
         $origins = self::$manifest['originScopes'][self::scopePrefix($parent)] ?? [];
         $rows = self::fallbackRows($parent);
         foreach (self::$manifest['paths'] as $leaf => $tracked) {
-            if (!$tracked || ($path !== '' && $leaf !== $path && !str_starts_with($leaf, $path . '/'))) continue;
+            if (!$tracked || isset($overrides[$leaf]) || ($path !== '' && $leaf !== $path && !str_starts_with($leaf, $path . '/'))) continue;
             // Rows that cannot be read may have changed as well.
             if (self::storedRowsChanged($leaf, $rows, $origins[$leaf] ?? null) !== false) self::changed($leaf, $parent);
         }
