@@ -340,21 +340,33 @@ function xmlManifestPayloads(array $shared, array $report, array $stored = [], a
         'paths' => Xml::configurationPaths($report['files']),
         'fields' => [],
         'originScopes' => [],
+        'originScopeTypes' => [],
         'valueHashes' => [],
     ];
 
+    $originIds = array_fill_keys(array_values($report['origins']), true);
     foreach ($report['files'] as $file) {
         foreach ($file['declarations'] as $item) {
             if ($item['supported'] && $item['family'] === 'system') {
                 $collector['fields'][$item['path']] = [$item['id']];
             }
+            if ($item['family'] === 'config' && isset($originIds[$item['id']])) {
+                $collector['originScopeTypes'][$item['id']] = $item['declaredScope']['type'];
+            }
         }
     }
-    // Stored rows each tracked leaf depends on; a missing entry means no rows.
+    // An ancestor row can hide a leaf from the fresh values entirely, even when
+    // a later scope restores other leaves in the subtree.
     $rowsByLeaf = [];
+    $collector['maskedLeaves'] = [];
     foreach ($stored as $path => $rows) {
         foreach (Xml::storedRowLeaves($collector['paths'], (string) $path) as $leaf) {
-            foreach ($rows as $row) $rowsByLeaf[$leaf][] = ['path' => $path] + $row;
+            foreach ($rows as $row) {
+                $rowsByLeaf[$leaf][] = ['path' => $path] + $row;
+                if (str_starts_with($leaf, $path . '/')) {
+                    $collector['maskedLeaves'][$leaf][$row['scope'] . '/' . $row['scope_id']] = true;
+                }
+            }
         }
     }
     $collector['storedValues'] = array_map([Xml::class, 'storedValues'], $rowsByLeaf);

@@ -185,6 +185,10 @@ final class Recorder
         }
         return ['type' => $scope, 'code' => (string) $code];
     }
+    private static function scopePrefix(array $scope): string
+    {
+        return $scope['type'] === 'default' ? 'default' : $scope['type'] . '/' . $scope['code'];
+    }
     // An added store's website decides which website declarations it falls back
     // to; a store or website read by ID also gets its code. Plain SQL, so the
     // lookup cannot reach the configuration hooks again. Without a result the
@@ -241,11 +245,12 @@ final class Recorder
         $website = $added['type'] === 'stores' ? ($added['website'] ?? null) : null;
         $parent = $website !== null && in_array($website, self::$manifest['scopes']['websites'] ?? [], true)
             ? ['type' => 'websites', 'code' => $website] : ['type' => 'default', 'code' => ''];
+        $origins = self::$manifest['originScopes'][self::scopePrefix($parent)] ?? [];
         $rows = self::fallbackRows($parent);
         foreach (self::$manifest['paths'] as $leaf => $tracked) {
             if (!$tracked || ($path !== '' && $leaf !== $path && !str_starts_with($leaf, $path . '/'))) continue;
             // Rows that cannot be read may have changed as well.
-            if (self::storedRowsChanged($leaf, $rows) !== false) self::changed($leaf, $parent);
+            if (self::storedRowsChanged($leaf, $rows, $origins[$leaf] ?? null) !== false) self::changed($leaf, $parent);
         }
     }
     private static function changed(string $leaf, array $scope): void
@@ -253,25 +258,25 @@ final class Recorder
         $entry = ['path' => $leaf, 'scope' => $scope];
         self::$changedValues[json_encode($entry, JSON_THROW_ON_ERROR)] = $entry;
     }
-    // The stored rows ("scope/scope_id") a value in this scope falls back through:
-    // the default row, a store's website row and the scope's own row. Null when the
-    // run-start manifest cannot place the scope; then every row counts.
+    // The stored rows ("scope/scope_id"), ordered from broadest to most specific.
+    // Null when the manifest cannot place the scope; then every row counts.
     private static function fallbackRows(array $scope): ?array
     {
-        if ($scope['type'] === 'default') return ['default/0'];
+        $rows = ['default/0' => 'default'];
+        if ($scope['type'] === 'default') return $rows;
         $id = null;
         foreach (self::$manifest['scopes'][$scope['type']] ?? [] as $scopeId => $code) {
             if ((string) $scopeId === $scope['code'] || strtolower($code) === strtolower($scope['code'])) $id = (string) $scopeId;
         }
         if ($id === null) return null;
-        if ($scope['type'] === 'websites') return ['default/0', "websites/$id"];
+        if ($scope['type'] === 'websites') return $rows + ["websites/$id" => 'websites'];
         $website = self::$manifest['storeWebsites'][$id] ?? null;
-        return $website === null ? null : ['default/0', "websites/$website", "stores/$id"];
+        return $website === null ? null : $rows + ["websites/$website" => 'websites', "stores/$id" => 'stores'];
     }
     private static function writtenInRequest(string $leaf, ?array $rows): bool
     {
         foreach (self::$writtenRows as $path => $written) {
-            if (self::samePath($leaf, $path) && ($rows === null || array_intersect_key($written, array_flip($rows)))) return true;
+            if (self::samePath($leaf, $path) && ($rows === null || array_intersect_key($written, $rows))) return true;
         }
         return false;
     }
@@ -282,16 +287,23 @@ final class Recorder
     }
     // Null when the current rows cannot be read. A manifest without a snapshot
     // predates this check: false, so a different value stays a stale cache.
-    private static function storedRowsChanged(string $leaf, ?array $rows): ?bool
+    private static function storedRowsChanged(string $leaf, ?array $rows, ?string $origin): ?bool
     {
+        // A more specific XML declaration wins over broader rows. Rows in its own
+        // scope and any more specific scope can still replace it.
+        $originType = $origin === null ? null : (self::$manifest['originScopeTypes'][$origin] ?? null);
+        if ($originType !== null && $rows !== null) {
+            $level = array_search($originType, array_values($rows), true);
+            if ($level !== false) $rows = array_slice($rows, $level, preserve_keys: true);
+        }
         if (self::writtenInRequest($leaf, $rows)) return true;
         if (!isset(self::$manifest['storedValues'])) return false;
         $current = self::currentStoredValues($leaf);
         if ($current === null) return null;
         $start = self::$manifest['storedValues'][$leaf] ?? [];
         if ($rows !== null) {
-            $current = array_intersect_key($current, array_flip($rows));
-            $start = array_intersect_key($start, array_flip($rows));
+            $current = array_intersect_key($current, $rows);
+            $start = array_intersect_key($start, $rows);
         }
         return $current !== $start;
     }
@@ -370,14 +382,17 @@ final class Recorder
                 self::changedParent($path, $requested['added']);
                 return;
             }
-            $prefix = $requested['type'] . ($requested['type'] === 'default' ? '' : '/' . $requested['code']);
+            $prefix = self::scopePrefix($requested);
             $origins = self::$manifest['originScopes'][$prefix] ?? [];
             $external = self::$manifest['externalValueHashes'][$prefix] ?? [];
             $rows = self::fallbackRows($requested);
-            foreach ($origins + $external as $leaf => $unused) {
+            $masked = self::$manifest['maskedLeaves'] ?? [];
+            if ($rows !== null) $masked = array_filter($masked, static fn(array $scopes) => array_intersect_key($scopes, $rows));
+            foreach ($origins + $external + $masked as $leaf => $unused) {
                 if ($leaf !== $path && $path !== '' && !str_starts_with($leaf, $path . '/')) continue;
+                $origin = $origins[$leaf] ?? null;
                 // Compare stored rows even if the returned value no longer contains this leaf.
-                $stored = self::storedRowsChanged($leaf, $rows);
+                $stored = self::storedRowsChanged($leaf, $rows, $origin);
                 if ($stored === null) {
                     self::$errors[] = 'Cannot compare stored configuration with the run start';
                     continue;
@@ -386,9 +401,9 @@ final class Recorder
                     self::changed($leaf, $requested);
                     continue;
                 }
-                if (!isset($origins[$leaf])) continue;
+                if ($origin === null) continue;
                 [$present, $value] = self::valueAt($result, $path, $leaf);
-                if ($present) self::observe($origins[$leaf], $requested, $prefix, $leaf, $value);
+                if ($present) self::observe($origin, $requested, $prefix, $leaf, $value);
             }
         } catch (\Throwable $error) { self::$errors[] = 'Cannot attribute configuration read'; }
         finally { self::$busy = false; }

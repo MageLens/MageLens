@@ -33,7 +33,7 @@ namespace Magento\Framework\App {
 }
 namespace {
     $hooks = dirname(getenv('MAGELENS_XML_HOOKS') ?: (require __DIR__ . '/project-root.php') . '/docker/php/xml-hooks.php');
-    require_once $hooks . '/xml-data.php';
+    require_once $hooks . '/xml-manifest.php';
     require_once $hooks . '/xml-recorder.php';
 
     use Magento\Framework\App\ResourceConnection;
@@ -135,6 +135,68 @@ namespace {
     Recorder::read([], 'catalog/frontend', 'default', null);
     $data = $finish();
     $check(!$data['events'] && !isset($data['changedValues']), 'An absent leaf with unchanged rows must stay unobserved');
+
+    // At run start an ancestor override hides the XML leaf. A temporary removal exposes it.
+    $ancestor = 'catalog/frontend';
+    $ancestorRow = ['scope' => 'default', 'scope_id' => '0', 'value' => 'masked'];
+    $config = static fn(string $id, string $type, string $code = ''): array => [
+        'id' => $id, 'path' => $path, 'family' => 'config', 'supported' => true, 'declaredScope' => compact('type', 'code'),
+    ];
+    $shared = array_intersect_key($manifest, array_flip(['run', 'scopes', 'scopeCodes', 'storeWebsites']));
+    [, $masked] = xmlManifestPayloads($shared, [
+        'files' => [['declarations' => [$config('default-origin', 'default')]]],
+        'origins' => [], 'valueHashes' => [],
+    ], [$ancestor => [$ancestorRow]]);
+    $reset($masked, [$path => [$ancestorRow + ['path' => $ancestor]]]);
+    Recorder::read('masked', $ancestor, 'default', null);
+    $check(!isset($finish()['changedValues']), 'An unchanged ancestor override must leave the XML leaf unobserved');
+    ResourceConnection::$rows = [];
+    Recorder::read('12', $path, 'default', null);
+    Recorder::read(['grid_per_page' => '12', 'store_specific' => '1'], $ancestor, 'store', 'existing_store');
+    ResourceConnection::$rows = [$path => [$ancestorRow + ['path' => $ancestor]]];
+    Recorder::read('masked', $ancestor, 'default', null);
+    $data = $finish();
+    $check(($data['changedValues'] ?? null) === [
+        ['path' => $path, 'scope' => ['type' => 'default', 'code' => '']],
+        ['path' => $path, 'scope' => ['type' => 'stores', 'code' => 'existing_store']],
+    ]
+        && !$data['events'], 'Removing a stored ancestor must mark the newly exposed XML leaf as changed');
+
+    // More specific XML stays effective despite parent writes. An inherited XML value can still be overridden.
+    $scopedOrigins = [
+        "default/$path" => 'default-origin', "websites/base/$path" => 'website-origin',
+        "stores/existing_store/$path" => 'store-origin', "stores/other_store/$path" => 'website-origin',
+    ];
+    $scopedValues = array_combine(array_keys($scopedOrigins), ['12', '24', '36', '24']);
+    $shared['storeWebsites']['2'] = '1';
+    [, $scoped] = xmlManifestPayloads($shared, [
+        'files' => [['declarations' => [
+            $config('default-origin', 'default'),
+            $config('website-origin', 'websites', 'base'),
+            $config('store-origin', 'stores', 'existing_store'),
+        ]]],
+        'origins' => $scopedOrigins,
+        'valueHashes' => array_map(static fn(string $value): string => hash('sha256', json_encode($value)), $scopedValues),
+    ]);
+    $reset($scoped, [$path => [$ancestorRow + ['path' => $ancestor]]]);
+    Recorder::mutation($ancestor);
+    Recorder::read('36', $path, 'store', 'existing_store');
+    Recorder::read('24', $path, 'store', 'other_store');
+    Recorder::read('24', $path, 'website', 'base');
+    $data = $finish();
+    $check(!isset($data['changedValues']) && array_column($data['events'], 'id') === ['store-origin', 'website-origin', 'website-origin'],
+        'Store and website declarations must retain their hits after broader writes');
+    ResourceConnection::$rows[$path][] = ['scope' => 'websites', 'scope_id' => '1', 'value' => '24'];
+    Recorder::read('36', $path, 'store', 'existing_store');
+    Recorder::read('24', $path, 'store', 'other_store');
+    $data = $finish();
+    $check(($data['changedValues'] ?? null) === [['path' => $path, 'scope' => ['type' => 'stores', 'code' => 'other_store']]]
+        && $data['events'][0]['hits'] === 2, 'An equal website override must affect only the store inheriting its XML value');
+    ResourceConnection::$rows[$path][] = ['scope' => 'stores', 'scope_id' => '1', 'value' => '36'];
+    Recorder::read('36', $path, 'store', 'existing_store');
+    $data = $finish();
+    $check(($data['changedValues'][1] ?? null) === ['path' => $path, 'scope' => ['type' => 'stores', 'code' => 'existing_store']]
+        && $data['events'][0]['hits'] === 2, 'An equal store database override must supersede store XML');
 
     // A case-insensitive collation can return a row of another path; it is not this leaf's.
     $reset($manifest, [$path => array_merge($start, [['path' => 'Catalog/frontend', 'scope' => 'default', 'scope_id' => '0', 'value' => 'x']])]);
