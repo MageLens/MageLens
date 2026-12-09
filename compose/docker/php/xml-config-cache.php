@@ -64,6 +64,7 @@ final class ConfigCache
         $loaded = self::$loaded[$system] ?? [];
         $proof = array_key_exists($scope, $loaded) ? $loaded[$scope] : ($loaded[''] ?? null);
         if ($proof === null) return null;
+        $scope = $proof['cacheScope'] ?? $scope;
         $origin = $proof['origins'];
         foreach (explode('/', "$scope/$leaf") as $part) {
             if (!is_array($origin) || !array_key_exists($part, $origin)) return $origin === false ? false : null;
@@ -294,6 +295,17 @@ final class ConfigCache
         }
     }
 
+    private static function matchingCacheId(array $digests, string $requested, string $digest): ?string
+    {
+        if (($digests[$requested] ?? null) === $digest) return $requested;
+        // Magento's cache frontend folds identifier case. The ciphertext still
+        // identifies which alias wrote the entry that this read actually loaded.
+        foreach ($digests as $id => $saved) {
+            if ($saved === $digest && is_string($id) && strcasecmp($id, $requested) === 0) return $id;
+        }
+        return null;
+    }
+
     private static function loaded($cache, array $params, $result, ?\Throwable $error): void
     {
         if ($error || !$cache instanceof Config || !is_string($result)) return;
@@ -309,9 +321,13 @@ final class ConfigCache
                 $raw = $cache->load(self::PROVENANCE_KEY);
                 $decoded = is_string($raw) ? @gzdecode($raw) : false;
                 $data = is_string($decoded) ? json_decode($decoded, true, flags: JSON_THROW_ON_ERROR) : null;
-                if (($data['digests'][$id] ?? null) === hash('sha256', $result) && is_array($data['proof']['origins'] ?? null)
+                if (is_array($data['digests'] ?? null) && is_array($data['proof']['origins'] ?? null)
                     && is_string($data['proof']['providers'] ?? null)) {
-                    $proof = $data['proof'];
+                    $matched = self::matchingCacheId($data['digests'], $id, hash('sha256', $result));
+                    if ($matched !== null) {
+                        $proof = $data['proof'];
+                        if ($matched !== $id) $proof['cacheScope'] = self::cacheScope($matched);
+                    }
                 }
             } catch (\Throwable) {
                 // The normal cache response remains usable without coverage evidence.

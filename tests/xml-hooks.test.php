@@ -75,11 +75,12 @@ namespace Magento\Framework\App\Config\Storage {
 namespace Magento\Framework\Cache\Frontend\Decorator {
     class Bare {
         public static array $entries = [];
-        public function load(string $key): string|false { return self::$entries[$key] ?? false; }
+        public static bool $foldCase = false;
+        public function load(string $key): string|false { return self::$entries[self::$foldCase ? strtoupper($key) : $key] ?? false; }
     }
     class TagScope extends Bare {
         public function save(string $value, string $key, array $tags = []): bool {
-            self::$entries[$key] = $value;
+            self::$entries[self::$foldCase ? strtoupper($key) : $key] = $value;
             return true;
         }
     }
@@ -178,6 +179,10 @@ namespace Magento\Config\App\Config\Type {
             $payload = '0:3:' . base64_encode(random_bytes(12) . json_encode($data));
             $this->cache->save($payload, 'system_default', [self::CACHE_TAG]);
             $this->cache->save($payload, 'system_websites_new_site', [self::CACHE_TAG]);
+            foreach (['UK_English', 'uk_english'] as $alias) {
+                $payload = '0:3:' . base64_encode(random_bytes(12) . json_encode($data));
+                $this->cache->save($payload, 'system_stores_' . $alias, [self::CACHE_TAG]);
+            }
         }
         private function prepareDataForCache(array $data): array {
             $payload = '0:3:' . base64_encode(random_bytes(12) . json_encode($data));
@@ -200,9 +205,9 @@ namespace Magento\Config\App\Config\Type {
             $this->cacheData($data);
             return $data;
         }
-        private function loadScopeData(): array {
+        private function loadScopeData(string $id): array {
             if ($this->cache === null) return $this->readData();
-            $payload = $this->cache->load('system_websites_new_site');
+            $payload = $this->cache->load($id);
             if ($payload !== false) return json_decode(substr(base64_decode(substr($payload, 4)), 12), true);
             $data = $this->readData();
             $this->cacheData($data);
@@ -211,8 +216,11 @@ namespace Magento\Config\App\Config\Type {
         public function get($path = '') {
             if ($path === 'default/throws') throw new \LogicException('original exception');
             if ($path === 'websites/new_site/journal/title') {
-                $this->data ??= $this->loadScopeData();
+                $this->data ??= $this->loadScopeData('system_websites_new_site');
                 return $this->data['websites']['new_site']['journal']['title'];
+            }
+            if ($this->cache !== null && preg_match('~^stores/(UK_English|uk_english)/journal/title$~D', $path, $parts)) {
+                return $this->loadScopeData('system_stores_' . $parts[1])['stores'][$parts[1]]['journal']['title'];
             }
             $this->data ??= $this->loadDefaultScopeData();
             if ($path !== '') $this->get(''); // Internal cache/audit snapshot, not a consumer read.
@@ -449,6 +457,16 @@ namespace {
                 "An equal cached override from $source cannot earn XML credit");
         }
     }
+
+    $cache::$entries = [];
+    $cache::$foldCase = true;
+    (new \Magento\Config\App\Config\Type\System($cache))->get('default/journal/title');
+    $cached = new \Magento\Framework\App\Config(new \Magento\Config\App\Config\Type\System($cache));
+    foreach (['UK_English', 'uk_english'] as $alias) $cached->getValue('journal/title', 'store', $alias);
+    $record = Recorder::finish();
+    $aliases = array_filter($record['events'], static fn($event) => $event['id'] === 'mixed-title');
+    verifyHook(array_column(array_column($aliases, 'requestedScope'), 'code') === ['UK_English', 'uk_english']
+        && !isset($record['cacheReads']), 'Both aliases use the proven origin of the case-folded native cache entry');
 
     echo "Native OpenTelemetry callbacks preserve configuration cache provenance, results, flags and exceptions; decorated Admin fields retain strict source validation.\n";
 }
