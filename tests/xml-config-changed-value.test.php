@@ -366,7 +366,8 @@ namespace {
 
     // A matching local row can establish provenance while the parent is unchanged.
     $websiteRow = ['scope' => 'websites', 'scope_id' => '9', 'value' => '36'];
-    $reset($added, [$path => [...$start, $websiteRow]]);
+    $xmlParent = array_replace($added, ['storedValues' => []]);
+    $reset($xmlParent, [$path => [$websiteRow]]);
     ResourceConnection::$scopeRows = [
         'local_db' => ['code' => 'local_db', 'scope_id' => '9'],
         9 => ['code' => 'local_db', 'scope_id' => '9'],
@@ -374,7 +375,7 @@ namespace {
     ];
     Recorder::read('36', $path, 'website', 'local_db');
     Recorder::read('36', $path, 'store', 8);
-    ResourceConnection::$rows = [];
+    ResourceConnection::$rows = [$path => $start];
     Recorder::read('12', $path, 'website', 9);
     $data = $finish();
     $check(($data['changedValues'] ?? null) === [['path' => $path, 'scope' => ['type' => 'default', 'code' => '']]]
@@ -396,6 +397,17 @@ namespace {
     $check(($data['changedValues'] ?? null) === [['path' => $path, 'scope' => ['type' => 'default', 'code' => '']]]
         && ($data['addedScopes'] ?? null) === [['path' => $path, 'scope' => ['type' => 'websites', 'code' => 'local_db']]]
         && !$data['events'], 'A matching local row must not hide cached XML exposed by a parent change');
+
+    // The website cached XML while the default override was absent. The recorder
+    // first sees the read after both the default and matching local rows exist.
+    $reset($externallyMasked, [$path => [...$start, $websiteRow]]);
+    ResourceConnection::$scopeRows = ['local_db' => ['code' => 'local_db', 'scope_id' => '9']];
+    Recorder::read('36', $path, 'website', 'local_db');
+    $data = $finish();
+    $check(($data['addedScopes'] ?? null) === [[
+        'path' => $path, 'scope' => ['type' => 'websites', 'code' => 'local_db'], 'ambiguousLeaves' => [$path],
+    ]] && !isset($data['changedValues']) && !$data['events'],
+        'A matching local row must not hide cached XML after the parent override is restored');
 
     $reset($shape, [
         $ancestor => [['path' => "$ancestor/other", 'scope' => 'websites', 'scope_id' => '1', 'value' => '1']],
@@ -430,9 +442,8 @@ namespace {
     $check(($finish()['changedValues'] ?? null) === [['path' => $path, 'scope' => ['type' => 'default', 'code' => '']]],
         'A cached exposed leaf must remain unmeasured after restoration of the added website branch');
 
-    $cached = array_replace($added, ['storedValues' => []]);
     foreach (['36', '12'] as $storedValue) {
-        $reset($cached, [$path => [['scope' => 'websites', 'scope_id' => '9', 'value' => $storedValue]]]);
+        $reset($xmlParent, [$path => [['scope' => 'websites', 'scope_id' => '9', 'value' => $storedValue]]]);
         ResourceConnection::$scopeRows = ['local_db' => ['code' => 'local_db', 'scope_id' => '9']];
         Recorder::read('12', $path, 'website', 'local_db');
         $data = $finish();

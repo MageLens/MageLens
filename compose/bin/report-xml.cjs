@@ -22,12 +22,18 @@ const leavesUnder = (configs, read) => [...configs.keys()].filter(leaf => read =
 // The supported config declarations (by path in `configs`) that can supply a value read under `read` in a
 // store or website added during collection. Like Magento's fallback, the scope takes its own declaration,
 // else its website's value, else the default one; store and website codes compare case-insensitively.
-// A run-start website supplies its run-start origin, none when the database or env.php set the value.
+// A run-start parent normally supplies its run-start origin. An ambiguous cached read can still use XML
+// that was shadowed when the run started.
 // An unknown code or website widens the candidates, so nothing is credited wrongly.
-function addedScopeOrigins(manifest, configs, read, scope, excludedLeaves) {
+function addedScopeOrigins(manifest, configs, read, scope, excludedLeaves, ambiguousLeaves) {
     const startCodes = type => Object.values(manifest.scopes?.[type] || {});
     const startCode = (type, code) => startCodes(type).find(start => sameCode(start, code));
-    const startOrigin = key => manifest.origins?.[key] ? [manifest.origins[key]] : [];
+    const startOrigins = (type, code, leaf) => {
+        const key = type === 'default' ? 'default/' + leaf : `${type}/${code}/${leaf}`;
+        const origin = manifest.origins?.[key];
+        if (origin) return [origin];
+        return ambiguousLeaves.has(leaf) ? [...valueOrigins(manifest, configs, [leaf], {type, code})] : [];
+    };
     // The leaf's XML declarations for an added scope; with an unknown code, for any
     // scope of the type that did not exist when collection started.
     const addedDeclarations = (type, code, leaf) => (configs.get(leaf) || []).filter(item => item.declaredScope.type === type
@@ -38,11 +44,11 @@ function addedScopeOrigins(manifest, configs, read, scope, excludedLeaves) {
         const own = addedDeclarations(type, code, leaf);
         return code !== undefined && own.length ? own : [...own, ...parent()];
     };
-    const defaultLevel = leaf => startOrigin(`default/${leaf}`);
+    const defaultLevel = leaf => startOrigins('default', '', leaf);
     // A run-start website supplies its resolved run-start origin; an added one its own declaration, else default.
     const websiteLevel = (code, leaf) => {
         const start = code === undefined ? undefined : startCode('websites', code);
-        return start !== undefined ? startOrigin(`websites/${start}/${leaf}`) : addedLevel('websites', code, leaf, () => defaultLevel(leaf));
+        return start !== undefined ? startOrigins('websites', start, leaf) : addedLevel('websites', code, leaf, () => defaultLevel(leaf));
     };
     // A store's website; when it is unknown, any run-start website or an added one.
     const storeParent = leaf => scope.website !== undefined ? websiteLevel(scope.website, leaf)
@@ -51,11 +57,9 @@ function addedScopeOrigins(manifest, configs, read, scope, excludedLeaves) {
         ? addedLevel('websites', scope.code, leaf, () => defaultLevel(leaf))
         : addedLevel('stores', scope.code, leaf, () => storeParent(leaf))));
 }
-// The declarations that can supply a value under `read` that a test changed during collection, in a scope that
-// existed when collection started: its run-start origin. When the database or env.php supplied the value at the
-// start, removing that override can expose any XML declaration of the leaf along the scope's fallback chain:
-// its own, its website's (any website's when unknown) and the default one.
-function changedValueOrigins(manifest, configs, read, scope) {
+// A run-start scope's original XML declaration, or the declarations along its fallback
+// chain that can be exposed when an external override is removed.
+function valueOrigins(manifest, configs, leaves, scope) {
     const startId = (type, code) => Object.entries(manifest.scopes?.[type] || {}).find(([id, start]) => id === code || sameCode(start, code))?.[0];
     const chain = [['default', '']];
     if (scope.type === 'websites') chain.push(['websites', manifest.scopes?.websites?.[startId('websites', scope.code)]]);
@@ -66,7 +70,7 @@ function changedValueOrigins(manifest, configs, read, scope) {
     const inChain = item => chain.some(([type, code]) => item.declaredScope.type === type
         && (type === 'default' || code === undefined || sameCode(item.declaredScope.code, code)));
     const prefix = scope.type === 'default' ? 'default/' : `${scope.type}/${scope.code}/`;
-    return new Set(leavesUnder(configs, read).flatMap(leaf => {
+    return new Set(leaves.flatMap(leaf => {
         const origin = manifest.origins?.[prefix + leaf];
         return origin ? [origin] : (configs.get(leaf) || []).filter(inChain).map(item => item.id);
     }));
@@ -173,23 +177,25 @@ function merge(manifest, records, sources, browserObservations = []) {
                 limitedHandles.get(key).add(reason);
             }
         }
-        for (const {path: read, scope, storedOverrides = [], maskedLeaves = [], ...other} of record.addedScopes || []) {
+        for (const {path: read, scope, storedOverrides = [], maskedLeaves = [], ambiguousLeaves = [], ...other} of record.addedScopes || []) {
             assert.ok(typeof read === 'string' && !Object.keys(other).length, 'Invalid added-scope read');
             const withinRead = leaf => typeof leaf === 'string' && leaf && (read === '' || leaf === read || leaf.startsWith(read + '/'));
             assert.ok(Array.isArray(storedOverrides) && storedOverrides.every(withinRead), 'Invalid added-scope stored override');
             assert.ok(Array.isArray(maskedLeaves) && maskedLeaves.every(withinRead), 'Invalid added-scope masked leaf');
+            assert.ok(Array.isArray(ambiguousLeaves) && ambiguousLeaves.every(withinRead), 'Invalid added-scope ambiguous leaf');
             const {type, code, id, website, ...rest} = scope || {};
             assert.ok(['websites', 'stores'].includes(type) && !Object.keys(rest).length
                 && (code === undefined) !== (id === undefined) && (code === undefined || typeof code === 'string' && code !== '')
                 && (id === undefined || /^\d+$/.test(id))
                 && (website === undefined || type === 'stores' && typeof website === 'string' && website !== ''), 'Invalid added scope');
-            for (const id of addedScopeOrigins(manifest, configs, read, scope, new Set([...storedOverrides, ...maskedLeaves]))) limit(id, ADDED_SCOPE_REASON);
+            const excluded = new Set([...storedOverrides, ...maskedLeaves]);
+            for (const id of addedScopeOrigins(manifest, configs, read, scope, excluded, new Set(ambiguousLeaves))) limit(id, ADDED_SCOPE_REASON);
         }
         for (const {path: read, scope, ...rest} of record.changedValues || []) {
             assert.ok(typeof read === 'string' && read && !Object.keys(rest).length && ['default', 'websites', 'stores'].includes(scope?.type)
                 && Object.keys(scope).length === 2 && typeof scope.code === 'string' && (scope.type === 'default') === (scope.code === ''),
                 'Invalid changed-value read');
-            for (const id of changedValueOrigins(manifest, configs, read, scope)) limit(id, CHANGED_VALUE_REASON);
+            for (const id of valueOrigins(manifest, configs, leavesUnder(configs, read), scope)) limit(id, CHANGED_VALUE_REASON);
         }
         for (const [id, areas] of Object.entries(record.ambiguousPlugins || {})) {
             assert.equal(record.pluginHook, true);

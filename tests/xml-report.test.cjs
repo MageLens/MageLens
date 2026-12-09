@@ -162,6 +162,23 @@ test('Added-scope stored overrides and hidden leaves leave run-start XML measure
             /Invalid added-scope (stored override|masked leaf)/);
     }
 });
+test('Ambiguous cached values in an added scope keep shadowed XML unmeasured', () => {
+    const {manifest, record, sources} = fixture();
+    manifest.origins = {'default/blog/display/second': 'second'};
+    const added = {
+        path: 'blog/display',
+        scope: {type: 'websites', code: 'new_site'},
+        ambiguousLeaves: ['blog/display/first'],
+        storedOverrides: ['blog/display/second'],
+    };
+    const result = merge(manifest, [{...record, events: [], addedScopes: [added]}], sources);
+    const [first, second] = result.files[0].declarations;
+    assert.equal(first.state, 'unmeasured');
+    assert.equal(second.state, 'uncovered');
+    assert.match(result.warnings.find(warning => warning.declaration === first.id)?.reason, /XML origin.*unmeasured/);
+    assert.throws(() => merge(manifest, [{...record, addedScopes: [{...added, ambiguousLeaves: ['other/leaf']}]}], sources),
+        /Invalid added-scope ambiguous leaf/);
+});
 test('XML HTML preserves nested directories, source anchors, escaping and line colors', t => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-xml-report-'));
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));

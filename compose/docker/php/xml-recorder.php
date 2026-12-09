@@ -297,6 +297,7 @@ final class Recorder
         $parentBranches = self::scalarBranches($rows, $prefix);
         $storedOverrides = [];
         $maskedLeaves = [];
+        $ambiguousLeaves = [];
         foreach (self::$manifest['paths'] as $leaf => $tracked) {
             if (!$tracked || ($path !== '' && $leaf !== $path && !str_starts_with($leaf, $path . '/'))) continue;
             $override = $overrides[$leaf] ?? null;
@@ -311,9 +312,12 @@ final class Recorder
             $current = $stored === null ? null : Xml::storedValues($stored);
             $parentBranch = $visible && !isset($inherited[$leaf]) ? self::scalarAncestor($leaf, $parentBranches) : null;
             $parentChanged = self::storedRowsChanged($parentBranch ?? $leaf, $rows, $origins[$leaf] ?? null, $parentBranch === null ? $current : null);
+            $inheritedXmlHash = isset($origins[$leaf]) ? ($inherited[$leaf] ?? null) : null;
             if ($parentChanged === false && $stored !== null && $present
-                && self::readsStoredOverride($leaf, $value, $stored, $localRows, $inherited[$leaf] ?? null)) {
-                $storedOverrides[] = $leaf;
+                && self::matchesStoredOverride($leaf, $value, $stored, $localRows, $inheritedXmlHash)) {
+                // A restored parent row says nothing about which XML value might already be cached.
+                if ($inheritedXmlHash === null) $ambiguousLeaves[] = $leaf;
+                else $storedOverrides[] = $leaf;
                 continue;
             }
             $maskChanged = $override !== null && $localRows && self::storedRowsChanged($override, $localRows, null) !== false;
@@ -322,16 +326,16 @@ final class Recorder
         $entry = ['path' => $path, 'scope' => $added];
         if ($storedOverrides) $entry['storedOverrides'] = $storedOverrides;
         if ($maskedLeaves) $entry['maskedLeaves'] = $maskedLeaves;
+        if ($ambiguousLeaves) $entry['ambiguousLeaves'] = $ambiguousLeaves;
         self::$addedScopes[json_encode($entry, JSON_THROW_ON_ERROR)] = $entry;
     }
 
-    private static function readsStoredOverride(string $leaf, $value, array $stored, array $localRows, ?string $inheritedHash): bool
+    private static function matchesStoredOverride(string $leaf, $value, array $stored, array $localRows, ?string $inheritedXmlHash): bool
     {
-        // The native read can still use a cached inherited value. Require a matching
-        // exact row at the most specific local scope and a distinguishable value.
+        // Compare the exact row at the most specific local scope with the observed value.
         if (!is_string($value)) return false;
         $encoded = json_encode($value);
-        if ($encoded === false || $inheritedHash === hash('sha256', $encoded)) return false;
+        if ($encoded === false || $inheritedXmlHash === hash('sha256', $encoded)) return false;
         foreach ($localRows as $scope => $unused) {
             $matches = array_values(array_filter($stored, static fn(array $row): bool => $row['scope'] . '/' . $row['scope_id'] === $scope));
             if (!$matches) continue;
