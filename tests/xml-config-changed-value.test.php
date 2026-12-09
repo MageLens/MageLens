@@ -56,7 +56,7 @@ namespace {
         'storedValues' => [$path => $values($start)],
     ];
     $reset = static function (array $manifest, array $rows): void {
-        foreach (['events', 'errors', 'addedScopes', 'changedValues', 'writtenRows', 'storedLookups'] as $property) {
+        foreach (['events', 'errors', 'addedScopes', 'changedValues', 'writtenRows'] as $property) {
             if (property_exists(Recorder::class, $property)) (new ReflectionProperty(Recorder::class, $property))->setValue(null, []);
         }
         (new ReflectionProperty(Recorder::class, 'manifest'))->setValue(null, $manifest);
@@ -78,17 +78,31 @@ namespace {
     };
     $stale = static fn(string $message) => $fails('Cached configuration differs from current provenance; use --refresh-cache', $message);
 
-    // A matching value with unchanged stored rows keeps its evidence; the rows
-    // are read once per request.
+    // Both reads of a matching value with unchanged stored rows keep their evidence.
     $reset($manifest, [$path => $start]);
     Recorder::read('12', $path, 'default', null);
     Recorder::read('12', $path, 'default', null);
     $data = $finish();
     $check(count($data['events']) === 1 && $data['events'][0]['hits'] === 2 && !isset($data['changedValues']),
         'A matching value must stay a config-read hit');
-    $check(ResourceConnection::$queries === [['SELECT path, scope, scope_id, value FROM prefix_core_config_data WHERE path IN (?, ?, ?) OR path LIKE ?',
-        [$path, 'catalog/frontend', 'catalog', 'catalog/frontend/grid_per_page/%']]],
-        'Stored rows of the leaf, its ancestors and below it are read once: ' . json_encode(ResourceConnection::$queries));
+    $query = ['SELECT path, scope, scope_id, value FROM prefix_core_config_data WHERE path IN (?, ?, ?) OR path LIKE ?',
+        [$path, 'catalog/frontend', 'catalog', 'catalog/frontend/grid_per_page/%']];
+    $check(ResourceConnection::$queries === [$query, $query],
+        'Each read checks the stored rows of the leaf, its ancestors and its descendants');
+
+    // Direct database writes can add and remove overrides between reads without a Writer hook.
+    foreach (['12', '24'] as $override) {
+        $reset(['storedValues' => []] + $manifest, []);
+        Recorder::read('12', $path, 'default', null);
+        ResourceConnection::$rows[$path] = [['scope' => 'default', 'scope_id' => '0', 'value' => $override]];
+        Recorder::read($override, $path, 'default', null);
+        unset(ResourceConnection::$rows[$path]);
+        Recorder::read('12', $path, 'default', null);
+        $data = $finish();
+        $check(($data['changedValues'] ?? null) === [['path' => $path, 'scope' => ['type' => 'default', 'code' => '']]]
+            && count($data['events']) === 1 && $data['events'][0]['hits'] === 2,
+            "The override of $override must be unmeasured, and reads before insertion and after removal must earn credit");
+    }
 
     // A fixture stored the same value as XML: the database now supplies it.
     $reset($manifest, [$path => array_merge($start, [['scope' => 'stores', 'scope_id' => '1', 'value' => '12']])]);
@@ -102,6 +116,25 @@ namespace {
     $reset($manifest, [$path => array_merge($start, [['path' => "$path/nested", 'scope' => 'default', 'scope_id' => '0', 'value' => '1']])]);
     Recorder::read(['grid_per_page' => ['nested' => '1']], 'catalog/frontend', 'default', null);
     $check(isset($finish()['changedValues']), 'A row stored below the leaf during collection is a change, not a stale cache');
+
+    // Shape changes can hide the leaf in direct reads, parent reads and bulk reads.
+    foreach ([
+        [$path, ['nested' => '1'], "$path/nested"],
+        ['catalog/frontend', '1', 'catalog/frontend'],
+        ['catalog', ['frontend' => '1'], 'catalog/frontend'],
+    ] as [$read, $result, $storedPath]) {
+        $reset($manifest, [$path => array_merge($start, [['path' => $storedPath, 'scope' => 'default', 'scope_id' => '0', 'value' => '1']])]);
+        Recorder::read($result, $read, 'default', null);
+        $data = $finish();
+        $check(($data['changedValues'] ?? null) === [['path' => $path, 'scope' => ['type' => 'default', 'code' => '']]]
+            && !$data['events'], "A stored shape change observed at $read must be unmeasured");
+    }
+
+    // An absent leaf with unchanged rows does not earn credit or a warning.
+    $reset($manifest, [$path => $start]);
+    Recorder::read([], 'catalog/frontend', 'default', null);
+    $data = $finish();
+    $check(!$data['events'] && !isset($data['changedValues']), 'An absent leaf with unchanged rows must stay unobserved');
 
     // A case-insensitive collation can return a row of another path; it is not this leaf's.
     $reset($manifest, [$path => array_merge($start, [['path' => 'Catalog/frontend', 'scope' => 'default', 'scope_id' => '0', 'value' => 'x']])]);
@@ -188,12 +221,14 @@ namespace {
         $fails('Cannot compare stored configuration with the run start', "A read of $value without stored rows must fail XML collection");
     }
 
-    // A write of another tracked path keeps the rows already read for this one.
+    // A write of another tracked path leaves these reads as XML evidence.
     $reset(array_replace_recursive($manifest, ['paths' => ['catalog/frontend/other' => true]]), [$path => $start]);
     Recorder::read('12', $path, 'default', null);
     Recorder::mutation('catalog/frontend/other');
     Recorder::read('12', $path, 'default', null);
-    $check(count(ResourceConnection::$queries) === 1, 'An unrelated write must not repeat the stored-row query');
+    $data = $finish();
+    $check(count($data['events']) === 1 && $data['events'][0]['hits'] === 2 && !isset($data['changedValues']),
+        'An unrelated write must not affect evidence for this leaf');
 
     // Manifests without a snapshot keep the stale-cache failure.
     $old = $manifest;

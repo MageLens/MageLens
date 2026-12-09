@@ -17,7 +17,6 @@ final class Recorder
     private static array $addedLookups = [];
     private static array $changedValues = [];
     private static array $writtenRows = [];
-    private static array $storedLookups = [];
     private static array $fieldSources = [];
     private static array $accessors = [];
     private static bool $busy = false;
@@ -163,7 +162,6 @@ final class Recorder
         $scope = ['store' => 'stores', 'website' => 'websites'][$scope] ?? $scope;
         $path = trim($path, '/');
         self::$writtenRows[$path]["$scope/$scopeId"] = true;
-        foreach (self::$storedLookups as $leaf => $unused) if (self::samePath($leaf, $path)) unset(self::$storedLookups[$leaf]);
     }
     // Returns ['added' => scope] for a store or website that is not in the
     // run-start manifest, such as one a test created during collection.
@@ -225,41 +223,14 @@ final class Recorder
         self::$events[$key] ??= ['id' => $id, 'type' => $type, 'requestedScope' => $scope, 'hits' => 0];
         self::$events[$key]['hits']++;
     }
-    // A read of a run-start XML origin: a hit when its value is unchanged, unmeasured
-    // when a test changed it during collection, a stale cache otherwise.
     private static function observe(string $id, array $scope, string $prefix, string $leaf, $value): void
     {
         $expected = self::$manifest['valueHashes'][$prefix][$leaf] ?? null;
-        match (self::valueState($scope, $leaf, $expected, $value)) {
-            'unchanged' => self::event($id, 'config-read', $scope),
-            'changed' => self::changed($leaf, $scope),
-            'stale' => self::$errors[] = 'Cached configuration differs from current provenance; use --refresh-cache',
-            'unverified' => self::$errors[] = 'Cannot compare stored configuration with the run start',
-        };
-    }
-    // A read whose run-start value came from the database or env.php. If a test
-    // removed that override, the value can now come from an XML declaration.
-    private static function observeExternal(array $scope, string $prefix, string $leaf, $value): void
-    {
-        $expected = self::$manifest['externalValueHashes'][$prefix][$leaf] ?? null;
-        match (self::valueState($scope, $leaf, $expected, $value)) {
-            'changed' => self::changed($leaf, $scope),
-            'unverified' => self::$errors[] = 'Cannot compare stored configuration with the run start',
-            'unchanged', 'stale' => null,
-        };
-    }
-    // 'changed' when the stored rows the read falls back through were written in
-    // this request or differ from the run-start snapshot, even if the value is the
-    // same; 'unverified' when those rows cannot be read; else 'unchanged' when the
-    // value matches the run start and 'stale' when it does not.
-    private static function valueState(array $scope, string $leaf, ?string $expected, $value): string
-    {
-        $rows = self::fallbackRows($scope);
-        if (self::writtenInRequest($leaf, $rows)) return 'changed';
-        $stored = self::storedRowsChanged($leaf, $rows);
-        if ($stored === null) return 'unverified';
-        if ($stored) return 'changed';
-        return $expected === hash('sha256', json_encode($value, JSON_THROW_ON_ERROR)) ? 'unchanged' : 'stale';
+        if ($expected !== hash('sha256', json_encode($value, JSON_THROW_ON_ERROR))) {
+            self::$errors[] = 'Cached configuration differs from current provenance; use --refresh-cache';
+            return;
+        }
+        self::event($id, 'config-read', $scope);
     }
     // A store or website added during collection falls back to a run-start scope: a
     // store to its run-start website, otherwise to default. If a test changed that
@@ -274,7 +245,7 @@ final class Recorder
         foreach (self::$manifest['paths'] as $leaf => $tracked) {
             if (!$tracked || ($path !== '' && $leaf !== $path && !str_starts_with($leaf, $path . '/'))) continue;
             // Rows that cannot be read may have changed as well.
-            if (self::writtenInRequest($leaf, $rows) || self::storedRowsChanged($leaf, $rows) !== false) self::changed($leaf, $parent);
+            if (self::storedRowsChanged($leaf, $rows) !== false) self::changed($leaf, $parent);
         }
     }
     private static function changed(string $leaf, array $scope): void
@@ -313,6 +284,7 @@ final class Recorder
     // predates this check: false, so a different value stays a stale cache.
     private static function storedRowsChanged(string $leaf, ?array $rows): ?bool
     {
+        if (self::writtenInRequest($leaf, $rows)) return true;
         if (!isset(self::$manifest['storedValues'])) return false;
         $current = self::currentStoredValues($leaf);
         if ($current === null) return null;
@@ -323,21 +295,18 @@ final class Recorder
         }
         return $current !== $start;
     }
-    // The current stored rows of a leaf, read once per request.
+    // Direct database writes can change the rows between reads in the same request.
     private static function currentStoredValues(string $leaf): ?array
     {
-        if (!array_key_exists($leaf, self::$storedLookups)) {
-            try {
-                $resource = \Magento\Framework\App\ObjectManager::getInstance()->get(\Magento\Framework\App\ResourceConnection::class);
-                [$sql, $bind] = Xml::storedRowsQuery($resource->getTableName('core_config_data'), $leaf);
-                // A case-insensitive collation can return more rows than the snapshot holds.
-                $rows = array_filter($resource->getConnection()->fetchAll($sql, $bind), static fn(array $row) => Xml::storedRowAffects($leaf, (string) $row['path']));
-                self::$storedLookups[$leaf] = Xml::storedValues($rows);
-            } catch (\Throwable $error) {
-                self::$storedLookups[$leaf] = null;
-            }
+        try {
+            $resource = \Magento\Framework\App\ObjectManager::getInstance()->get(\Magento\Framework\App\ResourceConnection::class);
+            [$sql, $bind] = Xml::storedRowsQuery($resource->getTableName('core_config_data'), $leaf);
+            // A case-insensitive collation can return more rows than the snapshot holds.
+            $rows = array_filter($resource->getConnection()->fetchAll($sql, $bind), static fn(array $row) => Xml::storedRowAffects($leaf, (string) $row['path']));
+            return Xml::storedValues($rows);
+        } catch (\Throwable) {
+            return null;
         }
-        return self::$storedLookups[$leaf];
     }
     public static function enterAccessor($path): void
     {
@@ -379,7 +348,7 @@ final class Recorder
     private static function valueAt($result, string $path, string $leaf): array
     {
         if (!is_array($result)) return [$leaf === $path, $result];
-        if ($path !== '' && !str_starts_with($leaf, $path . '/')) return [false, null];
+        if ($leaf === $path) return [false, null];
         $value = $result;
         foreach (explode('/', $path === '' ? $leaf : substr($leaf, strlen($path) + 1)) as $part) {
             if (!is_array($value) || !array_key_exists($part, $value)) return [false, null];
@@ -404,11 +373,22 @@ final class Recorder
             $prefix = $requested['type'] . ($requested['type'] === 'default' ? '' : '/' . $requested['code']);
             $origins = self::$manifest['originScopes'][$prefix] ?? [];
             $external = self::$manifest['externalValueHashes'][$prefix] ?? [];
+            $rows = self::fallbackRows($requested);
             foreach ($origins + $external as $leaf => $unused) {
+                if ($leaf !== $path && $path !== '' && !str_starts_with($leaf, $path . '/')) continue;
+                // Compare stored rows even if the returned value no longer contains this leaf.
+                $stored = self::storedRowsChanged($leaf, $rows);
+                if ($stored === null) {
+                    self::$errors[] = 'Cannot compare stored configuration with the run start';
+                    continue;
+                }
+                if ($stored) {
+                    self::changed($leaf, $requested);
+                    continue;
+                }
+                if (!isset($origins[$leaf])) continue;
                 [$present, $value] = self::valueAt($result, $path, $leaf);
-                if (!$present) continue;
-                if (isset($origins[$leaf])) self::observe($origins[$leaf], $requested, $prefix, $leaf, $value);
-                else self::observeExternal($requested, $prefix, $leaf, $value);
+                if ($present) self::observe($origins[$leaf], $requested, $prefix, $leaf, $value);
             }
         } catch (\Throwable $error) { self::$errors[] = 'Cannot attribute configuration read'; }
         finally { self::$busy = false; }
