@@ -189,6 +189,10 @@ namespace {
         'origins' => ["default/$path" => 'default-origin'],
         'valueHashes' => ["default/$path" => hash('sha256', json_encode('12'))],
     ], scopedConfiguration: ['websites' => ['base' => ['catalog' => ['frontend' => 'masked']]]]);
+    $reset($shape, [$ancestor => [['path' => "$ancestor/other", 'scope' => 'default', 'scope_id' => '0', 'value' => '1']]]);
+    Recorder::read(null, $path, 'website', 'base');
+    $check(!isset($finish()['changedValues']) && !ResourceConnection::$queries,
+        'A null read under a scalar ancestor must not treat a default sibling change as an exposed leaf');
     $reset($shape, []);
     Recorder::read('masked', $ancestor, 'website', 'base');
     $check(!isset($finish()['changedValues']), 'An unchanged XML scalar must leave the hidden leaf unobserved');
@@ -200,6 +204,10 @@ namespace {
         ['path' => $path, 'scope' => ['type' => 'websites', 'code' => 'base']],
         ['path' => $path, 'scope' => ['type' => 'stores', 'code' => 'existing_store']],
     ] && !$data['events'], 'A stored sibling row that exposes a leaf hidden by XML must mark the read changed');
+    $reset($shape, ResourceConnection::$rows);
+    Recorder::read(['grid_per_page' => null, 'other' => '1'], $ancestor, 'website', 'base');
+    $check(($finish()['changedValues'] ?? null) === [['path' => $path, 'scope' => ['type' => 'websites', 'code' => 'base']]],
+        'An explicit null key in a returned subtree shows that the leaf became visible');
     $reset($shape, []);
     Recorder::mutation("$ancestor/other", 'websites', '1');
     Recorder::read('12', $path, 'website', 'base');
@@ -373,6 +381,17 @@ namespace {
         && array_column($data['addedScopes'], 'storedOverrides') === [[$path], [$path]]
         && count($data['addedScopes']) === 3 && !$data['events'],
         'The added website and a store that inherits it must only report a changed parent after the live override is removed');
+
+    $cached = array_replace($added, ['storedValues' => []]);
+    foreach (['36', '12'] as $storedValue) {
+        $reset($cached, [$path => [['scope' => 'websites', 'scope_id' => '9', 'value' => $storedValue]]]);
+        ResourceConnection::$scopeRows = ['local_db' => ['code' => 'local_db', 'scope_id' => '9']];
+        Recorder::read('12', $path, 'website', 'local_db');
+        $data = $finish();
+        $check(($data['addedScopes'] ?? null) === [['path' => $path, 'scope' => ['type' => 'websites', 'code' => 'local_db']]]
+            && !isset($data['changedValues']) && !$data['events'],
+            "The inherited value must remain unmeasured with a stored override of $storedValue");
+    }
 
     // Without the object manager the stored rows cannot be read: even a matching
     // value cannot be credited, because the database may supply it now.

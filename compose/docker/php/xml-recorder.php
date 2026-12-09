@@ -280,7 +280,7 @@ final class Recorder
     // store to its run-start website, otherwise to default. If a test changed that
     // scope's stored rows, another XML declaration can supply the value; record it
     // as a changed value of that scope when the added scope still inherits it.
-    private static function observeAdded(string $path, array $added, array $localRows): void
+    private static function observeAdded($result, string $path, array $added, array $localRows): void
     {
         $website = $added['type'] === 'stores' ? ($added['website'] ?? null) : null;
         $parent = $website !== null && in_array($website, self::$manifest['scopes']['websites'] ?? [], true)
@@ -290,23 +290,44 @@ final class Recorder
         if ($website !== null && $parent['type'] === 'default') {
             $overrides += $local['websites'][strtolower($website)] ?? [];
         }
-        $origins = self::$manifest['originScopes'][self::scopePrefix($parent)] ?? [];
+        $prefix = self::scopePrefix($parent);
+        $origins = self::$manifest['originScopes'][$prefix] ?? [];
+        $inherited = (self::$manifest['valueHashes'][$prefix] ?? []) + (self::$manifest['externalValueHashes'][$prefix] ?? []);
         $rows = self::fallbackRows($parent);
         $storedOverrides = [];
         foreach (self::$manifest['paths'] as $leaf => $tracked) {
             if (!$tracked || isset($overrides[$leaf]) || ($path !== '' && $leaf !== $path && !str_starts_with($leaf, $path . '/'))) continue;
-            $current = $localRows ? self::currentStoredValues($leaf) : null;
-            if ($current !== null && array_intersect_key($current, $localRows)) {
+            $stored = $localRows ? self::currentStoredRows($leaf) : null;
+            [$present, $value] = self::valueAt($result, $path, $leaf);
+            if ($stored !== null && $present && self::readsStoredOverride($leaf, $value, $stored, $localRows, $inherited[$leaf] ?? null)) {
                 $storedOverrides[] = $leaf;
                 continue;
             }
             // Rows that cannot be read may have changed as well.
+            $current = $stored === null ? null : Xml::storedValues($stored);
             if (self::storedRowsChanged($leaf, $rows, $origins[$leaf] ?? null, $current) !== false) self::changed($leaf, $parent);
         }
         $entry = ['path' => $path, 'scope' => $added];
         if ($storedOverrides) $entry['storedOverrides'] = $storedOverrides;
         self::$addedScopes[json_encode($entry, JSON_THROW_ON_ERROR)] = $entry;
     }
+
+    private static function readsStoredOverride(string $leaf, $value, array $stored, array $localRows, ?string $inheritedHash): bool
+    {
+        // The native read can still use a cached inherited value. Require a matching
+        // exact row at the most specific local scope and a distinguishable value.
+        if (!is_string($value)) return false;
+        $encoded = json_encode($value);
+        if ($encoded === false || $inheritedHash === hash('sha256', $encoded)) return false;
+        foreach ($localRows as $scope => $unused) {
+            $matches = array_values(array_filter($stored, static fn(array $row): bool => $row['scope'] . '/' . $row['scope_id'] === $scope));
+            if (!$matches) continue;
+            return count($matches) === 1 && $matches[0]['path'] === $leaf
+                && $matches[0]['value'] !== null && (string) $matches[0]['value'] === $value;
+        }
+        return false;
+    }
+
     private static function changed(string $leaf, array $scope): void
     {
         $entry = ['path' => $leaf, 'scope' => $scope];
@@ -352,8 +373,11 @@ final class Recorder
         }
         if (self::writtenInRequest($leaf, $rows)) return true;
         if (!isset(self::$manifest['storedValues'])) return false;
-        $current ??= self::currentStoredValues($leaf);
-        if ($current === null) return null;
+        if ($current === null) {
+            $stored = self::currentStoredRows($leaf);
+            if ($stored === null) return null;
+            $current = Xml::storedValues($stored);
+        }
         $start = self::$manifest['storedValues'][$leaf] ?? [];
         if ($rows !== null) {
             $current = array_intersect_key($current, $rows);
@@ -362,14 +386,13 @@ final class Recorder
         return $current !== $start;
     }
     // Direct database writes can change the rows between reads in the same request.
-    private static function currentStoredValues(string $leaf): ?array
+    private static function currentStoredRows(string $leaf): ?array
     {
         try {
             $resource = \Magento\Framework\App\ObjectManager::getInstance()->get(\Magento\Framework\App\ResourceConnection::class);
             [$sql, $bind] = Xml::storedRowsQuery($resource->getTableName('core_config_data'), $leaf);
             // A case-insensitive collation can return more rows than the snapshot holds.
-            $rows = array_filter($resource->getConnection()->fetchAll($sql, $bind), static fn(array $row) => Xml::storedRowAffects($leaf, (string) $row['path']));
-            return Xml::storedValues($rows);
+            return array_filter($resource->getConnection()->fetchAll($sql, $bind), static fn(array $row) => Xml::storedRowAffects($leaf, (string) $row['path']));
         } catch (\Throwable) {
             return null;
         }
@@ -455,7 +478,7 @@ final class Recorder
         try {
             $requested = self::scope($scope, $code);
             if (isset($requested['added'])) {
-                self::observeAdded($path, $requested['added'], $requested['localRows']);
+                self::observeAdded($result, $path, $requested['added'], $requested['localRows']);
                 return;
             }
             $prefix = self::scopePrefix($requested);
@@ -473,7 +496,9 @@ final class Recorder
                 [$present, $value] = self::valueAt($result, $path, $leaf);
                 $comparisonPath = $leaf;
                 if ($origin === null && !isset($external[$leaf])) {
-                    $branch = $present && !is_array($value) ? self::scalarAncestor($leaf, $branches) : null;
+                    // A direct null read may mean absence. A subtree can show an explicit null key.
+                    $visible = $present && !is_array($value) && ($value !== null || $path !== $leaf);
+                    $branch = $visible ? self::scalarAncestor($leaf, $branches) : null;
                     if ($branch === null && !isset($masked[$leaf])) continue;
                     $comparisonPath = $branch ?? $leaf;
                 }

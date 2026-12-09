@@ -6,7 +6,7 @@
  */
 declare(strict_types=1);
 namespace Magento\Framework\App {
-    // Stores in the database as the recorder looks up an added store's website.
+    // Scope identities and empty configuration rows returned by the database.
     class ResourceConnection {
         public static ?array $stores = null;
         public static array $websites = [];
@@ -17,10 +17,19 @@ namespace Magento\Framework\App {
         {
             self::$queries[] = [$sql, $bind];
             if (self::$stores === null) throw new \RuntimeException('No database');
-            if (str_starts_with($sql, 'SELECT code FROM prefix_store_website WHERE website_id = ?')) return self::$websites[$bind[0]] ?? false;
-            foreach (self::$stores as $id => $row) if ($bind[0] === (str_contains($sql, 'store.store_id') ? (string) $id : $row['code'])) return $row;
+            if (preg_match('~ FROM prefix_store_website WHERE (website_id|code) = \?$~D', $sql, $match)) {
+                foreach (self::$websites as $id => $row) {
+                    if ($bind[0] === ($match[1] === 'website_id' ? (string) $id : $row['code'])) return ['scope_id' => $id] + $row;
+                }
+                return false;
+            }
+            if (!preg_match('~ WHERE store\.(store_id|code) = \?$~D', $sql, $match)) throw new \LogicException('Unexpected scope lookup');
+            foreach (self::$stores as $id => $row) {
+                if ($bind[0] === ($match[1] === 'store_id' ? (string) $id : $row['code'])) return ['scope_id' => $id] + $row;
+            }
             return false;
         }
+        public function fetchAll(string $sql, array $bind): array { return []; }
     }
     class ObjectManager {
         // $finish() treats an uninitialized object manager as a CLI
@@ -36,6 +45,7 @@ namespace Magento\Framework\App {
 }
 namespace {
     $hooks = dirname(getenv('MAGELENS_XML_HOOKS') ?: (require __DIR__ . '/project-root.php') . '/docker/php/xml-hooks.php');
+    require $hooks . '/xml-data.php';
 require $hooks . '/xml-recorder.php';
 
 use Magento\Framework\App\ResourceConnection;
@@ -112,16 +122,19 @@ try {
 }
 
 // An added store found in the database is recorded with its code and website,
-// and a website read by ID with its code, each looked up once; without a
-// result the scope keeps what the read named.
-ResourceConnection::$stores = [7 => ['code' => 'added_by_id', 'website' => 'base'], 8 => ['code' => 'added_during_test', 'website' => 'added_website']];
-ResourceConnection::$websites = ['9' => ['code' => 'added_by_id_website']];
+// and a website with its code. Each successful identity is reused for repeated reads.
+ResourceConnection::$stores = [
+    7 => ['code' => 'added_by_id', 'website' => 'base', 'website_id' => 1],
+    8 => ['code' => 'added_during_test', 'website' => 'added_website', 'website_id' => 10],
+];
+ResourceConnection::$websites = [9 => ['code' => 'added_by_id_website'], 10 => ['code' => 'added_website']];
 ResourceConnection::$queries = [];
 $reset();
 Recorder::read('12', $path, 'store', 'added_during_test');
 Recorder::read('12', $path, 'store', 'added_during_test');
 Recorder::read('12', $path, 'store', 7);
 Recorder::read('12', $path, 'store', 'missing_store');
+Recorder::read('12', $path, 'website', 'added_website');
 Recorder::read('12', $path, 'website', 'added_website');
 Recorder::read('12', $path, 'website', '9');
 $data = $finish();
@@ -135,9 +148,16 @@ $expected = [
 if (($data['addedScopes'] ?? null) !== $expected) {
     throw new RuntimeException('Added stores must carry their code and website: ' . json_encode($data['addedScopes'] ?? null));
 }
-if (count(ResourceConnection::$queries) !== 4 || ResourceConnection::$queries[1] !== [
-    'SELECT store.code, website.code AS website FROM prefix_store store JOIN prefix_store_website website ON website.website_id = store.website_id WHERE store.store_id = ?', ['7']]) {
-    throw new RuntimeException('Each added store must be looked up once by code or ID: ' . json_encode(ResourceConnection::$queries));
+$storeLookup = 'SELECT store.store_id AS scope_id, store.website_id, store.code, website.code AS website FROM prefix_store store JOIN prefix_store_website website ON website.website_id = store.website_id WHERE store.';
+$websiteLookup = 'SELECT website_id AS scope_id, code FROM prefix_store_website WHERE ';
+if (ResourceConnection::$queries !== [
+    [$storeLookup . 'code = ?', ['added_during_test']],
+    [$storeLookup . 'store_id = ?', ['7']],
+    [$storeLookup . 'code = ?', ['missing_store']],
+    [$websiteLookup . 'code = ?', ['added_website']],
+    [$websiteLookup . 'website_id = ?', ['9']],
+]) {
+    throw new RuntimeException('Added scopes must be looked up by the requested code or ID: ' . json_encode(ResourceConnection::$queries));
 }
 
 // An Admin field render does not fall back through scopes and its system.xml
