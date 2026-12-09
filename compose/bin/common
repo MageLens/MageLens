@@ -16,13 +16,63 @@ unsupported_legacy_hyva() {
         'Keep the existing profile, Docker project and data unchanged; use the previous MageLens release to manage that installation. See README.md.' >&2
     exit 1
 }
+legacy_php_version() (
+    command -v docker >/dev/null || return 1
+    source "$ROOT/bin/compose-project"
+    # Identify the saved project's existing service, including a stopped one.
+    local container version checkout format
+    format='{{range .Config.Env}}{{if eq (index (split . "=") 0) "PHP_VERSION"}}{{println .}}{{end}}{{end}}'
+    unset COMPOSE_PROJECT_NAME
+    if resolve_compose_project; then
+        checkout=$(pwd -P)
+        if container=$(docker ps -a --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" \
+            --filter "label=com.docker.compose.project.working_dir=$checkout" --filter "label=com.docker.compose.service=phpfpm" \
+            --filter "label=com.docker.compose.oneoff=False" --format '{{.ID}}') && [[ "${container%%$'\n'*}" =~ ^[a-f0-9]{12}$ ]] && \
+            version=$(docker container inspect --format "$format" "${container%%$'\n'*}") && [[ "$version" =~ ^PHP_VERSION=8\.[45]\.[0-9]+$ ]]; then
+            printf '%s\n' "$version"
+            return
+        fi
+    fi
+    # The saved portable image can still identify a prebuilt installation
+    # after its service container has been removed.
+    [[ -n "$1" ]] || return 1
+    docker image inspect --format "$format" "$1"
+)
+
+legacy_php_series() {
+    local version line image=''
+    if [[ -f .runtime/compose.images.yaml ]]; then
+        image=$(awk '$1 == "PHP_IMAGE:" {print $2; exit}' .runtime/compose.images.yaml)
+        [[ "$image" =~ ^ghcr\.io/magelens/php@sha256:[a-f0-9]{64}$ ]] || image=''
+    fi
+    if version=$(legacy_php_version "$image" 2>/dev/null) && [[ "$version" =~ ^PHP_VERSION=(8\.[45])\.[0-9]+$ ]]; then
+        printf '%s\n' "${BASH_REMATCH[1]}"
+        return
+    fi
+    # Source builds record the official base pin before Docker starts.
+    if [[ -z "$image" && -f .runtime/php-base.Dockerfile ]]; then
+        while IFS= read -r line; do
+            if [[ "$line" =~ ^FROM[[:space:]]php:(8\.[45])\.[0-9]+-fpm-bookworm(@sha256:[a-f0-9]{64})?[[:space:]]AS[[:space:]]base$ ]]; then
+                printf '%s\n' "${BASH_REMATCH[1]}"
+                return
+            fi
+        done < .runtime/php-base.Dockerfile
+    fi
+    printf '%s\n' 8.4
+}
+
 if [[ -f .runtime/install-profile ]]; then
-    read -r MAGELENS_THEME MAGELENS_RUNNER MAGELENS_PLATFORM extra < .runtime/install-profile
+    read -r MAGELENS_THEME MAGELENS_RUNNER MAGELENS_PLATFORM saved_php extra < .runtime/install-profile
     # Profiles created before Mage-OS support contain just the theme and runner.
     MAGELENS_PLATFORM=${MAGELENS_PLATFORM:-magento}
     [[ "$MAGELENS_THEME" != hyva-legacy ]] || unsupported_legacy_hyva
-    [[ "$MAGELENS_THEME" == luma || "$MAGELENS_THEME" == hyva ]] && [[ "$MAGELENS_RUNNER" == cypress || "$MAGELENS_RUNNER" == playwright ]] && [[ "$MAGELENS_PLATFORM" == magento || "$MAGELENS_PLATFORM" == mageos ]] && [[ -z "${extra:-}" ]] \
+    [[ "$MAGELENS_THEME" == luma || "$MAGELENS_THEME" == hyva ]] && [[ "$MAGELENS_RUNNER" == cypress || "$MAGELENS_RUNNER" == playwright ]] && [[ "$MAGELENS_PLATFORM" == magento || "$MAGELENS_PLATFORM" == mageos ]] && [[ -z "${extra:-}" ]] && { [[ -z "$saved_php" ]] || valid_php_series "$saved_php"; } \
         || { printf 'Invalid .runtime/install-profile.\n' >&2; exit 1; }
+    if [[ -n "$saved_php" ]]; then
+        select_php "$saved_php"
+    elif [[ "${MAGELENS_DEFER_LEGACY_PHP:-}" != 1 ]]; then
+        select_php "$(legacy_php_series)"
+    fi
 fi
 select_platform() {
     case "$MAGELENS_PLATFORM" in
@@ -34,7 +84,6 @@ select_platform() {
 }
 select_platform
 export MAGELENS_THEME MAGELENS_RUNNER
-APPLICATION_PHP_IMAGE="magelens-php-base:${PHP_VERSION}-markshust${MARKSHUST_DOCKER_MAGENTO_VERSION}"
 dc() {
     source "$ROOT/bin/compose-project"
     resolve_compose_command_project "$@" || return 1

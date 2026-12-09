@@ -182,7 +182,7 @@ final class LayoutReferenceCoverage
         $previous = $entries[$params[0]] ?? null;
         unset($entries[$params[0]]);
         $this->attachments[$structure] = $entries;
-        $frame = $this->building[array_key_last($this->building)] ?? null;
+        $frame = $this->building[array_key_last($this->building) ?? ''] ?? null;
         $caller = LayoutXmlOwnership::caller($structure, 'setAsChild');
         $source = $frame && $frame['structure'] === $structure ? ($this->children[$frame['schedule']][$params[0]] ?? null) : null;
         if ($source && ($caller['class'] ?? null) === Helper::class && ($caller['function'] ?? null) === 'scheduleElement') {
@@ -285,7 +285,7 @@ final class LayoutReferenceCoverage
         if (!$this->seen[$owner]) return [];
         $definition = $this->definitions[$owner];
         if ($id === $definition['removeId'] && $type === 'layout-removal-applied') {
-            $frame = $this->building[array_key_last($this->building)] ?? null;
+            $frame = $this->building[array_key_last($this->building) ?? ''] ?? null;
             if ($frame && isset(($this->reads[$frame['schedule']] ?? [])[$owner])) {
                 $this->building[array_key_last($this->building)]['removeExpected'] = true;
                 $entries = $this->reads[$frame['schedule']];

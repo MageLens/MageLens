@@ -110,7 +110,7 @@ final class LayoutPageCoverage
     {
         if ($error || $class !== Structure::class) return;
         $state = $this->snapshot($structure);
-        $read = $this->reading[array_key_last($this->reading)] ?? null;
+        $read = $this->reading[array_key_last($this->reading) ?? ''] ?? null;
         $origin = $read && $read['structure'] === $structure && isset($read['ids']['page-title'])
             && self::calledFrom($structure, 'setTitle', HeadReader::class, 'processNode')
             ? ['id' => $read['ids']['page-title'], 'context' => $read['context']]
@@ -128,7 +128,7 @@ final class LayoutPageCoverage
         $state = $this->snapshot($structure);
         $name = $params[0];
         unset($state['removals'][$name]);
-        $read = $this->reading[array_key_last($this->reading)] ?? null;
+        $read = $this->reading[array_key_last($this->reading) ?? ''] ?? null;
         if ($read && $read['structure'] === $structure && isset($read['ids']['asset-removal'])
             && self::calledFrom($structure, 'removeAssets', HeadReader::class, 'processNode')) {
             $ids = array_intersect_key($read['ids'], array_flip(['asset-removal', 'asset-removal-node']));
@@ -180,7 +180,7 @@ final class LayoutPageCoverage
     {
         if ($error || $class !== Structure::class || $result
             || !self::calledFrom($structure, 'getTitle', HeadGenerator::class, 'processTitle')) return;
-        $frame = $this->applying[array_key_last($this->applying)] ?? [];
+        $frame = $this->applying[array_key_last($this->applying) ?? ''] ?? [];
         $origin = $frame['title'] ?? null;
         if ($origin) self::record($origin, 'layout-title-empty-ignored');
         foreach ($frame['overridden'] ?? [] as $previous) {
@@ -203,7 +203,7 @@ final class LayoutPageCoverage
         if ($error || $class !== Title::class) return;
         $previous = $this->titles[$title] ?? null;
         unset($this->titles[$title]);
-        $frame = $this->applying[array_key_last($this->applying)] ?? null;
+        $frame = $this->applying[array_key_last($this->applying) ?? ''] ?? null;
         if ($frame && self::calledFrom($title, 'set', HeadGenerator::class, 'processTitle')) {
             $selected = $frame['title'] ?? null;
             foreach ($frame['overridden'] ?? [] as $origin) {

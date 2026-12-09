@@ -143,7 +143,7 @@ final class LayoutRegistryCoverage
     private function beginRead($config, array $params, string $class): void
     {
         if ($class !== AbstractXml::class) return;
-        $builder = $this->builders[array_key_last($this->builders)] ?? null;
+        $builder = $this->builders[array_key_last($this->builders) ?? ''] ?? null;
         $frame = null;
         if ($config instanceof Config) {
             unset($this->configs[$config]);
@@ -234,7 +234,7 @@ final class LayoutRegistryCoverage
 
     private function inputDocument($merger, array $params, $document, ?\Throwable $error, string $class): void
     {
-        $frame = $this->merging[array_key_last($this->merging)] ?? null;
+        $frame = $this->merging[array_key_last($this->merging) ?? ''] ?? null;
         if ($error || $class !== Dom::class || !$frame || $frame['object'] !== $merger || !$document instanceof \DOMDocument) return;
         foreach ($document->getElementsByTagName('*') as $ordinal => $node) {
             $ids = $frame['source']['targets'][$ordinal]['ids'] ?? [];
@@ -264,7 +264,7 @@ final class LayoutRegistryCoverage
     private function beginNode($merger, array $params, string $class): void
     {
         if ($class !== Dom::class) return;
-        $active = $this->merging[array_key_last($this->merging)] ?? null;
+        $active = $this->merging[array_key_last($this->merging) ?? ''] ?? null;
         $valid = !$this->disabled && $active && $active['object'] === $merger && isset($this->nodes[$params[0]]);
         $this->interpreting[] = $valid ? ['object' => $merger, 'input' => $params[0], 'path' => null,
             'matchedSet' => false, 'matched' => null, 'children' => [], 'text' => false, 'imported' => false, 'cdata' => false] : null;
@@ -326,7 +326,7 @@ final class LayoutRegistryCoverage
 
     private function imported($document, array $params, $copy, ?\Throwable $error, string $class): void
     {
-        $frame = $this->interpreting[array_key_last($this->interpreting)] ?? null;
+        $frame = $this->interpreting[array_key_last($this->interpreting) ?? ''] ?? null;
         $caller = self::caller();
         if ($error || $class !== \DOMDocument::class || !$frame || $this->disabled
             || ($caller['class'] ?? null) !== Dom::class || ($caller['function'] ?? null) !== '_mergeNode') return;
@@ -350,7 +350,7 @@ final class LayoutRegistryCoverage
 
     private function attributeWritten($node, array $params, $result, ?\Throwable $error, string $class): void
     {
-        $frame = $this->interpreting[array_key_last($this->interpreting)] ?? null;
+        $frame = $this->interpreting[array_key_last($this->interpreting) ?? ''] ?? null;
         $caller = self::caller();
         if ($error || $class !== \DOMElement::class || !$frame || $this->disabled
             || ($caller['class'] ?? null) !== Dom::class || ($caller['function'] ?? null) !== '_mergeAttributes') return;

@@ -18,6 +18,7 @@ const {provenance} = require(projectFile('docker/runner/cypress-source/provenanc
 const {snapshot, validateSnapshot, compareThemes} = require('./ci/report-equivalence.cjs');
 const {snapshotFile, xmlFile, readProjection, writeProjection} = require('./ci/report-artifact.cjs');
 const pins = Object.fromEntries([...fs.readFileSync(projectFile('dependencies.yaml'), 'utf8').matchAll(/^(\w+): "([^"]+)"$/gm)].map(m => [m[1], m[2]]));
+const expectedPhp = entry => pins[entry.php === '8.4' ? 'PHP_IMAGE_84' : 'PHP_IMAGE'].match(/^php:([^-]+)/)[1];
 const {browserTitles, cliTitles} = require('./verify-scenarios.cjs');
 const counts = {totalTests: 8, totalPassed: 8, totalFailed: 0, totalSkipped: 0, totalPending: 0};
 function fixture(t) {
@@ -26,7 +27,7 @@ function fixture(t) {
     const write = (file, data) => {fs.mkdirSync(path.dirname(`${directory}/${file}`), {recursive: true}); fs.writeFileSync(`${directory}/${file}`, JSON.stringify(data));};
     const entry = cases[0];
     write('run.json', {id: 'fresh', runner: entry.runner, sources: {private: 'SECRET'}});
-    write('installation.json', {...entry, version: pins.MAGENTO_VERSION, credential: 'SECRET', runnerBuild: provenance('x64')});
+    write('installation.json', {...entry, version: pins.MAGENTO_VERSION, phpVersion: expectedPhp(entry), credential: 'SECRET', runnerBuild: provenance('x64')});
     write('cypress-runner-results.json', {browserName: 'chrome-for-testing', browserVersion: pins.CHROME_VERSION,
         cypressVersion: pins.CYPRESS_VERSION, totalTests: 11, totalPassed: 11, totalFailed: 0, totalSkipped: 0, totalPending: 0,
         build: provenance('x64')});
@@ -49,10 +50,16 @@ test('required matrix runs each mode once, with seven Linux cases and Mage-OS/Lu
     ]);
     const workflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/ci.yml'), 'utf8');
     const mageos = workflow.split('  e2e:')[1].split('  magento:')[0];
-    const declared = [...mageos.matchAll(/- os: ([\w-]+)\s+platform: (\w+)\s+theme: (\w+)\s+runner: (\w+)/g)]
-        .map(([, os, platform, theme, runner]) => `${os}/${platform}/${theme}/${runner}`).sort();
-    assert.deepEqual(declared, cases.filter(entry => entry.platform === 'mageos')
-        .map(entry => `${entry.os}/${entry.platform}/${entry.theme}/${entry.runner}`).sort(), 'Workflow and qualification must require the same cases');
+    const magento = workflow.split('  magento:')[1].split('  images:')[0];
+    const declared = [
+        ...[...mageos.matchAll(/- os: ([\w-]+)\s+platform: (\w+)\s+theme: (\w+)\s+runner: (\w+)\s+php: '([\d.]+)'/g)]
+            .map(([, os, platform, theme, runner, php]) => `${os}/${platform}/${theme}/${runner}/${php}`),
+        ...[...magento.matchAll(/- theme: (\w+)\s+runner: (\w+)\s+php: '([\d.]+)'/g)]
+            .map(([, theme, runner, php]) => `ubuntu-latest/magento/${theme}/${runner}/${php}`)
+    ].sort();
+    assert.deepEqual(declared, cases.map(entry => `${entry.os}/${entry.platform}/${entry.theme}/${entry.runner}/${entry.php}`).sort(),
+        'Workflow and qualification must require the same cases and PHP versions');
+    assert.equal(cases.filter(entry => entry.php === '8.5').length, 2);
     const release = fs.readFileSync(path.join(__dirname, '../.github/workflows/release.yml'), 'utf8');
     assert.match(release, /\.expectedCases == 8 and \.completedCases == 8 and \.expectedAcceptanceTests == 64/);
 });
@@ -97,6 +104,12 @@ test('case gate accepts complete evidence and rejects stale, skipped, canceled a
         assert.throws(() => verifyCase(entry, {...evidence, ...patch}, directory, context));
     }
 });
+test('case gate rejects a PHP version different from the one assigned to the case', t => {
+    const {directory, entry, evidence, context} = fixture(t);
+    const file = path.join(directory, 'installation.json');
+    fs.writeFileSync(file, JSON.stringify({...JSON.parse(fs.readFileSync(file)), phpVersion: expectedPhp({php: '8.5'})}));
+    assert.throws(() => verifyCase(entry, evidence, directory, context), /Wrong PHP runtime/);
+});
 test('final gate fails when reports are missing even if all job results claim success', t => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-ci-gate-'));
     t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
@@ -128,7 +141,7 @@ test('complete qualification uses the Windows report for the eighth mode and sti
         }
         write('run.json', {...read('run.json'), id: entry.id, runner: entry.runner});
         write('cli-results.json', {...read('cli-results.json'), run: entry.id});
-        write('installation.json', {...read('installation.json'), ...entry, version: pins[entry.platform === 'mageos' ? 'MAGEOS_VERSION' : 'MAGENTO_VERSION']});
+        write('installation.json', {...read('installation.json'), ...entry, phpVersion: expectedPhp(entry), version: pins[entry.platform === 'mageos' ? 'MAGEOS_VERSION' : 'MAGENTO_VERSION']});
         write('project-fixtures.json', {Application_Blog: {themePaths: [entry.theme === 'hyva' ? 'Hyva/default-csp' : 'Magento/luma']}});
         const browser = {name: entry.runner === 'cypress' ? 'chrome-for-testing' : 'chrome', version: pins.CHROME_VERSION};
         const results = {...read('cypress-results.json'), run: entry.id, browser};

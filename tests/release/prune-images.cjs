@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const {isDeepStrictEqual} = require('node:util');
 const {execFileSync} = require('node:child_process');
 const {
-    kinds, digestPattern, releaseTagPattern, validateManifest, platformImages,
+    kinds, packages, packageFor, digestPattern, releaseTagPattern, validateManifest, platformImages,
     repository, manifestFilename, expirationProtocol, timestampMillis
 } = require(projectFile('bin/image-inputs.cjs'));
 const executeApi = (args, input) => execFileSync('gh', ['api', ...args], {encoding: 'utf8', input});
@@ -152,14 +152,17 @@ function retireManifest(api, {release, asset, staged, expired, canonicalMissing}
     assert.deepEqual(api.downloadAsset(staged.id), expired, 'Expired manifest readback failed');
 }
 
-function releaseDigests(manifests, kind, latestVersion) {
+function releaseDigests(manifests, imagePackage, latestVersion) {
     const requiredDigests = new Set();
     const protectedDigests = new Set();
     for (const manifest of manifests) for (const [platform, images] of Object.entries(platformImages(manifest))) {
-        const digest = images[kind].digest;
-        const previouslyPurged = legacyMissingImages[manifest.version]?.[platform]?.[kind] === digest;
-        protectedDigests.add(digest);
-        if (manifest.version === latestVersion || !previouslyPurged) requiredDigests.add(digest);
+        for (const kind of manifest.phpVariants ? kinds : packages) {
+            if (packageFor(kind) !== imagePackage) continue;
+            const {digest} = images[kind];
+            const previouslyPurged = legacyMissingImages[manifest.version]?.[platform]?.[kind] === digest;
+            protectedDigests.add(digest);
+            if (manifest.version === latestVersion || !previouslyPurged) requiredDigests.add(digest);
+        }
     }
     return {requiredDigests: [...requiredDigests], protectedDigests: [...protectedDigests]};
 }
@@ -236,7 +239,7 @@ function prune(execute = executeApi, options = {}) {
     const latestRelease = publishedReleases.find(release => release.tag_name === latestTag);
     const latestVersion = latestRelease ? versionFromTag(latestRelease.tag_name) : null;
     const deletions = [];
-    for (const kind of kinds) {
+    for (const kind of packages) {
         const endpoint = `${packagesEndpoint}/${kind}`;
         let info;
         try { info = api.get(endpoint); }

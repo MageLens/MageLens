@@ -36,6 +36,7 @@ RUN composer install --no-dev --prefer-dist --no-interaction --no-progress
 COPY --chmod=0644 docker/php/coverage.ini /usr/local/etc/php/conf.d/zz-application-coverage.ini
 RUN install -d -m 0755 /opt/application
 COPY --chmod=0644 docker/php/collect.php /opt/application/collect.php
+COPY --chmod=0644 docker/php/php-layout-compatibility.php /opt/application/php-layout-compatibility.php
 COPY --chmod=0644 docker/php/collection.php /opt/application/collection.php
 COPY docker/php/configure-user.sh /opt/application/configure-user.sh
 # Upstream's main FPM config does not include php-fpm.d/*.conf.

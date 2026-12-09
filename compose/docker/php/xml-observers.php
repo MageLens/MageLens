@@ -128,7 +128,7 @@ final class Observers
     private static function enterInvoker(InvokerDefault $subject, array $config, Observer $observer): void
     {
         $index = array_key_last(self::$managers);
-        $frame = self::$managers[$index] ?? [];
+        $frame = $index === null ? [] : self::$managers[$index];
         $target = $frame['targets'][$config['name'] ?? ''] ?? null;
         $context = null;
         if (self::$probe !== null && $subject === self::$probe['invoker']) {
@@ -194,7 +194,7 @@ final class Observers
             return;
         }
         $key = array_key_last(self::$calls);
-        $call = self::$calls[$key] ?? null;
+        $call = $key === null ? null : self::$calls[$key];
         if (!$call || $call['object'] !== $subject || $call['class'] !== $class
             || $call['manager'] !== array_key_last(self::$managers)
             || end(self::$invokers) === null) return;

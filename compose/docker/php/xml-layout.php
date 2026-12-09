@@ -505,7 +505,7 @@ final class LayoutCoverage
     private function completePackageHandle($merge, array $params, $result, ?\Throwable $error, string $class): void
     {
         if ($error || $class !== Merge::class || $result !== true) return;
-        $frame = $this->handles[array_key_last($this->handles)] ?? null;
+        $frame = $this->handles[array_key_last($this->handles) ?? ''] ?? null;
         $caller = LayoutRuntimeHooks::trace(DEBUG_BACKTRACE_IGNORE_ARGS, 3)[2] ?? [];
         if (!$frame || $frame['merge'] !== $merge || ($caller['class'] ?? null) !== Merge::class
             || ($caller['function'] ?? null) !== '_merge') return;
@@ -720,7 +720,7 @@ final class LayoutCoverage
     {
         if ($class !== WireframeReader::class) return;
         $frame = array_key_last($this->pageBuilders);
-        $selection = $this->pageBuilders[$frame]['selection'] ?? null;
+        $selection = $frame === null ? null : ($this->pageBuilders[$frame]['selection'] ?? null);
         $this->wireframes[] = ['reader' => $reader, 'name' => $params[1], 'roots' => [], 'context' => null,
             'selection' => $selection && $selection['name'] === $params[1] ? $selection : null];
     }
@@ -1116,7 +1116,8 @@ final class LayoutCoverage
     private function beginArgumentSchedule($reader, array $params, string $class): void
     {
         if ($class !== BlockReader::class) return;
-        $data = $params[0]->getStructureElementData($params[1]->getAttribute('name'), []);
+        $name = $params[1]->getAttribute('name') ?? '';
+        $data = $params[0]->getStructureElementData($name, []);
         $this->argumentSchedules[] = array_fill_keys(array_keys($data['arguments'] ?? []), true);
     }
 
@@ -2146,7 +2147,7 @@ final class LayoutCoverage
             $this->errors['Layout block object creation nesting exceeded 256 calls'] = true;
             return;
         }
-        $index = $this->constructing[array_key_last($this->constructing)] ?? null;
+        $index = $this->constructing[array_key_last($this->constructing) ?? ''] ?? null;
         $entry = null;
         if ($index !== null && $index === array_key_last($this->generating)) {
             $frame = $this->generating[$index];
@@ -2207,7 +2208,7 @@ final class LayoutCoverage
 
     private function createdByFactory($factory, array $params, $block, ?\Throwable $error, string $class): void
     {
-        $index = $this->constructing[array_key_last($this->constructing)] ?? null;
+        $index = $this->constructing[array_key_last($this->constructing) ?? ''] ?? null;
         if ($class !== BlockFactory::class || $index === null || $index !== array_key_last($this->generating)) return;
         $this->generating[$index]['factoryObserved'] = true;
         $key = spl_object_id($factory);
@@ -3098,9 +3099,9 @@ final class LayoutCoverage
         foreach (LayoutRuntimeHooks::trace(DEBUG_BACKTRACE_IGNORE_ARGS | DEBUG_BACKTRACE_PROVIDE_OBJECT, 32) as $frame) {
             if (isset($frame['object'], $this->blocks[$frame['object']])) return $this->blocks[$frame['object']]['context'];
         }
-        $generation = $this->generating[array_key_last($this->generating)] ?? null;
+        $generation = $this->generating[array_key_last($this->generating) ?? ''] ?? null;
         if (!empty($generation['source']['context'])) return $generation['source']['context'];
-        $page = $this->pageBuilders[array_key_last($this->pageBuilders)] ?? null;
+        $page = $this->pageBuilders[array_key_last($this->pageBuilders) ?? ''] ?? null;
         if (!$page) return null;
         static $layoutProperty, $xmlProperty;
         $layoutProperty ??= new \ReflectionProperty(Layout\Builder::class, 'layout');

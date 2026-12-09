@@ -67,7 +67,7 @@ test('unknown runners are rejected before modifying the installation', () => {
 function profileWorkspace(t, profile) {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-platform-'));
     t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
-    for (const file of ['bin/common', 'bin/dependencies', 'bin/install', 'bin/run-coverage', 'bin/application-compose', 'install.sh', 'dependencies.yaml']) {
+    for (const file of ['bin/common', 'bin/compose-project', 'bin/dependencies', 'bin/install', 'bin/run-coverage', 'bin/application-compose', 'install.sh', 'dependencies.yaml']) {
         fs.mkdirSync(path.dirname(path.join(directory, file)), {recursive: true});
         fs.copyFileSync(projectFile(file), path.join(directory, file));
     }
@@ -76,7 +76,7 @@ function profileWorkspace(t, profile) {
     return directory;
 }
 
-function rejectWithoutChanges(t, profile, command) {
+function rejectWithoutChanges(t, profile, command, error) {
     const directory = profileWorkspace(t, profile);
     const preserved = {
         '.runtime/install-profile': profile + '\n',
@@ -96,9 +96,13 @@ function rejectWithoutChanges(t, profile, command) {
     const result = spawnSync('bash', command, {cwd: directory, encoding: 'utf8',
         env: {...process.env, PATH: `${directory}/commands:${process.env.PATH}`}});
     assert.equal(result.status, 1, result.stderr);
-    assert.match(result.stderr, /Legacy non-CSP Hyva.*no longer supported/);
-    assert.match(result.stderr, /separate checkout using --hyva, the same platform flag/);
-    assert.match(result.stderr, /Keep the existing profile, Docker project and data unchanged/);
+    if (error) {
+        assert.match(result.stderr, error);
+    } else {
+        assert.match(result.stderr, /Legacy non-CSP Hyva.*no longer supported/);
+        assert.match(result.stderr, /separate checkout using --hyva, the same platform flag/);
+        assert.match(result.stderr, /Keep the existing profile, Docker project and data unchanged/);
+    }
     for (const [file, contents] of Object.entries(preserved)) {
         assert.equal(fs.readFileSync(path.join(directory, file), 'utf8'), contents, file);
     }
@@ -125,27 +129,75 @@ for (const platform of ['', ' magento', ' mageos']) {
     }
 }
 
-for (const [profile, platform, versionKey] of [
+for (const [profile, platform, versionKey, phpSeries = '8.4'] of [
     ['hyva playwright', 'magento', 'MAGENTO_VERSION'],
     ['luma cypress magento', 'magento', 'MAGENTO_VERSION'],
-    ['hyva playwright mageos', 'mageos', 'MAGEOS_VERSION']
+    ['hyva playwright mageos', 'mageos', 'MAGEOS_VERSION'],
+    ['hyva playwright mageos 8.5', 'mageos', 'MAGEOS_VERSION', '8.5']
 ]) {
-    test(`saved profile ${profile} selects the platform for subsequent commands`, t => {
+    test(`saved profile ${profile} selects the platform and PHP for subsequent commands`, t => {
         const directory = profileWorkspace(t, profile);
-        const result = spawnSync('bash', ['-c', 'source "$1/bin/common"; printf "%s %s %s\\n" "$MAGELENS_THEME" "$MAGELENS_RUNNER" "$MAGELENS_PLATFORM:$MAGELENS_PLATFORM_VERSION"', 'test', directory],
+        const result = spawnSync('bash', ['-c', 'source "$1/bin/common"; printf "%s %s %s\\n" "$MAGELENS_THEME" "$MAGELENS_RUNNER" "$MAGELENS_PLATFORM:$MAGELENS_PLATFORM_VERSION:$MAGELENS_PHP_SERIES"', 'test', directory],
             {encoding: 'utf8', env: {...process.env, MAGELENS_PLATFORM: 'invalid', MAGELENS_PLATFORM_VERSION: 'stale'}});
         assert.equal(result.status, 0, result.stderr);
         const version = fs.readFileSync(path.join(directory, 'dependencies.yaml'), 'utf8').match(new RegExp(`^${versionKey}: "([^"]+)"`, 'm'))[1];
-        assert.equal(result.stdout.trim(), `${profile.split(' ').slice(0, 2).join(' ')} ${platform}:${version}`);
+        assert.equal(result.stdout.trim(), `${profile.split(' ').slice(0, 2).join(' ')} ${platform}:${version}:${phpSeries}`);
     });
 }
 
-for (const profile of ['luma cypress unknown', 'luma cypress mageos extra']) {
+for (const profile of ['luma cypress unknown', 'luma cypress mageos 8.6', 'luma cypress mageos 8.4 extra']) {
     test(`invalid profile ${profile} fails before invoking Docker`, t => {
         const directory = profileWorkspace(t, profile);
         const result = spawnSync('bash', [path.join(directory, 'bin/common')], {encoding: 'utf8'});
         assert.equal(result.status, 1);
         assert.match(result.stderr, /Invalid .runtime\/install-profile/);
+    });
+}
+
+for (const [description, containerVersion, imageVersion, sourceVersion, savedSeries, expected] of [
+    ['installed PHP 8.5 container takes precedence', '8.5.13', '8.4.28', '8.4.28', '', '8.5'],
+    ['saved PHP image identifies a removed container', '', '8.5.13', '8.4.28', '', '8.5'],
+    ['source recipe identifies PHP with Docker offline and a runner image selected', null, '', '8.5.13', '', '8.5'],
+    ['existing PHP 8.4 survives the new default', '8.4.28', '', '8.5.13', '', '8.4'],
+    ['four-field profile takes precedence over installation artifacts', '8.5.13', '', '8.5.13', '8.4', '8.4']
+]) {
+    test(description, t => {
+        const profile = ['luma', 'cypress', 'magento', savedSeries].filter(Boolean).join(' ');
+        const directory = profileWorkspace(t, profile);
+        const digest = 'ghcr.io/magelens/php@sha256:' + 'a'.repeat(64);
+        fs.writeFileSync(path.join(directory, '.env'), 'COMPOSE_PROJECT_NAME=existing-shop\n');
+        fs.writeFileSync(path.join(directory, '.runtime/compose-project-name'), 'existing-shop\n');
+        fs.writeFileSync(path.join(directory, '.runtime/compose.images.yaml'), imageVersion
+            ? `services:\n  phpfpm:\n    build:\n      args:\n        PHP_IMAGE: ${digest}\n`
+            : 'services:\n  runner:\n    image: ghcr.io/magelens/cypress@sha256:example\n');
+        fs.writeFileSync(path.join(directory, '.runtime/php-base.Dockerfile'),
+            `FROM php:${sourceVersion}-fpm-bookworm@sha256:${'b'.repeat(64)} AS base\n`);
+        fs.mkdirSync(path.join(directory, 'commands'));
+        fs.writeFileSync(path.join(directory, 'commands/docker'), `#!/bin/bash
+printf '%s\\n' "$*" >> docker-calls
+case "$1 $2" in
+    'ps -a') [ "$CONTAINER_VERSION" != offline ] || exit 1
+        [[ " $* " == *" label=com.docker.compose.project=existing-shop "* ]] &&
+        [[ " $* " == *" label=com.docker.compose.project.working_dir=$(pwd -P) "* ]] &&
+        [[ " $* " == *" label=com.docker.compose.service=phpfpm "* ]] &&
+        [[ " $* " == *" label=com.docker.compose.oneoff=False "* ]] || exit 1
+        echo 0123456789ab ;;
+    'container inspect') [ "$5" = 0123456789ab ] || exit 1
+        if [ -n "$CONTAINER_VERSION" ]; then echo "PHP_VERSION=$CONTAINER_VERSION"; fi ;;
+    'image inspect') [ "$5" = "$IMAGE_REF" ] && [ -n "$IMAGE_VERSION" ] || exit 1
+        echo "PHP_VERSION=$IMAGE_VERSION" ;;
+    *) exit 99 ;;
+esac
+`, {mode: 0o755});
+        const result = spawnSync('bash', ['-c', 'source bin/common; printf "%s\\n" "$MAGELENS_PHP_SERIES"'], {
+            cwd: directory, encoding: 'utf8',
+            env: {...process.env, PATH: `${directory}/commands:${process.env.PATH}`, COMPOSE_PROJECT_NAME: 'other-shop',
+                CONTAINER_VERSION: containerVersion ?? 'offline', IMAGE_REF: digest, IMAGE_VERSION: imageVersion}
+        });
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.stdout.trim(), expected);
+        assert.equal(fs.readFileSync(path.join(directory, '.runtime/install-profile'), 'utf8'), profile + '\n');
+        assert.equal(fs.existsSync(path.join(directory, 'docker-calls')), !savedSeries);
     });
 }
 
@@ -166,3 +218,11 @@ for (const platform of ['magento', 'mageos']) {
         assert.equal(fs.existsSync(path.join(directory, '.runtime/workflow.lock')), false);
     });
 }
+
+test('both installer entry points reject unsupported and missing PHP values before changes', t => {
+    for (const entry of ['install.sh', 'bin/install']) {
+        for (const args of [['--php', '8.6'], ['--php=8.6'], ['--php'], ['--php', '--mageos']]) {
+            rejectWithoutChanges(t, 'luma cypress magento', [entry, ...args], /choose 8\.4 or 8\.5|requires 8\.4 or 8\.5/i);
+        }
+    }
+});

@@ -5,7 +5,8 @@
 name: Prepare demo reports
 on:
   pull_request:
-    types: [opened, reopened, synchronize, labeled, edited]
+    branches: [main]
+    types: [opened, reopened, synchronize, edited]
   workflow_call:
 
 permissions:
@@ -35,7 +36,7 @@ jobs:
     if: ${{ needs.trigger.outputs.run == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
-    # Job-level, so an ignored event, such as an unrelated label, cannot cancel a running preparation.
+    # Job-level, so a title or description edit cannot cancel a running preparation.
     concurrency:
       group: demo-reports-${{ github.event.pull_request.number || github.sha }}-${{ matrix.theme }}-${{ matrix.runner }}
       cancel-in-progress: true

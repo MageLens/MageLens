@@ -4,7 +4,8 @@
 # License: see LICENSE in the repository root.
 
 source "$(dirname "$0")/common"
-series=${PHP_VERSION%.*}
+[[ $# -eq 0 ]] || select_php "$1"
+series=$MAGELENS_PHP_SERIES
 context="$ROOT/.runtime/docker-magento/images/php/$series"
 recipe="$context/Dockerfile"
 # Keep all of the pinned upstream recipe's extensions, tools, and FPM settings.

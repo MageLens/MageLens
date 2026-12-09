@@ -32,6 +32,8 @@ Run commands from the installed project root. Docker with Compose 2.24.4+, Git, 
 | Mage-OS | `--mageos` |
 | Luma | Default |
 | Hyvä CSP | `--hyva` |
+| PHP 8.5 for new installations | Default |
+| PHP 8.4 | `--php 8.4` |
 | Cypress | Default |
 | Playwright | `--playwright` |
 | Magefan Blog and the selected browser sample suite | `--demo` |
@@ -49,7 +51,7 @@ Follow [Prepare browser fixtures](docs/coverage.md#prepare-browser-fixtures) to 
 ./bin/run-coverage
 ```
 
-Before reinstalling an existing environment, read its saved selection in `.runtime/install-profile` and repeat the platform, theme and runner flags. Older profiles containing only a theme and runner use Magento Open Source. Omitting flags selects Magento Open Source/Luma/Cypress. Coverage and service commands automatically use the saved selection.
+Before reinstalling an existing environment, read its saved selection in `.runtime/install-profile` and repeat the platform, theme and runner flags. Older profiles containing only a theme and runner use Magento Open Source. Omitting flags selects Magento Open Source/Luma/Cypress. The installer keeps the saved PHP series unless you pass `--php 8.4` or `--php 8.5`. For older profiles, MageLens checks the installed container and saved build inputs, with PHP 8.4 as the fallback. Coverage and service commands automatically use the saved selection.
 
 Legacy non-CSP Hyvä is unsupported. `--nocsp` and saved `hyva-legacy` profiles fail before changes. Back up the application and database, then migrate customizations to CSP in a separate checkout with the same platform and a different Docker project, domain and ports. Keep the old profile and data unchanged; manage that installation with the previous MageLens release.
 
@@ -65,7 +67,7 @@ To use a complete existing project, copy its `composer.json`, `composer.lock`, `
 
 For a new local database, omit copied `app/etc/env.php`. For an imported database, point `env.php` at this checkout's local `db` service before running setup. Do not connect setup or test fixtures to a remote shop.
 
-Dependency versions are selected in [dependencies.yaml](dependencies.yaml). `MAGENTO_VERSION` controls Magento Open Source; `MAGEOS_VERSION` controls Mage-OS. Choose compatible PHP through `PHP_IMAGE` and service images through `MARKSHUST_DOCKER_MAGENTO_VERSION`. Back up application data before upgrades. Downgrades and platform changes require a separate checkout and database.
+Dependency versions are selected in [dependencies.yaml](dependencies.yaml). `MAGENTO_VERSION` controls Magento Open Source; `MAGEOS_VERSION` controls Mage-OS. The PHP image pins are `PHP_IMAGE` for 8.5 and `PHP_IMAGE_84` for 8.4. Choose service images through `MARKSHUST_DOCKER_MAGENTO_VERSION`. Back up application data before upgrades. Downgrades and platform changes require a separate checkout and database.
 
 Edit original application files in `src/`, rather than generated files in `.runtime/`. Core and third-party dependencies under `src/vendor/` are installed locally and ignored by Git. Inspect Git status before changing generated or vendor content.
 
