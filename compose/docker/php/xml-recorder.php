@@ -276,7 +276,7 @@ final class Recorder
             return;
         }
         $fallback = $rows === null ? null : self::scopePrefixes(self::originRows($rows, $id));
-        if ($system !== null && ($fallback === null || !ConfigCache::provesXml($system, $loadedScope, $leaf, $fallback))) {
+        if ($system !== null && ($fallback === null || ConfigCache::externalAffects($system, $loadedScope, $leaf, $fallback) !== false)) {
             $entry = ['path' => $leaf, 'scope' => $scope];
             self::$cacheReads[json_encode($entry, JSON_THROW_ON_ERROR)] = $entry;
             return;
@@ -287,7 +287,7 @@ final class Recorder
     // store to its run-start website, otherwise to default. If a test changed that
     // scope's stored rows, another XML declaration can supply the value; record it
     // as a changed value of that scope when the added scope still inherits it.
-    private static function observeAdded($result, string $path, array $added, array $localRows): void
+    private static function observeAdded($result, string $path, array $added, array $localRows, ?object $system, ?string $loadedScope): void
     {
         $website = $added['type'] === 'stores' ? ($added['website'] ?? null) : null;
         $parent = $website !== null && in_array($website, self::$manifest['scopes']['websites'] ?? [], true)
@@ -302,6 +302,8 @@ final class Recorder
         $inherited = (self::$manifest['valueHashes'][$prefix] ?? []) + (self::$manifest['externalValueHashes'][$prefix] ?? []);
         $rows = self::fallbackRows($parent);
         $parentBranches = self::scalarBranches($rows, $prefix);
+        $cacheScopes = isset($added['code']) && ($added['type'] === 'websites' || $website !== null)
+            ? array_merge(['default'], $website === null ? [] : ['websites/' . $website], [self::scopePrefix($added)]) : null;
         $storedOverrides = [];
         $maskedLeaves = [];
         $ambiguousLeaves = [];
@@ -331,8 +333,13 @@ final class Recorder
             if ($parentChanged !== false || $maskChanged) {
                 self::changed($leaf, $parent);
             } elseif ($visible && $inheritedXmlHash === null && isset($inherited[$leaf])) {
+                $external = $system !== null && $cacheScopes !== null
+                    ? ConfigCache::externalAffects($system, $loadedScope ?? self::scopePrefix($added), $leaf, $cacheScopes) : null;
                 $encoded = json_encode($value);
-                if ($encoded !== false && $inherited[$leaf] !== hash('sha256', $encoded)) $ambiguousLeaves[] = $leaf;
+                // Equal values cannot distinguish XML in the cache from the restored parent row.
+                if (($system !== null && $external !== true) || ($encoded !== false && $inherited[$leaf] !== hash('sha256', $encoded))) {
+                    $ambiguousLeaves[] = $leaf;
+                }
             }
         }
         $entry = ['path' => $path, 'scope' => $added];
@@ -532,7 +539,7 @@ final class Recorder
         try {
             $requested = self::scope($scope, $code);
             if (isset($requested['added'])) {
-                self::observeAdded($result, $path, $requested['added'], $requested['localRows']);
+                self::observeAdded($result, $path, $requested['added'], $requested['localRows'], $system, $loadedScope);
                 return;
             }
             $prefix = self::scopePrefix($requested);

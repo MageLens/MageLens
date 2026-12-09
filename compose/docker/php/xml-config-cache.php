@@ -9,7 +9,10 @@ namespace MageLens\XmlCoverage;
 
 use Magento\Config\App\Config\Source\RuntimeConfigSource;
 use Magento\Config\App\Config\Type\System;
+use Magento\Config\Model\Config\Processor\EnvironmentPlaceholder;
+use Magento\Config\Model\Placeholder\Environment;
 use Magento\Framework\App\Cache\Type\Config;
+use Magento\Framework\App\Config\InitialConfigSource;
 use Magento\Framework\Cache\Frontend\Decorator\Bare;
 use Magento\Framework\Cache\Frontend\Decorator\TagScope;
 use function OpenTelemetry\Instrumentation\hook;
@@ -18,7 +21,8 @@ require_once __DIR__ . '/xml-data.php';
 
 final class ConfigCache
 {
-    private const PROVENANCE_KEY = 'magelens_system_config_origins_v1';
+    private const PROVENANCE_KEY = 'magelens_system_config_origins_v2';
+    private const EXTERNAL_SOURCES = [RuntimeConfigSource::class, InitialConfigSource::class];
     private static ?\WeakMap $loaded = null;
     private static ?\WeakMap $prepared = null;
     private static array $reading = [];
@@ -30,7 +34,10 @@ final class ConfigCache
         self::$loaded = new \WeakMap();
         self::$prepared = new \WeakMap();
         hook(System::class, 'readData', self::beginRead(...), self::endRead(...));
-        hook(RuntimeConfigSource::class, 'get', null, self::runtimeSource(...));
+        foreach (self::EXTERNAL_SOURCES as $source) {
+            hook($source, 'get', null, self::externalSource(...));
+        }
+        hook(Environment::class, 'restore', null, self::environmentPath(...));
         hook(System::class, 'cacheData', self::beginSave(...), self::endSave(...));
         hook(System::class, 'prepareDataForCache', null, self::prepared(...));
         hook(System::class, 'cachePreparedData', self::beginPreparedSave(...), self::endSave(...));
@@ -41,54 +48,86 @@ final class ConfigCache
         }
     }
 
-    public static function provesXml(System $system, string $scope, string $leaf, array $fallback): bool
+    // Null when the cache entry has no verified source paths.
+    public static function externalAffects(System $system, string $scope, string $leaf, array $fallback): ?bool
     {
         $loaded = self::$loaded[$system] ?? [];
         $scope = strtolower($scope);
         $paths = array_key_exists($scope, $loaded) ? $loaded[$scope] : ($loaded[''] ?? null);
-        if ($paths === null) return false;
+        if ($paths === null) return null;
         foreach ($fallback as $prefix) {
             $stored = $paths[strtolower($prefix)] ?? [];
-            if (!is_array($stored)) return false;
+            if (!is_array($stored)) return null;
             foreach ($stored as $path) {
-                if (!is_string($path) || Xml::storedRowAffects($leaf, $path)) return false;
+                if (!is_string($path)) return null;
+                if (Xml::storedRowAffects($leaf, $path)) return true;
             }
         }
-        return true;
+        return false;
     }
 
     private static function beginRead(System $system): void
     {
-        self::$reading[] = ['system' => $system, 'sources' => 0, 'paths' => null];
+        self::$reading[] = ['system' => $system, 'sources' => [], 'paths' => [], 'valid' => true];
     }
 
-    private static function runtimeSource($source, array $params, $result, ?\Throwable $error, string $class): void
+    private static function externalSource($source, array $params, $result, ?\Throwable $error, string $class): void
     {
         $index = array_key_last(self::$reading);
-        if ($index === null || $class !== RuntimeConfigSource::class) return;
+        if ($index === null || !in_array($class, self::EXTERNAL_SOURCES, true)) return;
+        if ($class === InitialConfigSource::class) {
+            // The same native class also reads module and scope metadata during a system read.
+            static $configType = null;
+            $configType ??= new \ReflectionProperty(InitialConfigSource::class, 'configType');
+            if ($configType->getValue($source) !== System::CONFIG_TYPE) return;
+        }
         $frame = &self::$reading[$index];
-        if (++$frame['sources'] !== 1 || $error || ($params[0] ?? '') !== '' || !is_array($result)) {
-            $frame['paths'] = null;
+        if (isset($frame['sources'][$class]) || $error || ($params[0] ?? '') !== '' || !is_array($result)) {
+            $frame['valid'] = false;
             return;
         }
-        // Retain paths from the actual native database source, with no configuration values.
-        if (!is_array($result['default'] ?? [])) return;
+        $frame['sources'][$class] = true;
+        $paths = self::sourcePaths($result);
+        if ($paths === null) $frame['valid'] = false;
+        else $frame['paths'] = array_merge_recursive($frame['paths'], $paths);
+    }
+
+    private static function sourcePaths(array $result): ?array
+    {
+        // Retain only the paths supplied by the actual native sources.
+        if (!is_array($result['default'] ?? [])) return null;
         $paths = ['default' => array_map('strval', array_keys(Xml::leaves($result['default'] ?? [])))];
         foreach (['websites', 'stores'] as $type) {
-            if (!is_array($result[$type] ?? [])) return;
+            if (!is_array($result[$type] ?? [])) return null;
             foreach ($result[$type] ?? [] as $code => $data) {
-                if (!is_array($data)) return;
+                if (!is_array($data)) return null;
                 $prefix = $type . '/' . strtolower((string) $code);
                 $paths[$prefix] = array_merge($paths[$prefix] ?? [], array_map('strval', array_keys(Xml::leaves($data))));
             }
         }
-        $frame['paths'] = $paths;
+        return $paths;
+    }
+
+    private static function environmentPath($source, array $params, $result, ?\Throwable $error, string $class): void
+    {
+        $index = array_key_last(self::$reading);
+        if ($index === null || $error || $class !== Environment::class || !is_string($result)) return;
+        // The preprocessor actually merges these paths. Other callers only inspect them.
+        $caller = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 3)[2] ?? [];
+        if (($caller['class'] ?? null) !== EnvironmentPlaceholder::class || $caller['function'] !== 'process') return;
+        if (!preg_match('~^(default|(?:websites|stores)/[^/]+)/(.+)$~D', $result, $parts)) {
+            if (preg_match('~^(?:default|websites|stores)(?:/|$)~', $result)) self::$reading[$index]['valid'] = false;
+            return;
+        }
+        self::$reading[$index]['paths'][$parts[1]][] = $parts[2];
     }
 
     private static function endRead(System $system, array $params, $result, ?\Throwable $error): void
     {
         $frame = array_pop(self::$reading);
-        self::$loaded[$system] = ['' => !$error && ($frame['system'] ?? null) === $system ? $frame['paths'] : null];
+        $valid = !$error && ($frame['system'] ?? null) === $system && $frame['valid']
+            && count($frame['sources']) === count(self::EXTERNAL_SOURCES);
+        self::$loaded[$system] = ['' => $valid ? $frame['paths'] : null];
     }
 
     private static function beginSave(System $system): void
