@@ -344,12 +344,18 @@ function xmlAddedScopeOverrides(array $configuration, array $scopes, array $path
             if (isset($existing[$code])) continue;
             foreach ($leaves as $leaf) {
                 $value = $values;
-                foreach (explode('/', $leaf) as $part) {
-                    if (!is_array($value)) break; // A scalar ancestor hides this leaf.
+                $parts = explode('/', $leaf);
+                $override = true;
+                foreach ($parts as $index => $part) {
+                    if (!is_array($value)) {
+                        // A write under this ancestor can replace the scalar with a subtree.
+                        $override = $index === 0 ? true : implode('/', array_slice($parts, 0, $index));
+                        break;
+                    }
                     if (!array_key_exists($part, $value)) continue 2;
                     $value = $value[$part];
                 }
-                $overrides[$type][$code][$leaf] = true;
+                $overrides[$type][$code][$leaf] = $override;
             }
         }
     }

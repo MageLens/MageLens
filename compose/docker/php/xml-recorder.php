@@ -294,21 +294,34 @@ final class Recorder
         $origins = self::$manifest['originScopes'][$prefix] ?? [];
         $inherited = (self::$manifest['valueHashes'][$prefix] ?? []) + (self::$manifest['externalValueHashes'][$prefix] ?? []);
         $rows = self::fallbackRows($parent);
+        $parentBranches = self::scalarBranches($rows, $prefix);
         $storedOverrides = [];
+        $maskedLeaves = [];
         foreach (self::$manifest['paths'] as $leaf => $tracked) {
-            if (!$tracked || isset($overrides[$leaf]) || ($path !== '' && $leaf !== $path && !str_starts_with($leaf, $path . '/'))) continue;
-            $stored = $localRows ? self::currentStoredRows($leaf) : null;
+            if (!$tracked || ($path !== '' && $leaf !== $path && !str_starts_with($leaf, $path . '/'))) continue;
+            $override = $overrides[$leaf] ?? null;
+            if ($override === true) continue;
             [$present, $value] = self::valueAt($result, $path, $leaf);
-            if ($stored !== null && $present && self::readsStoredOverride($leaf, $value, $stored, $localRows, $inherited[$leaf] ?? null)) {
+            $visible = self::visibleLeaf($present, $value, $path, $leaf);
+            if ($override !== null && !$visible) {
+                $maskedLeaves[] = $leaf;
+                continue;
+            }
+            $stored = $localRows ? self::currentStoredRows($leaf) : null;
+            $current = $stored === null ? null : Xml::storedValues($stored);
+            $parentBranch = $visible && !isset($inherited[$leaf]) ? self::scalarAncestor($leaf, $parentBranches) : null;
+            $parentChanged = self::storedRowsChanged($parentBranch ?? $leaf, $rows, $origins[$leaf] ?? null, $parentBranch === null ? $current : null);
+            if ($parentChanged === false && $stored !== null && $present
+                && self::readsStoredOverride($leaf, $value, $stored, $localRows, $inherited[$leaf] ?? null)) {
                 $storedOverrides[] = $leaf;
                 continue;
             }
-            // Rows that cannot be read may have changed as well.
-            $current = $stored === null ? null : Xml::storedValues($stored);
-            if (self::storedRowsChanged($leaf, $rows, $origins[$leaf] ?? null, $current) !== false) self::changed($leaf, $parent);
+            $maskChanged = $override !== null && $localRows && self::storedRowsChanged($override, $localRows, null) !== false;
+            if ($parentChanged !== false || $maskChanged) self::changed($leaf, $parent);
         }
         $entry = ['path' => $path, 'scope' => $added];
         if ($storedOverrides) $entry['storedOverrides'] = $storedOverrides;
+        if ($maskedLeaves) $entry['maskedLeaves'] = $maskedLeaves;
         self::$addedScopes[json_encode($entry, JSON_THROW_ON_ERROR)] = $entry;
     }
 
@@ -445,6 +458,13 @@ final class Recorder
         }
         return [true, $value];
     }
+
+    private static function visibleLeaf(bool $present, $value, string $path, string $leaf): bool
+    {
+        // A direct null read may mean absence. A subtree can show an explicit null key.
+        return $present && !is_array($value) && ($value !== null || $path !== $leaf);
+    }
+
     private static function scalarBranches(?array $rows, string $prefix): array
     {
         $scopes = self::$manifest['scalarBranches'] ?? [];
@@ -496,8 +516,7 @@ final class Recorder
                 [$present, $value] = self::valueAt($result, $path, $leaf);
                 $comparisonPath = $leaf;
                 if ($origin === null && !isset($external[$leaf])) {
-                    // A direct null read may mean absence. A subtree can show an explicit null key.
-                    $visible = $present && !is_array($value) && ($value !== null || $path !== $leaf);
+                    $visible = self::visibleLeaf($present, $value, $path, $leaf);
                     $branch = $visible ? self::scalarAncestor($leaf, $branches) : null;
                     if ($branch === null && !isset($masked[$leaf])) continue;
                     $comparisonPath = $branch ?? $leaf;

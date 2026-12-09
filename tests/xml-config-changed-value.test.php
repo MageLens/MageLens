@@ -364,9 +364,9 @@ namespace {
     $check(($finish()['changedValues'] ?? null) === [['path' => $path, 'scope' => ['type' => 'default', 'code' => '']]],
         'A sibling in the added scope must not hide a changed inherited leaf');
 
-    // The added website supplies a live database value after a default override is removed.
+    // A matching local row can establish provenance while the parent is unchanged.
     $websiteRow = ['scope' => 'websites', 'scope_id' => '9', 'value' => '36'];
-    $reset($added, [$path => [$websiteRow]]);
+    $reset($added, [$path => [...$start, $websiteRow]]);
     ResourceConnection::$scopeRows = [
         'local_db' => ['code' => 'local_db', 'scope_id' => '9'],
         9 => ['code' => 'local_db', 'scope_id' => '9'],
@@ -380,7 +380,55 @@ namespace {
     $check(($data['changedValues'] ?? null) === [['path' => $path, 'scope' => ['type' => 'default', 'code' => '']]]
         && array_column($data['addedScopes'], 'storedOverrides') === [[$path], [$path]]
         && count($data['addedScopes']) === 3 && !$data['events'],
-        'The added website and a store that inherits it must only report a changed parent after the live override is removed');
+        'The added website and its store must distinguish the local override from the unchanged parent');
+
+    // Removing the original default override exposes an XML value equal to a later website row.
+    [, $externallyMasked] = xmlManifestPayloads($shared, [
+        'files' => [['declarations' => [$config('default-origin', 'default')]]],
+        'origins' => [], 'valueHashes' => [],
+    ], [$path => $start], ["default/$path" => hash('sha256', json_encode('12'))]);
+    $reset($externallyMasked, []);
+    ResourceConnection::$scopeRows = ['local_db' => ['code' => 'local_db', 'scope_id' => '9']];
+    Recorder::read('36', $path, 'website', 'local_db');
+    ResourceConnection::$rows = [$path => [$websiteRow]];
+    Recorder::read('36', $path, 'website', 'local_db');
+    $data = $finish();
+    $check(($data['changedValues'] ?? null) === [['path' => $path, 'scope' => ['type' => 'default', 'code' => '']]]
+        && ($data['addedScopes'] ?? null) === [['path' => $path, 'scope' => ['type' => 'websites', 'code' => 'local_db']]]
+        && !$data['events'], 'A matching local row must not hide cached XML exposed by a parent change');
+
+    $reset($shape, [
+        $ancestor => [['path' => "$ancestor/other", 'scope' => 'websites', 'scope_id' => '1', 'value' => '1']],
+        $path => [['scope' => 'stores', 'scope_id' => '8', 'value' => '12']],
+    ]);
+    ResourceConnection::$scopeRows = [8 => ['code' => 'local_store', 'scope_id' => '8', 'website' => 'base', 'website_id' => '1']];
+    Recorder::read('12', $path, 'store', 8);
+    $data = $finish();
+    $check(($data['changedValues'] ?? null) === [['path' => $path, 'scope' => ['type' => 'websites', 'code' => 'base']]]
+        && !isset($data['addedScopes'][0]['storedOverrides']),
+        'A matching store row must not hide fallback XML exposed by a website sibling write');
+
+    // The new website's XML scalar hides the leaf until a local sibling row restores the branch.
+    $reset($added, [$path => $start]);
+    ResourceConnection::$scopeRows = ['masked_website' => ['code' => 'masked_website', 'scope_id' => '10']];
+    Recorder::read(null, $path, 'website', 'masked_website');
+    $scope = ['type' => 'websites', 'code' => 'masked_website'];
+    $hidden = $finish();
+    $check(!isset($hidden['changedValues'])
+        && ($hidden['addedScopes'] ?? null) === [['path' => $path, 'scope' => $scope, 'maskedLeaves' => [$path]]],
+        'An added scope must keep a still-hidden leaf out of the parent warning');
+    ResourceConnection::$rows[$ancestor] = [['path' => "$ancestor/other", 'scope' => 'websites', 'scope_id' => '10', 'value' => '1']];
+    Recorder::read(['grid_per_page' => '12', 'other' => '1'], $ancestor, 'website', 'masked_website');
+    $data = $finish();
+    $check(($data['changedValues'] ?? null) === [['path' => $path, 'scope' => ['type' => 'default', 'code' => '']]]
+        && ($data['addedScopes'][1] ?? null) === ['path' => $ancestor, 'scope' => $scope]
+        && !$data['events'], 'A local branch write must account for the inherited leaf it exposes in an added scope');
+    $reset($added, [$path => $start]);
+    ResourceConnection::$scopeRows = ['masked_website' => ['code' => 'masked_website', 'scope_id' => '10']];
+    Recorder::mutation("$ancestor/other", 'websites', '10');
+    Recorder::read('12', $path, 'website', 'masked_website');
+    $check(($finish()['changedValues'] ?? null) === [['path' => $path, 'scope' => ['type' => 'default', 'code' => '']]],
+        'A cached exposed leaf must remain unmeasured after restoration of the added website branch');
 
     $cached = array_replace($added, ['storedValues' => []]);
     foreach (['36', '12'] as $storedValue) {

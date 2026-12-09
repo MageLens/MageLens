@@ -24,7 +24,7 @@ const leavesUnder = (configs, read) => [...configs.keys()].filter(leaf => read =
 // else its website's value, else the default one; store and website codes compare case-insensitively.
 // A run-start website supplies its run-start origin, none when the database or env.php set the value.
 // An unknown code or website widens the candidates, so nothing is credited wrongly.
-function addedScopeOrigins(manifest, configs, read, scope, storedOverrides) {
+function addedScopeOrigins(manifest, configs, read, scope, excludedLeaves) {
     const startCodes = type => Object.values(manifest.scopes?.[type] || {});
     const startCode = (type, code) => startCodes(type).find(start => sameCode(start, code));
     const startOrigin = key => manifest.origins?.[key] ? [manifest.origins[key]] : [];
@@ -47,7 +47,7 @@ function addedScopeOrigins(manifest, configs, read, scope, storedOverrides) {
     // A store's website; when it is unknown, any run-start website or an added one.
     const storeParent = leaf => scope.website !== undefined ? websiteLevel(scope.website, leaf)
         : [...startCodes('websites').flatMap(code => websiteLevel(code, leaf)), ...websiteLevel(undefined, leaf)];
-    return new Set(leavesUnder(configs, read).filter(leaf => !storedOverrides.has(leaf)).flatMap(leaf => scope.type === 'websites'
+    return new Set(leavesUnder(configs, read).filter(leaf => !excludedLeaves.has(leaf)).flatMap(leaf => scope.type === 'websites'
         ? addedLevel('websites', scope.code, leaf, () => defaultLevel(leaf))
         : addedLevel('stores', scope.code, leaf, () => storeParent(leaf))));
 }
@@ -173,16 +173,17 @@ function merge(manifest, records, sources, browserObservations = []) {
                 limitedHandles.get(key).add(reason);
             }
         }
-        for (const {path: read, scope, storedOverrides = [], ...other} of record.addedScopes || []) {
+        for (const {path: read, scope, storedOverrides = [], maskedLeaves = [], ...other} of record.addedScopes || []) {
             assert.ok(typeof read === 'string' && !Object.keys(other).length, 'Invalid added-scope read');
-            assert.ok(Array.isArray(storedOverrides) && storedOverrides.every(leaf => typeof leaf === 'string' && leaf
-                && (read === '' || leaf === read || leaf.startsWith(read + '/'))), 'Invalid added-scope stored override');
+            const withinRead = leaf => typeof leaf === 'string' && leaf && (read === '' || leaf === read || leaf.startsWith(read + '/'));
+            assert.ok(Array.isArray(storedOverrides) && storedOverrides.every(withinRead), 'Invalid added-scope stored override');
+            assert.ok(Array.isArray(maskedLeaves) && maskedLeaves.every(withinRead), 'Invalid added-scope masked leaf');
             const {type, code, id, website, ...rest} = scope || {};
             assert.ok(['websites', 'stores'].includes(type) && !Object.keys(rest).length
                 && (code === undefined) !== (id === undefined) && (code === undefined || typeof code === 'string' && code !== '')
                 && (id === undefined || /^\d+$/.test(id))
                 && (website === undefined || type === 'stores' && typeof website === 'string' && website !== ''), 'Invalid added scope');
-            for (const id of addedScopeOrigins(manifest, configs, read, scope, new Set(storedOverrides))) limit(id, ADDED_SCOPE_REASON);
+            for (const id of addedScopeOrigins(manifest, configs, read, scope, new Set([...storedOverrides, ...maskedLeaves]))) limit(id, ADDED_SCOPE_REASON);
         }
         for (const {path: read, scope, ...rest} of record.changedValues || []) {
             assert.ok(typeof read === 'string' && read && !Object.keys(rest).length && ['default', 'websites', 'stores'].includes(scope?.type)
