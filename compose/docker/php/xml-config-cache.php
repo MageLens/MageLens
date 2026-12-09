@@ -26,8 +26,6 @@ use Magento\Store\Model\Config\Processor\Fallback;
 use Magento\Theme\Model\Config\Processor\DesignTheme;
 use function OpenTelemetry\Instrumentation\hook;
 
-require_once __DIR__ . '/xml-data.php';
-
 final class ConfigCache
 {
     private const PROVENANCE_KEY = 'magelens_system_config_origins_v3';

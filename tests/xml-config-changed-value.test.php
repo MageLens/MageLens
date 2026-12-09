@@ -8,7 +8,8 @@ declare(strict_types=1);
 namespace Magento\Config\App\Config\Type { class System {} }
 namespace {
     $hooks = dirname(getenv('MAGELENS_XML_HOOKS') ?: (require __DIR__ . '/project-root.php') . '/docker/php/xml-hooks.php');
-    require $hooks . '/xml-config-cache.php';
+    require_once $hooks . '/xml-data.php';
+    require_once $hooks . '/xml-config-cache.php';
     require $hooks . '/xml-recorder.php';
 
     use Magento\Config\App\Config\Type\System;
