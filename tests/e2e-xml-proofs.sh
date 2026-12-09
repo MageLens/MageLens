@@ -162,8 +162,21 @@ prove_changed_value_is_unmeasured() (
             "${shop%/}/blog/index/configuration?case=default-read")
         [[ "$body" == *"\"heading\":\"Changed by a fixture\""* ]]
     '
-    # The fixture restores the run-start value before the next read.
+    # Fill the native cache from an equal database override, then remove the row without refreshing it.
+    sql "UPDATE core_config_data SET value = 'Journal' WHERE scope = 'default' AND scope_id = 0 AND path = '$path'"
+    ./bin/application-compose exec -T phpfpm php bin/magento cache:clean config
+    read_heading() {
+        ./bin/application-compose exec -T -e TOKEN="$token" phpfpm bash -c '
+            set -euo pipefail
+            shop=$(bash /application/docker/php/base-url.sh --print)
+            body=$(curl --fail --silent --show-error --insecure --header "X-Application-Coverage: $TOKEN" \
+                "${shop%/}/blog/index/configuration?case=default-read")
+            [[ "$body" == *"\"heading\":\"Journal\""* ]]
+        '
+    }
+    read_heading
     sql "DELETE FROM core_config_data WHERE scope = 'default' AND scope_id = 0 AND path = '$path'"
+    read_heading
     ./bin/application-compose exec -T phpfpm php bin/magento cache:clean config
     ./bin/application-compose exec -T -e TOKEN="$token" phpfpm bash -c '
         set -euo pipefail
@@ -180,14 +193,22 @@ prove_changed_value_is_unmeasured() (
         cd "/coverage/raw/php/$TOKEN"
         trap '\''printf "Unexpected raw PHP records:\n" >&2; ls -1 >&2'\'' ERR
         records=(*.json)
-        [[ ${#records[@]} == 3 ]]
+        [[ ${#records[@]} == 5 ]]
         for record in "${records[@]}"; do [[ -s "${record%.json}.pcov" ]]; done
         ! compgen -G "*.error" > /dev/null
         ! compgen -G "*.xml-error" > /dev/null
-        # Only the read while the changed row was stored records it.
-        php -r '\''$changed = array_map(static fn($file) => json_decode(file_get_contents($file), true, flags: JSON_THROW_ON_ERROR)["xml"]["changedValues"] ?? null, array_slice($argv, 1));
-            sort($changed);
-            exit($changed === [null, null, [["path" => "application_blog/display/heading", "scope" => ["type" => "default", "code" => ""]]]] ? 0 : 1);'\'' "${records[@]}"
+        # Both stored overrides are changed reads. The still-cached equal value earns no XML hit.
+        php -r '\''$records = array_map(static fn($file) => json_decode(file_get_contents($file), true, flags: JSON_THROW_ON_ERROR)["xml"], array_slice($argv, 1));
+            $path = "application_blog/display/heading";
+            $read = ["path" => $path, "scope" => ["type" => "default", "code" => ""]];
+            $manifest = json_decode(file_get_contents("/coverage/xml-manifest.json"), true, flags: JSON_THROW_ON_ERROR);
+            $id = $manifest["origins"]["default/$path"];
+            $changed = array_filter($records, static fn($record) => ($record["changedValues"] ?? []) === [$read]);
+            $cached = array_filter($records, static fn($record) => in_array($read, $record["cacheReads"] ?? [], true));
+            if (count($changed) !== 2 || count($cached) !== 1) exit(1);
+            foreach (reset($cached)["events"] as $event) {
+                if ($event["id"] === $id && $event["type"] === "config-read") exit(1);
+            }'\'' "${records[@]}"
     '
     ./bin/application-compose exec -T phpfpm php /application/docker/php/report.php
     # A run that leaves a changed row stored is refused.
@@ -210,6 +231,7 @@ prove_changed_value_is_unmeasured() (
         // The read after the restore earns coverage; the read while changed stays a warning.
         assert.equal(heading?.state, "covered");
         assert.match(heading.reason, /changed during collection/);
+        assert.match(heading.reason, /without confirmed XML provenance/);
         assert.ok(report.warnings.some(warning => warning.declaration === heading.id && warning.reason === heading.reason));
         // The default value changed: the journal website and store declarations did not supply it.
         for (const scope of ["websites", "stores"]) {

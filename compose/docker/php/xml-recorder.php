@@ -16,6 +16,7 @@ final class Recorder
     private static array $addedScopes = [];
     private static array $addedLookups = [];
     private static array $changedValues = [];
+    private static array $cacheReads = [];
     private static array $writtenRows = [];
     private static array $pendingDeletes = [];
     private static array $fieldSources = [];
@@ -267,11 +268,17 @@ final class Recorder
         self::$events[$key] ??= ['id' => $id, 'type' => $type, 'requestedScope' => $scope, 'hits' => 0];
         self::$events[$key]['hits']++;
     }
-    private static function observe(string $id, array $scope, string $prefix, string $leaf, $value): void
+    private static function observe(string $id, array $scope, string $prefix, string $leaf, $value, ?array $rows, ?object $system, string $loadedScope): void
     {
         $expected = self::$manifest['valueHashes'][$prefix][$leaf] ?? null;
         if ($expected !== hash('sha256', json_encode($value, JSON_THROW_ON_ERROR))) {
             self::$errors[] = 'Cached configuration differs from current provenance; use --refresh-cache';
+            return;
+        }
+        $fallback = $rows === null ? null : self::scopePrefixes(self::originRows($rows, $id));
+        if ($system !== null && ($fallback === null || !ConfigCache::provesXml($system, $loadedScope, $leaf, $fallback))) {
+            $entry = ['path' => $leaf, 'scope' => $scope];
+            self::$cacheReads[json_encode($entry, JSON_THROW_ON_ERROR)] = $entry;
             return;
         }
         self::event($id, 'config-read', $scope);
@@ -321,7 +328,12 @@ final class Recorder
                 continue;
             }
             $maskChanged = $override !== null && $localRows && self::storedRowsChanged($override, $localRows, null) !== false;
-            if ($parentChanged !== false || $maskChanged) self::changed($leaf, $parent);
+            if ($parentChanged !== false || $maskChanged) {
+                self::changed($leaf, $parent);
+            } elseif ($visible && $inheritedXmlHash === null && isset($inherited[$leaf])) {
+                $encoded = json_encode($value);
+                if ($encoded !== false && $inherited[$leaf] !== hash('sha256', $encoded)) $ambiguousLeaves[] = $leaf;
+            }
         }
         $entry = ['path' => $path, 'scope' => $added];
         if ($storedOverrides) $entry['storedOverrides'] = $storedOverrides;
@@ -377,9 +389,7 @@ final class Recorder
     {
         return $path === '' || $leaf === $path || str_starts_with($leaf, $path . '/') || str_starts_with($path, $leaf . '/');
     }
-    // Null when the current rows cannot be read. A manifest without a snapshot
-    // predates this check: false, so a different value stays a stale cache.
-    private static function storedRowsChanged(string $leaf, ?array $rows, ?string $origin, ?array $current = null): ?bool
+    private static function originRows(?array $rows, ?string $origin): ?array
     {
         // A more specific XML declaration wins over broader rows. Rows in its own
         // scope and any more specific scope can still replace it.
@@ -388,6 +398,26 @@ final class Recorder
             $level = array_search($originType, array_values($rows), true);
             if ($level !== false) $rows = array_slice($rows, $level, preserve_keys: true);
         }
+        return $rows;
+    }
+
+    private static function scopePrefixes(array $rows): ?array
+    {
+        $prefixes = [];
+        foreach ($rows as $row => $type) {
+            [, $id] = explode('/', $row, 2);
+            $code = self::$manifest['scopes'][$type][$id] ?? null;
+            if ($type !== 'default' && $code === null) return null;
+            $prefixes[] = $type === 'default' ? 'default' : $type . '/' . $code;
+        }
+        return $prefixes;
+    }
+
+    // Null when the current rows cannot be read. A manifest without a snapshot
+    // predates this check: false, so a different value stays a stale cache.
+    private static function storedRowsChanged(string $leaf, ?array $rows, ?string $origin, ?array $current = null): ?bool
+    {
+        $rows = self::originRows($rows, $origin);
         if (self::writtenInRequest($leaf, $rows)) return true;
         if (!isset(self::$manifest['storedValues'])) return false;
         if ($current === null) {
@@ -423,7 +453,7 @@ final class Recorder
     {
         array_pop(self::$accessors);
     }
-    public static function accessorRead($result, $path): void
+    public static function accessorRead($result, $path, object $system): void
     {
         if (!self::$manifest || self::$busy || !self::$accessors) return;
         self::$readHook = true;
@@ -436,17 +466,17 @@ final class Recorder
         else return;
         // Cache population and audit snapshots can fetch entire scopes while
         // an accessor is running. Only its requested subtree is consumption.
-        if ($leaf === $expected) self::systemRead($result, $path);
+        if ($leaf === $expected) self::systemRead($result, $path, $system);
     }
-    private static function systemRead($result, $path): void
+    private static function systemRead($result, $path, object $system): void
     {
         if (!self::$manifest || self::$busy) return;
         self::$readHook = true;
         $path = trim((string) $path, '/');
         $parts = explode('/', $path, 3);
-        if ($parts[0] === 'default') self::read($result, substr($path, 8), 'default', '');
+        if ($parts[0] === 'default') self::read($result, substr($path, 8), 'default', '', $system);
         elseif (in_array($parts[0], ['stores', 'websites'], true) && isset($parts[1])) {
-            self::read($result, $parts[2] ?? '', $parts[0], $parts[1]);
+            self::read($result, $parts[2] ?? '', $parts[0], $parts[1], $system, $parts[0] . '/' . $parts[1]);
         }
     }
     // The value of a tracked leaf in what a read of $path returned: the scalar
@@ -492,7 +522,7 @@ final class Recorder
         return $ancestor;
     }
 
-    public static function read($result, $path, $scope, $code): void
+    public static function read($result, $path, $scope, $code, ?object $system = null, ?string $loadedScope = null): void
     {
         if (!self::$manifest || self::$busy) return;
         self::$readHook = true;
@@ -535,7 +565,7 @@ final class Recorder
                     self::changed($leaf, $requested);
                     continue;
                 }
-                if ($origin !== null && $present) self::observe($origin, $requested, $prefix, $leaf, $value);
+                if ($origin !== null && $present) self::observe($origin, $requested, $prefix, $leaf, $value, $rows, $system, $loadedScope ?? $prefix);
             }
         } catch (\Throwable $error) { self::$errors[] = 'Cannot attribute configuration read'; }
         finally { self::$busy = false; }
@@ -598,6 +628,7 @@ final class Recorder
             'renderHook' => self::$renderHook, 'observerHook' => $checkDi && Observers::finish(), 'events' => array_values(self::$events)];
         if (self::$addedScopes) $data['addedScopes'] = array_values(self::$addedScopes);
         if (self::$changedValues) $data['changedValues'] = array_values(self::$changedValues);
+        if (self::$cacheReads) $data['cacheReads'] = array_values(self::$cacheReads);
         if (self::$menuLinks) $data['menuLinks'] = array_filter(self::$menuLinks);
         [$data['pluginHook'], $data['ambiguousPlugins']] = $checkDi && class_exists(Plugins::class, false) ? Plugins::finish() : [false, []];
         $data['preferenceHook'] = $checkDi && class_exists(Preferences::class, false) && Preferences::finish();

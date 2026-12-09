@@ -400,14 +400,16 @@ namespace {
 
     // The website cached XML while the default override was absent. The recorder
     // first sees the read after both the default and matching local rows exist.
-    $reset($externallyMasked, [$path => [...$start, $websiteRow]]);
-    ResourceConnection::$scopeRows = ['local_db' => ['code' => 'local_db', 'scope_id' => '9']];
-    Recorder::read('36', $path, 'website', 'local_db');
-    $data = $finish();
-    $check(($data['addedScopes'] ?? null) === [[
-        'path' => $path, 'scope' => ['type' => 'websites', 'code' => 'local_db'], 'ambiguousLeaves' => [$path],
-    ]] && !isset($data['changedValues']) && !$data['events'],
-        'A matching local row must not hide cached XML after the parent override is restored');
+    foreach ([$start, [...$start, $websiteRow]] as $restored) {
+        $reset($externallyMasked, [$path => $restored]);
+        ResourceConnection::$scopeRows = ['local_db' => ['code' => 'local_db', 'scope_id' => '9']];
+        Recorder::read('36', $path, 'website', 'local_db');
+        $data = $finish();
+        $check(($data['addedScopes'] ?? null) === [[
+            'path' => $path, 'scope' => ['type' => 'websites', 'code' => 'local_db'], 'ambiguousLeaves' => [$path],
+        ]] && !isset($data['changedValues']) && !$data['events'],
+            'Restoring the parent row must preserve the warning for a cached fallback with or without a matching local row');
+    }
 
     $reset($shape, [
         $ancestor => [['path' => "$ancestor/other", 'scope' => 'websites', 'scope_id' => '1', 'value' => '1']],

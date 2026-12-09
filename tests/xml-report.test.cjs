@@ -147,6 +147,16 @@ test('XML reports reject stale, unknown, incomplete and changed-source evidence'
     assert.throws(() => merge(manifest, [], sources));
     assert.throws(() => merge(manifest, [record], {[manifest.files[0].path]: Buffer.from('changed')}), /source changed/);
 });
+test('Cached configuration without XML provenance is unmeasured for its run-start origin', () => {
+    const {manifest, record, sources} = fixture();
+    manifest.origins = {'default/blog/display/first': 'first'};
+    const cached = {...record, events: [], cacheReads: [{path: 'blog/display/first', scope: {type: 'default', code: ''}}]};
+    const result = merge(manifest, [cached], sources);
+    const [first, second] = result.files[0].declarations;
+    assert.equal(first.state, 'unmeasured');
+    assert.equal(second.state, 'uncovered');
+    assert.match(result.warnings.find(warning => warning.declaration === first.id)?.reason, /without confirmed XML provenance/);
+});
 test('Added-scope stored overrides and hidden leaves leave run-start XML measurement intact', () => {
     const {manifest, record, sources} = fixture();
     manifest.origins = {'default/blog/display/first': 'first', 'default/blog/display/second': 'second'};

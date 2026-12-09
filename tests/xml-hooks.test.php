@@ -18,6 +18,7 @@ namespace Magento\Framework\App {
             [$path, $scope, $id] = $bind;
             return self::$configRows["$scope/$id/$path"] ?? false;
         }
+        public function fetchAll(string $sql, array $bind): array { return []; }
     }
     class Config {
         public function __construct(private $system = new \Magento\Config\App\Config\Type\System) {}
@@ -47,13 +48,67 @@ namespace Magento\Framework\App\Config\Storage {
         }
     }
 }
+namespace Magento\Framework\Cache\Frontend\Decorator {
+    class Bare {
+        public static array $entries = [];
+        public function load(string $key): string|false { return self::$entries[$key] ?? false; }
+    }
+    class TagScope extends Bare {
+        public function save(string $value, string $key, array $tags = []): bool {
+            self::$entries[$key] = $value;
+            return true;
+        }
+    }
+}
+namespace Magento\Framework\App\Cache\Type {
+    class Config extends \Magento\Framework\Cache\Frontend\Decorator\TagScope {}
+}
+namespace Magento\Config\App\Config\Source {
+    class RuntimeConfigSource {
+        public static array $rows = [];
+        public function get($path = ''): array { return self::$rows; }
+    }
+}
 namespace Magento\Config\App\Config\Type {
     class System {
+        public const CACHE_TAG = 'config_scopes';
+        private ?array $data = null;
+        public function __construct(private ?\Magento\Framework\App\Cache\Type\Config $cache = null) {}
+        private function readData(): array {
+            $database = (new \Magento\Config\App\Config\Source\RuntimeConfigSource)->get();
+            return $this->data = array_replace_recursive(['default' => ['journal' => ['title' => '1', 'disabled' => '0']]], $database);
+        }
+        private function cacheData(array $data): void {
+            $payload = '0:3:' . base64_encode(random_bytes(12) . json_encode($data));
+            $this->cache->save($payload, 'system_default', [self::CACHE_TAG]);
+        }
+        private function prepareDataForCache(array $data): array {
+            $payload = '0:3:' . base64_encode(random_bytes(12) . json_encode($data));
+            return [[$payload, 'system_default', [self::CACHE_TAG]]];
+        }
+        private function cachePreparedData(array $entries): void {
+            foreach ($entries as $entry) $this->cache->save(...$entry);
+        }
+        public function cleanAndWarmDefaultScopeData(callable $cleaner): void {
+            $entries = $this->prepareDataForCache($this->readData());
+            $cleaner();
+            $this->readData();
+            $this->cachePreparedData($entries);
+        }
+        private function loadDefaultScopeData(): array {
+            if ($this->cache === null) return $this->readData();
+            $payload = $this->cache->load('system_default');
+            if ($payload !== false) return json_decode(substr(base64_decode(substr($payload, 4)), 12), true);
+            $data = $this->readData();
+            $this->cacheData($data);
+            return $data;
+        }
         public function get($path = '') {
             if ($path === 'default/throws') throw new \LogicException('original exception');
+            $this->data ??= $this->loadDefaultScopeData();
             if ($path !== '') $this->get(''); // Internal cache/audit snapshot, not a consumer read.
             if ($path === 'default/journal/stale') return '0';
-            if ($path === '') return ['default' => ['journal' => ['title' => '1', 'disabled' => '0']]];
+            if ($path === '') return $this->data;
             if ($path === 'default/') return ['journal' => ['title' => '1', 'disabled' => '0']];
             if ($path === 'default/journal') return ['title' => '1', 'disabled' => '0'];
             return str_ends_with($path, '/disabled') ? '0' : '1';
@@ -117,6 +172,8 @@ namespace {
         $manifest['scopeCodes']['stores'][$code] = true;
     }
     $manifest['scopes']['stores'][2] = 'UK_English';
+    $manifest['scopes']['websites'][1] = 'base';
+    $manifest['storeWebsites'] = [1 => '1', 2 => '1'];
     file_put_contents('/coverage/xml-collector.json', json_encode($manifest, JSON_THROW_ON_ERROR));
     $original = hash_file('sha256', __FILE__);
     $config = new \Magento\Framework\App\Config;
@@ -238,5 +295,40 @@ namespace {
             verifyHook(str_contains($exception->getMessage(), 'changed'), 'Mage-OS Admin theme selection is guarded without a measured declaration');
         }
     }
-    echo "Native OpenTelemetry callbacks with PCOV loaded preserve source, results, flags and exceptions; decorated Admin fields retain strict source validation.\n";
+    foreach (['errors', 'events', 'changedValues', 'writtenRows', 'cacheReads'] as $property) {
+        (new \ReflectionProperty(Recorder::class, $property))->setValue(null, []);
+    }
+    (new \ReflectionProperty(Recorder::class, 'manifest'))->setValue(null, $manifest + ['storedValues' => []]);
+    $cache = new \Magento\Framework\App\Cache\Type\Config();
+    \Magento\Config\App\Config\Source\RuntimeConfigSource::$rows = ['default' => ['journal' => ['title' => '1']]];
+    $system = new \Magento\Config\App\Config\Type\System($cache);
+    $system->get('default/journal/title'); // Load from the temporary row outside the measured accessor.
+    \Magento\Config\App\Config\Source\RuntimeConfigSource::$rows = [];
+    foreach ([$system, new \Magento\Config\App\Config\Type\System($cache)] as $cachedSystem) {
+        $cached = new \Magento\Framework\App\Config($cachedSystem);
+        verifyHook($cached->getValue('journal/title') === '1', 'The native accessor still returns the cached value');
+        $data = Recorder::finish();
+        verifyHook(!$data['events'] && ($data['cacheReads'] ?? []) === [
+            ['path' => 'journal/title', 'scope' => ['type' => 'default', 'code' => '']],
+        ], 'An equal cached database value must not inherit XML coverage after the row is removed');
+    }
+    unset($cache::$entries['system_default']);
+    foreach ([new \Magento\Config\App\Config\Type\System($cache), new \Magento\Config\App\Config\Type\System($cache)] as $cleanSystem) {
+        (new \Magento\Framework\App\Config($cleanSystem))->getValue('journal/title');
+    }
+    verifyHook(Recorder::finish()['events'][0]['hits'] === 2, 'Native reads and their cache entries retain verified XML credit');
+    \Magento\Config\App\Config\Source\RuntimeConfigSource::$rows = ['default' => ['journal' => ['title' => '1']]];
+    $cleanSystem->cleanAndWarmDefaultScopeData(static function (): void {
+        \Magento\Config\App\Config\Source\RuntimeConfigSource::$rows = [];
+    });
+    (new \Magento\Framework\App\Config(new \Magento\Config\App\Config\Type\System($cache)))->getValue('journal/title');
+    verifyHook(Recorder::finish()['events'][0]['hits'] === 2, 'A read during the cache cleaner cannot change the prepared entry provenance');
+    $cleanSystem->cleanAndWarmDefaultScopeData(static function (): void {});
+    (new \Magento\Framework\App\Config(new \Magento\Config\App\Config\Type\System($cache)))->getValue('journal/title');
+    verifyHook(Recorder::finish()['events'][0]['hits'] === 3, 'A prepared XML cache entry retains verified credit');
+    $cache->save('0:3:' . base64_encode(random_bytes(12) . json_encode(['default' => ['journal' => ['title' => '1']]])),
+        'system_default');
+    (new \Magento\Framework\App\Config(new \Magento\Config\App\Config\Type\System($cache)))->getValue('journal/title');
+    verifyHook(Recorder::finish()['events'][0]['hits'] === 3, 'A rewritten equal-value cache entry without provenance must not earn credit');
+    echo "Native OpenTelemetry callbacks preserve configuration cache provenance, results, flags and exceptions; decorated Admin fields retain strict source validation.\n";
 }

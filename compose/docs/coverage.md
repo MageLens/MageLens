@@ -285,7 +285,7 @@ Line totals include every measured XML file, including layouts and DI. A line co
 
 ### Configuration reads, Admin fields and observers
 
-A supported `config.xml` leaf earns coverage when a runtime read consumes its effective value at default, website or store scope. A supported `system.xml` field earns coverage when Admin renders it. Unopened fields and unread values remain uncovered. Unsupported XML and ambiguous field origins appear as unmeasured.
+A supported `config.xml` leaf earns coverage when a runtime read consumes its effective value at default, website or store scope. Configuration cache entries without source evidence are unmeasured. A supported `system.xml` field earns coverage when Admin renders it. Unopened fields and unread values remain uncovered. Unsupported XML and ambiguous field origins appear as unmeasured.
 
 Tests may create stores and websites during collection. A value read in such a scope is unmeasured for the declarations that can supply it: the scope's own, else its website's, else the default one. An Admin field rendered there still counts. Tests may also change stored configuration during collection if they restore it before collection stops. A value read while a changed row is stored is unmeasured for its run-start XML origin; when the database supplied it at the start, for the declarations along its scope's fallback chain. A cached value that differs while the stored rows did not change still needs `--refresh-cache`. Finalization rejects changes to tracked stored configuration in scopes known at run start, including database overrides with the same value as XML. It also checks the deployment, theme selection and existing store and website records. Every active store must use a theme prepared for the run.
 

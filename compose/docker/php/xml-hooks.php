@@ -6,6 +6,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/xml-data.php';
+require_once __DIR__ . '/xml-config-cache.php';
 require_once __DIR__ . '/xml-family-evidence.php';
 require_once __DIR__ . '/xml-recorder.php';
 require_once __DIR__ . '/xml-observers.php';
@@ -38,12 +39,13 @@ require_once __DIR__ . '/xml-layout-argument-names.php';
 require_once __DIR__ . '/xml-layout-registry.php';
 require_once __DIR__ . '/xml-layout-assets.php';
 require_once __DIR__ . '/xml-layout-cache.php';
-use MageLens\XmlCoverage\{Recorder, Observers, Plugins, Preferences, FamilyEvidence, LayoutCacheCoverage};
+use MageLens\XmlCoverage\{Recorder, Observers, Plugins, Preferences, FamilyEvidence, LayoutCacheCoverage, ConfigCache};
 
 function startXmlHooks(string $run): void
 {
     if (!function_exists('OpenTelemetry\\Instrumentation\\hook')) throw new RuntimeException('XML collection requires the pinned OpenTelemetry hook extension; rerun installation');
     Recorder::start($run);
+    ConfigCache::register();
     if (PHP_SAPI === 'fpm-fcgi') LayoutCacheCoverage::isolateLayoutCache();
     // Observation hooks preserve application arguments, exceptions and return values.
     $hooks = [
@@ -52,7 +54,7 @@ function startXmlHooks(string $run): void
                 // Framework and Backend accessors share this native getter.
                 // Observe its source value before defaults, flags or plugins
                 // decorate it, excluding callbacks for overriding methods.
-                if (!$error && $class === 'Magento\\Config\\App\\Config\\Type\\System') Recorder::accessorRead($result, $params[0] ?? '');
+                if (!$error && $class === 'Magento\\Config\\App\\Config\\Type\\System') Recorder::accessorRead($result, $params[0] ?? '', $subject);
             }],
         ['Magento\\Config\\Model\\Config\\Structure\\AbstractElement', 'getData', null,
             static function ($subject, array $params, $result, ?Throwable $error, string $class) {

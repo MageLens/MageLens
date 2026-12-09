@@ -17,6 +17,7 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const callbackKey = ({subject, method, phase}) => hash(JSON.stringify([subject, method, phase]));
 const ADDED_SCOPE_REASON = 'Used in a store or website scope that was not present when collection started; its XML origin in that scope is unmeasured.';
 const CHANGED_VALUE_REASON = 'Read after its stored value changed during collection; the XML origin of the new value is unmeasured.';
+const CACHE_READ_REASON = 'Read from configuration without confirmed XML provenance in the cache.';
 const sameCode = (left, right) => left.toLowerCase() === right.toLowerCase();
 const leavesUnder = (configs, read) => [...configs.keys()].filter(leaf => read === '' || leaf === read || leaf.startsWith(`${read}/`));
 // The supported config declarations (by path in `configs`) that can supply a value read under `read` in a
@@ -191,11 +192,13 @@ function merge(manifest, records, sources, browserObservations = []) {
             const excluded = new Set([...storedOverrides, ...maskedLeaves]);
             for (const id of addedScopeOrigins(manifest, configs, read, scope, excluded, new Set(ambiguousLeaves))) limit(id, ADDED_SCOPE_REASON);
         }
-        for (const {path: read, scope, ...rest} of record.changedValues || []) {
-            assert.ok(typeof read === 'string' && read && !Object.keys(rest).length && ['default', 'websites', 'stores'].includes(scope?.type)
-                && Object.keys(scope).length === 2 && typeof scope.code === 'string' && (scope.type === 'default') === (scope.code === ''),
-                'Invalid changed-value read');
-            for (const id of valueOrigins(manifest, configs, leavesUnder(configs, read), scope)) limit(id, CHANGED_VALUE_REASON);
+        for (const [entries, reason, label] of [[record.changedValues, CHANGED_VALUE_REASON, 'changed-value'], [record.cacheReads, CACHE_READ_REASON, 'cache']]) {
+            for (const {path: read, scope, ...rest} of entries || []) {
+                assert.ok(typeof read === 'string' && read && !Object.keys(rest).length && ['default', 'websites', 'stores'].includes(scope?.type)
+                    && Object.keys(scope).length === 2 && typeof scope.code === 'string' && (scope.type === 'default') === (scope.code === ''),
+                    'Invalid ' + label + ' read');
+                for (const id of valueOrigins(manifest, configs, leavesUnder(configs, read), scope)) limit(id, reason);
+            }
         }
         for (const [id, areas] of Object.entries(record.ambiguousPlugins || {})) {
             assert.equal(record.pluginHook, true);
