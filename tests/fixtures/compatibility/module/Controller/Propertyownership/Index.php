@@ -30,8 +30,8 @@ class Index implements HttpGetActionInterface
             'data-get', 'data-magic', 'data-redeclared', 'data-set', 'data-direct', 'after-failure'] as $case) {
             $fragment = $this->layouts->create();
             $layout = $fragment->getLayout();
-            if ($instances->contains($layout)) throw new \LogicException('Property fixtures require independent native layout instances');
-            $instances->attach($layout);
+            if ($instances->offsetExists($layout)) throw new \LogicException('Property fixtures require independent native layout instances');
+            $instances->offsetSet($layout);
             $target = $case === 'after-failure' ? 'native' : $case;
             $fragment->addHandle('coverageprobe_propertyownership_' . str_replace('-', '_', $target));
             try {
@@ -80,8 +80,8 @@ class Index implements HttpGetActionInterface
         }
         $fragment = $this->layouts->create();
         $layout = $fragment->getLayout();
-        if ($instances->contains($layout)) throw new \LogicException('Scoped fixtures require an independent native layout');
-        $instances->attach($layout);
+        if ($instances->offsetExists($layout)) throw new \LogicException('Scoped fixtures require an independent native layout');
+        $instances->offsetSet($layout);
         $fragment->addHandle('coverageprobe_propertyownership_scoped');
         $before = LayoutScopedWriter::$writes;
         foreach (['template', 'data'] as $field) {

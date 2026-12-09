@@ -21,7 +21,9 @@ focus=${MAGELENS_E2E_FOCUS:-}
 if [[ -n "$focus" && ( "$focus" != default-coverage || "$platform/$theme/$runner/$mode" != magento/luma/cypress/developer ) ]]; then
     fail 'The default-coverage focus requires the default Magento Open Source, Luma and Cypress installation.'
 fi
+select_php "${MAGELENS_E2E_PHP:-8.5}"
 install_options=()
+[[ -z "${MAGELENS_E2E_PHP:-}" ]] || install_options+=(--php "$MAGELENS_E2E_PHP")
 [[ "${MAGELENS_BUILD_FROM_SOURCE:-0}" != 1 ]] || install_options+=(--build-from-source)
 [[ "$platform" != mageos ]] || install_options+=(--mageos)
 [[ "$theme" != hyva ]] || install_options+=(--hyva)
@@ -170,7 +172,8 @@ fi
     grep -qxF "COMPOSE_PROJECT_NAME=$project" .env
     database=$(./bin/application-compose ps -q db)
     [[ "$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$database")" == "$project" ]]
-    ./bin/runner node tests/verify-installation.cjs "$theme" "$runner" "$platform"
+    actual_php=$(./bin/application-compose exec -T phpfpm php -r 'echo PHP_VERSION;')
+    ./bin/runner node tests/verify-installation.cjs "$theme" "$runner" "$platform" "$MAGELENS_PHP_SERIES" "$actual_php"
     ./bin/runner env MAGELENS_REPORT_CHROME=chrome node --test tests/combined-report.test.cjs
     ./bin/runner node tests/failure-snapshot-regressions.cjs "$runner"
     if [[ "$focus" == default-coverage ]]; then

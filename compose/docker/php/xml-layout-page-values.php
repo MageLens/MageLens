@@ -128,7 +128,7 @@ final class LayoutPageValuesCoverage
     {
         if ($error || $class !== Structure::class) return;
         $index = array_key_last($this->reading);
-        $reader = $this->reading[$index]['reader'] ?? null;
+        $reader = $index === null ? null : $this->reading[$index]['reader'];
         $method = match ($reader) {
             Head::class => 'processNode',
             Body::class => 'setBodyAttributeToStructure',
@@ -153,7 +153,7 @@ final class LayoutPageValuesCoverage
     private function readOrigin($structure, array $caller, ?string $reader, string $method, string $kind): ?array
     {
         $index = array_key_last($this->reading);
-        $frame = $this->reading[$index] ?? null;
+        $frame = $index === null ? null : $this->reading[$index];
         if (!$frame || $frame['structure'] !== $structure || ($caller['class'] ?? null) !== $reader
             || ($caller['function'] ?? null) !== $method) return null;
         $node = $frame['nodes'][$frame['index']] ?? null;
@@ -168,7 +168,7 @@ final class LayoutPageValuesCoverage
     {
         $state = $this->snapshot($structure);
         $target = &$state;
-        foreach ($keys as $key) $target = &$target[$key];
+        foreach ($keys as $key) $target = &$target[$key ?? ''];
         if ($target && $target !== $origin) $state['overridden'][$kind][] = $target;
         $target = $origin;
         $this->restore($structure, $state);
@@ -271,11 +271,12 @@ final class LayoutPageValuesCoverage
 
     private function applyValue($config, array $keys, array $caller, string $method, string $kind): void
     {
-        $frame = $this->generating[array_key_last($this->generating)] ?? null;
+        $frame = $this->generating[array_key_last($this->generating) ?? ''] ?? null;
         $state = $this->configs[$config] ?? [];
         $target = &$state;
         $source = $frame;
         foreach ($keys as $key) {
+            $key ??= '';
             $target = &$target[$key];
             $source = $source[$key] ?? null;
         }
@@ -328,7 +329,7 @@ final class LayoutPageValuesCoverage
         $deleted = array_pop($this->classWrites);
         if ($error) return;
         $state = $this->snapshot($structure);
-        $frame = $this->reading[array_key_last($this->reading)] ?? null;
+        $frame = $this->reading[array_key_last($this->reading) ?? ''] ?? null;
         $caller = self::caller($structure, 'setBodyClass');
         $origin = null;
         if ($frame && $frame['structure'] === $structure && ($caller['class'] ?? null) === Body::class
@@ -435,16 +436,16 @@ final class LayoutPageValuesCoverage
         $key = self::METADATA_GETTERS[$method];
         $content = array_key_last($this->metadataContents);
         $rendering = array_key_last($this->rendering);
-        $input = $this->metadataContents[$content] ?? null;
+        $input = $content === null ? null : $this->metadataContents[$content];
         $caller = self::caller($config, $method);
         $parent = array_key_last($this->metadataReads);
-        $outer = $this->metadataReads[$parent] ?? null;
+        $outer = $parent === null ? null : $this->metadataReads[$parent];
         $nested = $outer && $outer['auto'] && $outer['config'] === $config
             && ($caller['class'] ?? null) === Config::class && ($caller['function'] ?? null) === 'getContentType'
             && in_array($key, ['charset', 'media_type'], true);
         $direct = $input && $input['name'] === $key && ($caller['class'] ?? null) === Renderer::class
             && ($caller['function'] ?? null) === 'processMetadataContent';
-        if ((!$nested && !$direct) || ($this->rendering[$rendering]['config'] ?? null) !== $config) {
+        if ((!$nested && !$direct) || $rendering === null || $this->rendering[$rendering]['config'] !== $config) {
             $this->metadataReads[] = null;
             return;
         }

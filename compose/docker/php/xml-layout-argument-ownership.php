@@ -188,7 +188,7 @@ final class LayoutArgumentOwnership
                 }
             }
         } else {
-            $parent = $this->evaluating[array_key_last($this->evaluating)] ?? null;
+            $parent = $this->evaluating[array_key_last($this->evaluating) ?? ''] ?? null;
             if ($parent !== null && $parent->batch === $index && ($caller['function'] ?? null) === 'evaluate'
                 && is_a($caller['class'] ?? '', InterpreterInterface::class, true)) {
                 $name = $parent->name;

@@ -209,7 +209,7 @@ PHP;
         if ($state === null) return null;
         $caller = LayoutXmlOwnership::caller($block, 'toHtml');
         if (($caller['class'] ?? null) === Layout::class && ($caller['function'] ?? null) === '_renderBlock') {
-            $frame = $this->rendering[array_key_last($this->rendering)] ?? null;
+            $frame = $this->rendering[array_key_last($this->rendering) ?? ''] ?? null;
             if (!$frame || $frame['layout'] !== ($caller['object'] ?? null)) {
                 $this->errors['Missing native layout block rendering hook evidence'] = true;
                 return null;

@@ -47,6 +47,8 @@ function verifyCase(entry, evidence, directory, context) {
             cypressVersion: pins.CYPRESS_VERSION, totalTests: 11, totalPassed: 11, totalFailed: 0, totalSkipped: 0, totalPending: 0,
             build: installation.runnerBuild}, 'Incomplete runner regressions or stale source build');
     }
+    const phpImage = pins[entry.php === '8.4' ? 'PHP_IMAGE_84' : 'PHP_IMAGE'];
+    assert.equal(installation.phpVersion, phpImage.match(/^php:([^-]+)-fpm-bookworm/)[1], 'Wrong PHP runtime');
     assert.equal(installation.version, pins[entry.platform === 'mageos' ? 'MAGEOS_VERSION' : 'MAGENTO_VERSION']);
     for (const type of ['php', 'js', 'templates', 'xml']) {
         const percent = summary.metrics[type]?.percent;

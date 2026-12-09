@@ -274,8 +274,10 @@ prove_added_store_is_unmeasured() (
         trap '\''printf "Unexpected raw PHP records:\n" >&2; ls -1 >&2'\'' ERR
         records=(*.json)
         [[ ${#records[@]} == 2 && -s "${records[0]%.json}.pcov" && -s "${records[1]%.json}.pcov" ]]
-        ! compgen -G "*.error" > /dev/null
-        ! compgen -G "*.xml-error" > /dev/null
+        if compgen -G "*.error" > /dev/null || compgen -G "*.xml-error" > /dev/null; then
+            printf "An added-store request failed coverage collection.\n" >&2
+            exit 1
+        fi
         # Magento resolves the code, ID, object and current-store reads to one native read by store code.
         # Only the added-store request records added scopes, with its website.
         php -r '\''$added = array_map(static fn($file) => json_decode(file_get_contents($file), true, flags: JSON_THROW_ON_ERROR)["xml"]["addedScopes"] ?? null, array_slice($argv, 1));

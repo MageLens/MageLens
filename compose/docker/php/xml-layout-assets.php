@@ -133,7 +133,7 @@ final class LayoutAssetsCoverage
         $state = $this->snapshot($structure);
         $previous = $state[$name] ?? null;
         unset($state[$name]);
-        $read = $this->reading[array_key_last($this->reading)] ?? null;
+        $read = $this->reading[array_key_last($this->reading) ?? ''] ?? null;
         $caller = self::caller($structure, 'addAssets');
         $native = $read && $read['structure'] === $structure && isset($read['ids']['asset-reference'])
             && ($caller['class'] ?? null) === Head::class && ($caller['function'] ?? null) === 'processNode';
@@ -263,7 +263,7 @@ final class LayoutAssetsCoverage
     {
         if ($class !== Config::class) return;
         $index = array_key_last($this->generating);
-        $candidate = $this->generating[$index]['properties'] ?? null;
+        $candidate = $index === null ? null : ($this->generating[$index]['properties'] ?? null);
         $caller = self::caller($config, $function);
         $remote = $function === 'addRemotePageAsset';
         $name = (string) ($remote ? ($params[3] ?? $params[0]) : ($params[2] ?? $params[0]));
@@ -301,7 +301,7 @@ final class LayoutAssetsCoverage
     private function addedAsset($collection, array $params, $result, ?\Throwable $error, string $class): void
     {
         if ($error || $class !== GroupedCollection::class) return;
-        $candidate = $this->adding[array_key_last($this->adding)] ?? null;
+        $candidate = $this->adding[array_key_last($this->adding) ?? ''] ?? null;
         $caller = self::caller($collection, 'add');
         if (!$candidate || $candidate['name'] !== (string) $params[0] || ($caller['class'] ?? null) !== Config::class
             || !in_array($caller['function'] ?? null, ['addPageAsset', 'addRemotePageAsset'], true)) return;

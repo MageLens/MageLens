@@ -7,6 +7,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/php-layout-compatibility.php';
+
 // FPM is configured at image build time. CLI collection is enabled only for
 // the specific Magento process started by the test command executor.
 $commandId = $tool = $attempt = null;

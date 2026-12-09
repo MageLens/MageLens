@@ -84,7 +84,7 @@ final class CronRuntime
     private function endConfig($subject, array $args, $result, ?\Throwable $error, string $class): void
     {
         $index = array_key_last($this->constructors);
-        if (($this->constructors[$index]['data'] ?? null) !== $subject || $class !== CronData::class) return;
+        if ($index === null || $class !== CronData::class || $this->constructors[$index]['data'] !== $subject) return;
         $frame = array_pop($this->constructors);
         unset($frame['data'], $frame['reader']);
         $frame['fresh'] = $frame['fresh'] && $frame['merges'] === 2;
@@ -94,8 +94,8 @@ final class CronRuntime
     private function beginRead($subject, array $args, string $class): void
     {
         $index = array_key_last($this->constructors);
-        if ($class !== Filesystem::class || !self::native($subject, CronReader::class)
-            || ($this->constructors[$index]['reader'] ?? null) !== $subject) return;
+        if ($index === null || $class !== Filesystem::class || !self::native($subject, CronReader::class)
+            || $this->constructors[$index]['reader'] !== $subject) return;
         $this->constructors[$index]['sawRead'] = true;
         $sources = $args[0] ?? null;
         $proof = [];
@@ -117,14 +117,14 @@ final class CronRuntime
     private function providerBytes($subject, array $args, $result, ?\Throwable $error, string $class): void
     {
         $index = array_key_last($this->reads);
-        if ($class !== FileIterator::class || !$subject || ($this->reads[$index]['files'] ?? null) !== $subject) return;
+        if ($index === null || $class !== FileIterator::class || !$subject || $this->reads[$index]['files'] !== $subject) return;
         $this->reads[$index]['hash'] = !$error && is_string($result) ? hash('sha256', $result) : null;
     }
 
     private function providerKey($subject, array $args, $result, ?\Throwable $error, string $class): void
     {
         $index = array_key_last($this->reads);
-        if ($class !== FileIterator::class || !$subject || ($this->reads[$index]['files'] ?? null) !== $subject
+        if ($index === null || $class !== FileIterator::class || !$subject || $this->reads[$index]['files'] !== $subject
             || !isset($this->reads[$index]['hash']) || $error || !is_string($result)) return;
         $this->reads[$index]['hashes'][$result] = $this->reads[$index]['hash'];
         unset($this->reads[$index]['hash']);
@@ -141,7 +141,7 @@ final class CronRuntime
     {
         if ($class !== ConfigData::class || !self::native($subject, CronData::class) || !is_array($args[0] ?? null)) return;
         $index = array_key_last($this->constructors);
-        if (($this->constructors[$index]['data'] ?? null) === $subject) {
+        if ($index !== null && $this->constructors[$index]['data'] === $subject) {
             $frame = &$this->constructors[$index];
             if ($frame['merges']++ === 0) {
                 $frame['fresh'] = isset($frame['source']) && CronFamily::fingerprint($args[0]) === $frame['source'];
@@ -209,7 +209,7 @@ final class CronRuntime
     private function createdSchedule($subject, array $args, $result, ?\Throwable $error, string $class): void
     {
         $index = array_key_last($this->saving);
-        if (!$error && $class === Observer::class && ($this->saving[$index]['owner'] ?? null) === $subject
+        if ($index !== null && !$error && $class === Observer::class && $this->saving[$index]['owner'] === $subject
             && ($this->saving[$index]['code'] ?? null) === self::identifier($args[0] ?? null) && self::native($result, Schedule::class)) {
             $this->saving[$index]['schedule'] = $result;
         }
@@ -259,8 +259,8 @@ final class CronRuntime
     private function directSelection($subject, array $args, $result, ?\Throwable $error, string $class): void
     {
         $index = array_key_last($this->direct);
-        if ($error || $class !== AbstractCronCommand::class || !is_array($result) || count($result) !== 3
-            || ($this->direct[$index]['owner'] ?? null) !== $subject) return;
+        if ($index === null || $error || $class !== AbstractCronCommand::class || !is_array($result) || count($result) !== 3
+            || $this->direct[$index]['owner'] !== $subject) return;
         [$code, $binding, $receiver] = $result;
         $code = self::identifier($code);
         if ($code === null || !is_array($binding)) return;

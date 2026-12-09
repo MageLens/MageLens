@@ -24,6 +24,9 @@ on:
       runner:
         required: true
         type: string
+      php:
+        required: true
+        type: string
       sha:
         required: true
         type: string
@@ -32,7 +35,7 @@ permissions:
   actions: read
 jobs:
   case:
-    name: ${{ inputs.os }} / ${{ inputs.platform }} / ${{ inputs.theme }} / ${{ inputs.runner }}
+    name: ${{ inputs.os }} / ${{ inputs.platform }} / ${{ inputs.theme }} / ${{ inputs.runner }} / PHP ${{ inputs.php }}
     runs-on: ${{ inputs.os }}
     timeout-minutes: ${{ inputs.os == 'windows-latest' && 180 || 150 }}
     defaults:
@@ -45,6 +48,7 @@ jobs:
       MAGELENS_E2E_PLATFORM: ${{ inputs.platform }}
       MAGELENS_E2E_THEME: ${{ inputs.theme }}
       MAGELENS_E2E_RUNNER: ${{ inputs.runner }}
+      MAGELENS_E2E_PHP: ${{ inputs.php }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

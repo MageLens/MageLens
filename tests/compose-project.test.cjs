@@ -90,6 +90,19 @@ test('legacy installations with an unnamed .env retain their Compose directory n
     assert.match(f.read('.env'), new RegExp(`^COMPOSE_PROJECT_NAME=${expected}$`, 'm'));
 });
 
+test('reinstall records the installed PHP series of a legacy profile unless PHP is selected explicitly', t => {
+    for (const [installArgs, expected] of [[[], '8.5'], [['--php', '8.4'], '8.4']]) {
+        const f = workspace(t, 'COMPOSE_PROJECT_NAME=client-shop\n');
+        f.write('.runtime/installed', '6\n');
+        f.write('.runtime/install-profile', 'luma cypress magento\n');
+        f.write('.runtime/compose-project-name', 'client-shop\n');
+        f.write('.runtime/php-base.Dockerfile', 'FROM php:8.5.13-fpm-bookworm AS base\n');
+        const result = f.install(installArgs);
+        assert.equal(result.status, 29, result.stderr);
+        assert.equal(f.read('.runtime/install-profile'), `luma cypress magento ${expected}\n`);
+    }
+});
+
 test('literal quoted dotenv names, comments, CRLF and duplicate keys are normalized without executing code', t => {
     const f = workspace(t, 'COMPOSE_PROJECT_NAME=old\r\n COMPOSE_PROJECT_NAME = "client_shop-2"\t# comment\r\nUNRELATED=$(touch should-not-exist)\n');
     assert.equal(f.resolve().stdout, 'client_shop-2');

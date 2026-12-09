@@ -156,10 +156,10 @@ final class DiUsageManifest
         $items = [];
         foreach ($entry['items'] as $key => $item) $items[$key] = self::runtimeEntry($item, $enabled);
         $shared = $entry['shared']['id'] ?? null;
-        return ['array' => $entry['array'], 'id' => isset($enabled['arguments'][$id]) ? $id : null,
+        return ['array' => $entry['array'], 'id' => $id !== null && isset($enabled['arguments'][$id]) ? $id : null,
             'kind' => $entry['kind'], 'items' => $items,
             'objectType' => $entry['objectType'], 'objectFields' => $entry['objectFields'] ?? [], 'null' => $entry['null'] ?? false,
-            'shared' => $entry['hasShared'] ? (isset($enabled['lifecycles'][$shared]) ? $shared : false) : null];
+            'shared' => $entry['hasShared'] ? ($shared !== null && isset($enabled['lifecycles'][$shared]) ? $shared : false) : null];
     }
 
     public static function rawArguments(Config $config): array
