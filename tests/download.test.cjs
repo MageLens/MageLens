@@ -62,6 +62,9 @@ require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(['sleep
             assert.ok(create.includes(`--repository=https://repo.${platform === 'mageos' ? 'mage-os.org' : 'magento.com'}/`));
             assert.ok(create.includes(`${vendor}/project-community-edition=${version}`));
             assert.equal(calls().filter(args => args[0] === 'create-project').length, 1);
+            const ignore = ['config', 'policy.advisories.ignore-id', '--json', '["PKSA-b567-hr8h-6y87","PKSA-f9j7-4qg7-xnh7"]'];
+            assert.deepEqual(calls().filter(args => args[0] === 'config'), [ignore], 'Only the two predis 2.x advisories are ignored');
+            assert.ok(calls().findIndex(args => args[0] === 'config') < calls().findIndex(args => args[0] === 'install'));
             const install = ['install', '--prefer-dist', '--no-interaction', '--no-progress'];
             assert.deepEqual(calls().filter(args => ['install', 'sleep'].includes(args[0])), statuses.flatMap((_, index) =>
                 index === 0 ? [install] : [['sleep', String(index * 30)], install]));
