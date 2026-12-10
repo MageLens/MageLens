@@ -2,27 +2,39 @@
 # SPDX-License-Identifier: Elastic-2.0
 # License: see LICENSE in the repository root.
 ARG WARDEN_PHP_IMAGE
-FROM ${WARDEN_PHP_IMAGE}
+FROM ${WARDEN_PHP_IMAGE} AS extensions
 USER root
 ARG PCOV_VERSION
 ARG OPENTELEMETRY_VERSION
 ARG OPENTELEMETRY_SHA256
-ARG MAGERUN_VERSION
-ARG MAGERUN_SHA256
 WORKDIR /tmp
 RUN dnf install -y php-devel gcc make autoconf diffutils tar gzip && dnf clean all
 RUN curl -fsSL --retry 3 "https://codeload.github.com/MageLens/PCOV/tar.gz/refs/tags/v${PCOV_VERSION}" -o pcov.tgz \
     && mkdir pcov && tar xzf pcov.tgz -C pcov --strip-components=1 && cd pcov \
     && phpize && ./configure && make -j2 && make install \
     && cp -R tools /opt/pcov-tools && cd .. && rm -rf pcov pcov.tgz \
-    && (php -m | grep -qix pcov || echo 'extension=pcov.so' > /etc/php.d/50-magelens-pcov.ini) \
-    && php -r 'exit(phpversion("pcov") === $argv[1] && function_exists("pcov\\export") ? 0 : 1);' "$PCOV_VERSION"
+    && mkdir -p /opt/warden-extensions && cp "$(php-config --extension-dir)/pcov.so" /opt/warden-extensions/
 RUN curl -fsSL --retry 3 "https://pecl.php.net/get/opentelemetry-${OPENTELEMETRY_VERSION}.tgz" -o otel.tgz \
     && echo "$OPENTELEMETRY_SHA256  otel.tgz" | sha256sum -c - \
     && mkdir otel && tar xzf otel.tgz -C otel --strip-components=1 && cd otel \
     && phpize && ./configure && make -j2 && make install && cd .. && rm -rf otel otel.tgz \
+    && cp "$(php-config --extension-dir)/opentelemetry.so" /opt/warden-extensions/
+
+# Installing php-devel can upgrade PHP RPMs and reset Warden's session-directory
+# permissions. Only carry the compiled modules into the store's original image.
+FROM ${WARDEN_PHP_IMAGE}
+USER root
+ARG PCOV_VERSION
+ARG OPENTELEMETRY_VERSION
+ARG MAGERUN_VERSION
+ARG MAGERUN_SHA256
+COPY --from=extensions /opt/pcov-tools/ /opt/pcov-tools/
+COPY --from=extensions /opt/warden-extensions/ /tmp/warden-extensions/
+RUN ext_dir=$(php -r 'echo ini_get("extension_dir");') \
+    && cp /tmp/warden-extensions/*.so "$ext_dir/" && rm -r /tmp/warden-extensions \
+    && (php -m | grep -qix pcov || echo 'extension=pcov.so' > /etc/php.d/50-magelens-pcov.ini) \
     && (php -m | grep -qix opentelemetry || echo 'extension=opentelemetry.so' > /etc/php.d/51-magelens-otel.ini) \
-    && php -r 'exit(phpversion("opentelemetry") === $argv[1] ? 0 : 1);' "$OPENTELEMETRY_VERSION"
+    && php -r 'exit(phpversion("pcov") === $argv[1] && function_exists("pcov\\export") && phpversion("opentelemetry") === $argv[2] ? 0 : 1);' "$PCOV_VERSION" "$OPENTELEMETRY_VERSION"
 COPY docker/php/composer.json docker/php/composer.lock /opt/report/
 RUN COMPOSER_ALLOW_SUPERUSER=1 composer2 --working-dir=/opt/report install --no-dev --no-interaction --prefer-dist
 COPY docker/php/coverage.ini /etc/php.d/98-magelens.ini
