@@ -116,7 +116,7 @@ The first deployment requires **Settings → Pages → Source → GitHub Actions
 
 The workflow reuses `tests/e2e-isolated.sh` unchanged in its acceptance behavior. `npm run test:e2e` is available for focused local investigation; the full `npm run test:e2e:matrix` belongs in CI unless explicitly requested locally. Magento uses `MAGELENS_COMPOSER_AUTH_FILE` or `MAGELENS_COMPOSER_AUTH_VOLUME`; Mage-OS never copies those credentials.
 
-Use `MAGELENS_E2E_MODE=production bash tests/e2e-isolated.sh` to run the same acceptance suite against a compiled deployment. The harness deploys the disposable installation with `./bin/deploy-production` and exercises `./bin/run-coverage --refresh-assets`.
+Use `MAGELENS_E2E_MODE=production bash tests/e2e-isolated.sh` to run the same acceptance suite against a compiled deployment. The harness installs in Debug mode, stages its fixtures and runs its proofs, then deploys the disposable installation with `./bin/deploy-production`, which selects Fast mode, and exercises `./bin/run-coverage --refresh-assets`. CI runs the eight equivalence cases this way and one focused Debug job, Mage-OS / Luma / Playwright, with the default `developer` mode.
 
 By default, the test installs Luma with Cypress using the versions in `compose/dependencies.yaml`, runs the first-party fixture suites, and verifies PHP, JavaScript, template and XML coverage reports. It also checks that reports belong to the current run, original source files are unchanged, and test data is cleaned up. The installer uses `--container-only` to generate HTTPS inside Docker; it does not edit host DNS or certificate trust.
 

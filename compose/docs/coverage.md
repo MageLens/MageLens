@@ -313,7 +313,7 @@ The schema inventory links each declaration and runtime boundary to the native c
 
 ### Dependency injection
 
-The XML report measures `di.xml` usage during developer and production HTTP requests and CLI tests in supported Magento areas. Run `./bin/deploy-production` to switch the local application to production, run Magento’s compiler and static deployment, and record the DI source and generated metadata fingerprints. Then run `./bin/run-coverage`. Redeploy when the DI sources or compiled metadata change. Use `--refresh-assets` to rebuild production static files from current instrumented sources without recompiling DI.
+The XML report measures `di.xml` usage during developer and production HTTP requests and CLI tests in supported Magento areas. Fast mode installations are deployed to production at installation. Run `./bin/deploy-production` to switch a Debug installation to Fast mode, or to redeploy after code changes: it switches the local application to production, runs Magento’s compiler and static deployment, records the DI source and generated metadata fingerprints and saves Fast mode. Then run `./bin/run-coverage`. Redeploy when the DI sources or compiled metadata change. Use `--refresh-assets` to rebuild production static files from current instrumented sources without recompiling DI.
 
 **Plugin execution** counts registered before, around or after callbacks that Magento reaches. Around callbacks earn credit when they short-circuit, as do enclosing after callbacks that run. The source view links inherited registrations to their unique sources and shows the effective subject, intercepted method, phase, and registration outcomes by area.
 
