@@ -8,6 +8,7 @@ License: see LICENSE in the repository root.
 
 ## 1.11.0 - Unreleased
 
+- Record REST handler entry in production mode, where compiled dependency injection resolves a service with plugins to its generated interceptor; this was reported as displaced.
 - Update Cypress to 16.5.0 for Chromium interception and large-response fixes, browser console and reporter fixes, faster startup and lower memory use, retaining source fixes and all eleven runner regressions.
 - Update Playwright to 1.65.2.
 - Pin the MageLens PCOV extension and coverage tools to 2.1.4, which adds Linux NTS support for PHP 8.6.
