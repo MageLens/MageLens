@@ -36,7 +36,7 @@ owns_lease() { [[ -f "$lease/workspace" && $(cat "$lease/workspace") -ef "$ROOT"
 lock_reservations() {
     # Lock stable directory inodes while publishing or reclaiming the two reservations.
     exec 7< "$ROOT/.runtime" 8< "$MAGELENS_WARDEN_PROJECT"
-    flock -n 7 && flock -n 8 || fail 'Another Warden coverage process is reserving or restoring this workspace or project.'
+    flock "$@" 7 && flock "$@" 8 || fail 'Another Warden coverage process is reserving or restoring this workspace or project.'
 }
 release_reservations() {
     if owns_lease || [[ ${1:-} == --incomplete && -d "$lease" && ! -s "$lease/workspace" ]]; then
@@ -95,15 +95,21 @@ pin_original_images() {
     docker image inspect "$php" "$nginx" >/dev/null || return 1
     printf '{"services":{"php-fpm":{"image":"%s"},"nginx":{"image":"%s"}}}\n' "$php" "$nginx" > "$session/restore.json"
 }
-wait_for_restored_storefront() {
-    local url=$1 status deadline=$((SECONDS + 30))
-    # Container health can pass before Traefik has picked up the new nginx address.
-    while :; do
-        status=$(php_exec curl -ksS --max-time 3 -o /dev/null -w '%{http_code}' -- "$url" 2>/dev/null) || status=000
-        [[ "$status" == 2[0-9][0-9] ]] && return 0
+wait_for_cleanup_database() {
+    local deadline=$((SECONDS + 90)) waiting=0
+    until php_exec timeout --kill-after=2s 5s php -r '
+        require "/var/www/html/app/bootstrap.php";
+        $objects = Magento\Framework\App\Bootstrap::create(BP, $_SERVER)->getObjectManager();
+        $connection = $objects->get(Magento\Framework\App\ResourceConnection::class)->getConnection();
+        exit((int) $connection->fetchOne("SELECT 1") === 1 ? 0 : 1);
+    ' >/dev/null 2>&1; do
         if (( SECONDS >= deadline )); then
-            printf 'The restored Warden storefront did not become ready (HTTP %s).\n' "$status" >&2
+            printf 'The Magento database did not become ready for fixture cleanup.\n' >&2
             return 1
+        fi
+        if (( ! waiting )); then
+            say 'Waiting for the Magento database before fixture cleanup'
+            waiting=1
         fi
         sleep 1
     done
@@ -130,7 +136,10 @@ restore() {
             fi
             if [[ -f coverage/.active-run || -f .runtime/hooks-active ]]; then
                 # Bring back the coverage mounts before invoking collection and fixture cleanup.
-                apply_services php && stop_coverage_collection && cleanup_hooks || return 1
+                apply_services php && stop_coverage_collection || return 1
+            fi
+            if [[ -f .runtime/hooks-active ]]; then
+                wait_for_cleanup_database && cleanup_hooks || return 1
             fi
             touch "$session/coverage-cleaned" || return 1
         fi
@@ -145,7 +154,7 @@ restore() {
         if [[ -s "$session/url" ]]; then url=$(cat "$session/url") || return 1
         else url=$(php_exec php < "$ROOT/docker/warden/preflight.php") || return 1
         fi
-        wait_for_restored_storefront "$url" || return 1
+        php_exec bash -s -- "$url" < "$ROOT/docker/warden/storefront-ready.sh" || return 1
     fi
     ids=$(runner_ids -aq) || return 1
     if [[ -n "$ids" ]]; then
@@ -160,7 +169,7 @@ restore() {
 }
 export DOCKER_COMPOSE_COMMAND=magelens-warden-compose
 mkdir -p .runtime
-lock_reservations
+lock_reservations -n
 if [[ ${1:-} == --restore ]]; then
     [[ -d "$session" && ! -L "$session" && ! -L "$lease" ]] || fail 'No matching session in this workspace.'
     exec 9<>"$session/recovery.lock"
