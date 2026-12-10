@@ -12,11 +12,9 @@ function coverageCollectionFailureSummary(array $files): string
     // Raw failures can contain private paths or exception arguments. Publish
     // only fixed collector reasons, never arbitrary error text.
     $known = [
-        'Cached configuration differs from current provenance; use --refresh-cache',
         'Cached Admin structure differs from current XML provenance; use --refresh-cache',
         'Admin field source metadata was not observed before rendering',
         'Configuration changed during collection',
-        'Cannot attribute configuration read',
         'Cannot attribute Admin field rendering',
         'Cannot attribute Admin field source metadata',
         'Cannot initialize XML runtime hooks',
