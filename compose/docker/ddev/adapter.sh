@@ -40,7 +40,10 @@ ddev_exec() {
     done
     # ddev exec --raw keeps argv but drops stdin, so pass one quoted command string instead.
     # DDEV 1.25 selects raw exec whenever --raw is given, even as --raw=false.
-    ddev_project exec -s "$service" "$(ddev_quote env -- ${options[@]+"${options[@]}"} "$@")"
+    # DDEV has no -T: it allocates a TTY when stdin and stdout are terminals, so stdout goes
+    # through a pipe. Piped stdin is still forwarded.
+    ddev_project exec -s "$service" "$(ddev_quote env -- ${options[@]+"${options[@]}"} "$@")" | cat
+    return "${PIPESTATUS[0]}"
 }
 
 php_exec() { ddev_exec web "$@"; }
