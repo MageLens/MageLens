@@ -152,6 +152,11 @@ grep -Fq 'Warden coverage requires Varnish to be disabled.' "$project/varnish.lo
 [[ $(warden env ps -q php-fpm nginx db) == "$original_containers" && ! -e "$runtime/warden-session" ]]
 echo 'Warden rejected the default Varnish configuration before changing services.'
 
+mkdir -p "$runtime/warden-session" .magelens-coverage.lock
+"${warden_coverage[@]}" --restore
+[[ ! -e "$runtime/warden-session" && ! -e .magelens-coverage.lock ]]
+[[ $(warden env ps -q php-fpm nginx db) == "$original_containers" ]]
+
 touch web/var/magelens-warden-interrupt
 setsid "${warden_coverage[@]}" > "$project/interrupted.log" 2>&1 &
 launcher_pid=$!
@@ -172,6 +177,10 @@ grep -Fq 'Coverage is still running.' "$project/active.log"
 kill -KILL -- "-$launcher_pid"
 wait "$launcher_pid" 2>/dev/null && exit 1
 launcher_pid=
+# Simulate the containers left stopped by a host reboot, without touching other projects.
+mapfile -t stopped_services < <(warden env ps -q php-fpm nginx db opensearch)
+runner_id=$(docker ps -q --filter label=com.docker.compose.project=magelens-warden-e2e --filter label=com.docker.compose.service=runner)
+docker stop "$runner_id" "${stopped_services[@]}"
 docker tag "$nginx_image" "$php_tag"
 docker tag "$php_image" "$nginx_tag"
 "${warden_coverage[@]}" --restore
@@ -184,7 +193,7 @@ for marker in "$runtime/workflow.lock" "$runtime/runner-suite" "$runtime/hooks-a
     "$coverage/.active-run" "$coverage/index.html" web/var/magelens-warden-fixture .magelens-coverage.lock; do
     [[ ! -e "$marker" && ! -L "$marker" ]] || { printf 'Interrupted run left %s behind.\n' "$marker" >&2; exit 1; }
 done
-echo 'Warden cleaned the interrupted run and restored the original images after both tags moved.'
+echo 'Warden cleaned the interrupted run with stopped containers and restored the original images after both tags moved.'
 rm web/var/magelens-warden-interrupt
 "${warden_coverage[@]}"
 snapshot > "$project/after"
