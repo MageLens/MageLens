@@ -23,6 +23,10 @@ if [[ ! -f "$stage/composer.json" ]]; then
         "$package=$version" "$stage" --no-install --no-interaction
 fi
 cd "$stage"
+# Mage-OS 4.0.0 and Magento 2.4.9 require predis/predis ^2.0, and these two advisories cover
+# every 2.x release, so Composer would refuse to install it. Any other advisory still blocks.
+# TODO: remove once Mage-OS and Magento accept predis 3.7.1 or later.
+composer config policy.advisories.ignore-id --json '["PKSA-b567-hr8h-6y87","PKSA-f9j7-4qg7-xnh7"]'
 # Composer caches successful archives even when another HTTP transfer fails.
 # Give rate limits without a Retry-After header time to clear.
 for attempt in 1 2 3; do
