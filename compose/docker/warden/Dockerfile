@@ -10,7 +10,7 @@ ARG OPENTELEMETRY_SHA256
 ARG MAGERUN_VERSION
 ARG MAGERUN_SHA256
 WORKDIR /tmp
-RUN dnf install -y php-devel gcc make autoconf tar gzip && dnf clean all
+RUN dnf install -y php-devel gcc make autoconf diffutils tar gzip && dnf clean all
 RUN curl -fsSL --retry 3 "https://codeload.github.com/MageLens/PCOV/tar.gz/refs/tags/v${PCOV_VERSION}" -o pcov.tgz \
     && mkdir pcov && tar xzf pcov.tgz -C pcov --strip-components=1 && cd pcov \
     && phpize && ./configure && make -j2 && make install \

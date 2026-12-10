@@ -28,4 +28,9 @@ if (!filter_var($url, FILTER_VALIDATE_URL) || parse_url($url, PHP_URL_SCHEME) !=
     || parse_url($url, PHP_URL_QUERY) !== null || parse_url($url, PHP_URL_FRAGMENT) !== null) {
     throw new RuntimeException('Configure an HTTPS storefront base URL.');
 }
+$domain = strtolower((string) getenv('TRAEFIK_DOMAIN'));
+$host = strtolower((string) parse_url($url, PHP_URL_HOST));
+if ($domain === '' || ($host !== $domain && !str_ends_with($host, '.' . $domain))) {
+    throw new RuntimeException('The storefront base URL must belong to this Warden project domain.');
+}
 echo $url, "\n";

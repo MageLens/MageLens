@@ -29,11 +29,30 @@ OPENSEARCH_VERSION=2.19
 WARDEN_RABBITMQ=0
 WARDEN_VARNISH=0
 EOF
-printf 'services:\n  php-debug:\n    profiles: [debug]\n' > .warden/warden-env.yml
+cat > .warden/warden-env.yml <<'YAML'
+services:
+  php-debug:
+    profiles: [debug]
+  php-fpm:
+    volumes:
+      - ./.warden/log.ini:/etc/php.d/97-warden-ci-log.ini:ro
+YAML
+printf 'log_errors=On\nerror_log=/var/www/html/var/log/warden-e2e.log\n' > .warden/log.ini
 printf 'WARDEN_DNSMASQ_ENABLE=0\nWARDEN_PHPMYADMIN_ENABLE=0\n' > "$WARDEN_HOME_DIR/.env"
 cleanup() {
     local rc=$?
     trap - EXIT
+    if (( rc )); then
+        # The store is a public disposable fixture. Only print error summaries.
+        for log in web/var/log/{exception,system,warden-e2e}.log; do
+            if [[ -f "$log" ]]; then
+                grep -E 'CRITICAL|ERROR|Fatal error|Uncaught' "$log" | cut -c1-500 | tail -10 || true
+            fi
+        done
+        for report in web/var/report/*; do
+            [[ ! -f "$report" ]] || php -r '$e=json_decode(file_get_contents($argv[1]),true); if (isset($e[0])) echo substr($e[0],0,500),PHP_EOL;' "$report"
+        done
+    fi
     warden env down --volumes || rc=1
     warden svc down --volumes || rc=1
     exit "$rc"
@@ -68,8 +87,12 @@ run_php php bin/magento config:set design/theme/theme_id "$(run_php php -r '
     $theme=$om->get(Magento\Theme\Model\ResourceModel\Theme\CollectionFactory::class)->create()->getThemeByFullPath("frontend/Magento/luma");
     if (!$theme->getId()) exit(1);
     echo $theme->getId();')"
+run_php php bin/magento indexer:reindex
 run_php php bin/magento cache:clean
-check_store() { run_php curl -kfSs "${url}todo/" > "$project/page.html" && grep -Fq 'Tasks for today' "$project/page.html"; }
+check_store() {
+    run_php curl -kfSs "$url" > /dev/null || return 1
+    run_php curl -kfSs "${url}todo/" > "$project/page.html" && grep -Fq 'Tasks for today' "$project/page.html"
+}
 snapshot() {
     for s in php-fpm nginx; do docker inspect --format '{{.Image}}' "$(warden env ps -q "$s")"; done
     warden env ps -q db
