@@ -5,8 +5,9 @@
 
 source "$(dirname "$0")/common"
 source "$ROOT/bin/coverage-cleanup"
-if [[ ${MAGELENS_WARDEN_ACTIVE:-} == 1 ]]; then
-    source "$ROOT/docker/warden/adapter.sh"
+if [[ -n ${MAGELENS_STORE_ADAPTER:-} ]]; then
+    [[ $MAGELENS_STORE_ADAPTER == warden || $MAGELENS_STORE_ADAPTER == ddev ]] || fail "Unknown store adapter: $MAGELENS_STORE_ADAPTER"
+    source "$ROOT/docker/$MAGELENS_STORE_ADAPTER/adapter.sh"
     export MAGELENS_RUNNER=playwright
 else
     source "$ROOT/bin/environment"
@@ -58,13 +59,13 @@ done
 (( measure )) && report_options+=(--measure)
 [[ "$runner" == "${MAGELENS_RUNNER:-cypress}" ]] || fail 'This runner is not installed. Rerun ./install.sh with the required runner selection.'
 preflight
-if [[ ${MAGELENS_WARDEN_ACTIVE:-} != 1 ]]; then
+if [[ -z ${MAGELENS_STORE_ADAPTER:-} ]]; then
     [[ -f .runtime/installed ]] || fail 'Run ./install.sh first.'
     installed_runtime=$(cat .runtime/installed)
     [[ "$installed_runtime" == 6 ]] \
         || fail 'Rerun ./install.sh with your saved platform, theme and runner flags to install the current browser runner and PHP coverage hooks.'
 fi
-if [[ ${MAGELENS_WARDEN_ACTIVE:-} == 1 ]]; then
+if [[ ${MAGELENS_STORE_ADAPTER:-} == warden ]]; then
     [[ .runtime/workflow.lock -ef .runtime/warden-session/workflow ]] || fail 'Start Warden coverage through bin/warden-coverage.'
 else
     lock_workflow
@@ -88,13 +89,13 @@ fi
 if (( demo_selected )); then
     demo_variant=Cypress
     [[ "$runner" != playwright ]] || demo_variant=Playwright
-    [[ -f "${MAGELENS_WARDEN_SOURCE:-src}/app/code/Magefan/Blog/Test/$demo_variant/fixtures.cjs" ]] ||
+    [[ -f "${MAGELENS_STORE_SOURCE:-src}/app/code/Magefan/Blog/Test/$demo_variant/fixtures.cjs" ]] ||
         fail 'Rerun ./install.sh --demo with your saved platform, theme and runner flags to upgrade the demo fixtures.'
     [[ -s .runtime/demo-fixtures.json ]] ||
         fail 'Prepare the sample data using docs/coverage.md before running demo coverage.'
 fi
 report_link=src/pub/media/coverage
-[[ ${MAGELENS_WARDEN_ACTIVE:-} != 1 ]] || report_link=''
+[[ -z ${MAGELENS_STORE_ADAPTER:-} ]] || report_link=''
 report_target=../../../coverage/.site
 if [[ -L "$report_link" ]]; then
     case "$(readlink "$report_link")" in
@@ -210,7 +211,7 @@ cleanup() {
     if (( result == 0 && report_ready )); then
         publish_report || { printf 'Cannot publish the coverage report through pub/media. Local reports remain in coverage/.\n' >&2; result=1; }
     fi
-    if [[ ${MAGELENS_WARDEN_ACTIVE:-} != 1 ]]; then
+    if [[ ${MAGELENS_STORE_ADAPTER:-} != warden ]]; then
         rmdir "$ROOT/.runtime/workflow.lock" || result=1
     fi
     local published=0

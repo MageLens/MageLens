@@ -4,8 +4,9 @@
 # License: see LICENSE in the repository root.
 
 source "$(dirname "$0")/common"
-if [[ ${MAGELENS_WARDEN_ACTIVE:-} == 1 ]]; then
-    source "$ROOT/docker/warden/adapter.sh"
+if [[ -n ${MAGELENS_STORE_ADAPTER:-} ]]; then
+    [[ $MAGELENS_STORE_ADAPTER == warden || $MAGELENS_STORE_ADAPTER == ddev ]] || fail "Unknown store adapter: $MAGELENS_STORE_ADAPTER"
+    source "$ROOT/docker/$MAGELENS_STORE_ADAPTER/adapter.sh"
     export MAGELENS_RUNNER=playwright
 else
     source "$ROOT/bin/environment"
@@ -23,7 +24,7 @@ exec 4>"$relay/responses" 3<"$relay/requests"
 # The runner prefixes the tool so the host can prepare MageRun without parsing JSON.
 execute_request() {
     local tool=$1 request=$2
-    if [[ "$tool" == magerun && ${MAGELENS_WARDEN_ACTIVE:-} != 1 ]]; then
+    if [[ "$tool" == magerun && -z ${MAGELENS_STORE_ADAPTER:-} ]]; then
         if [[ ! -x bin/n98-magerun2 ]] || ! grep -Fq 'MAGELENS_MAGERUN_PREPARE' bin/n98-magerun2; then
             printf '%s\n' '{"code":125,"stdout":"","stderr":"Rerun ./install.sh with your saved selections to update ./bin/n98-magerun2."}'
             return

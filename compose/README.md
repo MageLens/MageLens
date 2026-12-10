@@ -331,3 +331,15 @@ From a dedicated MageLens checkout, select the absolute root containing the stor
 ```
 
 The command temporarily recreates the selected PHP-FPM and nginx services. It builds a local coverage image from the running Warden PHP image, starts the shared browser runner, and restores the services from their original image IDs when the run finishes. Open `coverage/index.html` in the MageLens workspace. If the host or process was killed during coverage, use the same checkout and project path with `--restore` to stop collection, clean up fixtures and restore the services.
+
+### Coverage on an existing DDEV store
+
+From a dedicated MageLens checkout, select the absolute root of the DDEV project (the directory containing `.ddev/config.yaml`). The current integration targets DDEV 1.25.6, PHP 8.4, Luma and Playwright. Start the project first and prepare the store as for Warden: developer mode, full-page and block HTML caching disabled, and static signing, JS bundling, and HTML, CSS and JS minification and merging disabled. Run as the same user as DDEV, which maps your host user into the web container. Place a Playwright spec in your module’s `Test/Playwright/` directory or in the MageLens workspace’s `playwright/e2e/` directory.
+
+```bash
+./bin/ddev-coverage /absolute/path/to/ddev-project
+```
+
+For the duration of the run the command adds `.ddev/docker-compose.magelens.yaml`, `.ddev/config.magelens.local.yaml` and `.ddev/web-build/Dockerfile.magelens` (with `.ddev/web-build/magelens/`) and restarts the project twice: once to start the browser runner, once to build a web image with the coverage extensions and mount the prepared copies. Afterwards it removes these files, restarts the project and checks that the web container is back on its original image and the storefront answers. Open `coverage/index.html` in the MageLens workspace. If the host or process was killed during coverage, use the same checkout and project path with `--restore`.
+
+Instrumented copies are mounted over the store's files and never written into them. Mutagen would sync them back to the host, so a project that uses Mutagen has its sync session and volume reset with `ddev mutagen reset` before the run, and runs without Mutagen until the restore, which syncs again from the host.

@@ -199,10 +199,41 @@ jobs:
             WARDEN_HOME_DIR="$fixture/home" WARDEN_COMPOSER_DIR="$fixture/composer" \
             bash "$fixture/tests/warden/e2e.sh"
 
+  ddev:
+    if: github.event.label.name == 'run-ci' || github.event.label.name == 'run-ddev-e2e'
+    name: DDEV · Mage-OS · Luma · Playwright
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install DDEV 1.25.6
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive=ddev_linux-amd64.v1.25.6.tar.gz
+          curl -fsSL --retry 3 "https://github.com/ddev/ddev/releases/download/v1.25.6/$archive" -o "$RUNNER_TEMP/$archive"
+          echo "6bb2e9f136f34d13c1a2b3d96d2e52e9cadc76c10e6962ec5f65ec9db4570f4f  $RUNNER_TEMP/$archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/ddev-cli"
+          tar xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/ddev-cli"
+          echo "$RUNNER_TEMP/ddev-cli" >> "$GITHUB_PATH"
+      - name: Run coverage on an existing DDEV store
+        shell: bash
+        env:
+          DDEV_NO_INSTRUMENTATION: 'true'
+          # ddev add-on get reads the add-on release through the GitHub API.
+          DDEV_GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sudo sysctl -w vm.max_map_count=262144
+          ddev config global --instrumentation-opt-in=false
+          DDEV_E2E_DIR=$(mktemp -d) bash tests/ddev/e2e.sh
+
   gate:
     name: Required CI gate
     if: always() && github.event.label.name == 'run-ci'
-    needs: [static, integration, copyright, e2e, magento, images, warden]
+    needs: [static, integration, copyright, e2e, magento, images, warden, ddev]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
