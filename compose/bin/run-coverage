@@ -48,7 +48,7 @@ Run the selected browser suite and shared CLI tests, then create fresh coverage 
   --runner=cypress|playwright Assert the installed runner (defaults to saved selection)
   --help            Show this help
 
-Source edits and theme selections are picked up automatically. Options can be combined.
+In Debug mode source edits and theme selections are picked up automatically. In Fast mode run ./bin/deploy-production after code changes. Options can be combined.
 HELP
             exit 0 ;;
         *) fail "Unknown option: $option. Use --help for available refresh options." ;;

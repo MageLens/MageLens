@@ -33,6 +33,9 @@ function verifyCase(entry, evidence, directory, context) {
     const installation = read(path.join(directory, 'installation.json'));
     assert.ok(run.id);
     assert.equal(run.runner, entry.runner);
+    // Equivalence compares Fast mode reports only; the Debug job is qualified by its own result.
+    assert.equal(evidence.mode, 'production', 'The case did not run in Fast mode');
+    assert.deepEqual(run.mode, {magelens: 'fast', magento: 'production'}, 'The report was not collected in Fast mode');
     assert.equal(results.run, run.id);
     assert.equal(summary.run, run.id);
     for (const key of ['platform', 'theme', 'runner']) assert.equal(installation[key], entry[key]);

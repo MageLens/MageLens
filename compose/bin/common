@@ -61,6 +61,7 @@ legacy_php_series() {
     printf '%s\n' 8.4
 }
 
+unset MAGELENS_MODE
 if [[ -f .runtime/install-profile ]]; then
     read -r MAGELENS_THEME MAGELENS_RUNNER MAGELENS_PLATFORM saved_php saved_mode extra < .runtime/install-profile
     # Profiles created before the Fast/Debug selection were installed in developer mode.

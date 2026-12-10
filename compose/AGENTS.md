@@ -42,7 +42,7 @@ Run commands from the installed project root. Docker with Compose 2.24.4+, Git, 
 Combine options as needed. For Mage-OS with Hyvä CSP and Playwright:
 
 ```bash
-./install.sh --mageos --hyva --playwright --demo
+./install.sh --mageos --hyva --playwright --demo --debug
 ```
 
 Follow [Prepare browser fixtures](docs/coverage.md#prepare-browser-fixtures) to run the Playwright sample suite’s seeder before collecting coverage.

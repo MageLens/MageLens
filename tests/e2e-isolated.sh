@@ -24,6 +24,9 @@ fi
 select_php "${MAGELENS_E2E_PHP:-8.5}"
 # Fixtures and proofs run in developer mode; production cases deploy before coverage, which selects Fast mode.
 install_options=(--debug)
+# Cypress regressions use the Runner UI setting of the mode under test.
+cypress_ui=true
+[[ "$mode" != production ]] || cypress_ui=false
 [[ -z "${MAGELENS_E2E_PHP:-}" ]] || install_options+=(--php "$MAGELENS_E2E_PHP")
 [[ "${MAGELENS_BUILD_FROM_SOURCE:-0}" != 1 ]] || install_options+=(--build-from-source)
 [[ "$platform" != mageos ]] || install_options+=(--mageos)
@@ -197,7 +200,7 @@ fi
     actual_php=$(./bin/application-compose exec -T phpfpm php -r 'echo PHP_VERSION;')
     ./bin/runner node tests/verify-installation.cjs "$theme" "$runner" "$platform" "$MAGELENS_PHP_SERIES" "$actual_php"
     ./bin/runner env MAGELENS_REPORT_CHROME=chrome node --test tests/combined-report.test.cjs
-    ./bin/runner node tests/failure-snapshot-regressions.cjs "$runner"
+    ./bin/runner env MAGELENS_CYPRESS_RUNNER_UI="$cypress_ui" node tests/failure-snapshot-regressions.cjs "$runner"
     if [[ "$focus" == default-coverage ]]; then
         ./bin/n98-magerun2 --skip-core-commands --version | grep -F "$MAGERUN_VERSION"
         mkdir -p coverage
@@ -299,8 +302,8 @@ fi
         esac
     done
     if [[ "$runner" == cypress ]]; then
-        ./bin/runner node tests/cypress-runtime.cjs
-        ./bin/runner node tests/cypress-regressions.cjs
+        ./bin/runner env MAGELENS_CYPRESS_RUNNER_UI="$cypress_ui" node tests/cypress-runtime.cjs
+        ./bin/runner env MAGELENS_CYPRESS_RUNNER_UI="$cypress_ui" node tests/cypress-regressions.cjs
     fi
     cp .runtime/e2e-installation.json coverage/installation.json
     mkdir -p "$artifacts/$runner"

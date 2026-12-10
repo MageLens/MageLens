@@ -19,14 +19,14 @@ host_workspace=$(wsl.exe --distribution Ubuntu-24.04 --exec wslpath -u "$(pwd -W
 result=0
 wsl.exe --distribution Ubuntu-24.04 --user magelens --exec env \
     MAGELENS_BUILD_FROM_SOURCE="${MAGELENS_BUILD_FROM_SOURCE:-0}" \
-    CI_SHA="$CI_SHA" CI_CASE="$CI_CASE" CI_STEPS="${CI_STEPS:-}" \
+    CI_SHA="$CI_SHA" CI_CASE="$CI_CASE" CI_MODE="${CI_MODE:-}" CI_STEPS="${CI_STEPS:-}" \
     RUNNER_OS=Windows CI_HOST_RUNTIME=WSL2 RUNNER_TEMP=/tmp/magelens-ci MAGELENS_TEST_TMPDIR=/home/magelens/e2e-tmp \
     ImageOS="$ImageOS" ImageVersion="$ImageVersion" \
     GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" \
     GITHUB_ACTIONS="${GITHUB_ACTIONS:-}" GITHUB_EVENT_NAME="${GITHUB_EVENT_NAME:-}" \
     GITHUB_STEP_SUMMARY="$summary" MAGELENS_CI_HOST_PATH="$host_workspace" \
     MAGELENS_E2E_PLATFORM="$MAGELENS_E2E_PLATFORM" MAGELENS_E2E_THEME="$MAGELENS_E2E_THEME" MAGELENS_E2E_RUNNER="$MAGELENS_E2E_RUNNER" \
-    MAGELENS_E2E_PHP="${MAGELENS_E2E_PHP:-}" \
+    MAGELENS_E2E_PHP="${MAGELENS_E2E_PHP:-}" MAGELENS_E2E_MODE="${MAGELENS_E2E_MODE:-}" \
     MAGELENS_E2E_RESULT_FILE=/tmp/magelens-ci/magelens-result \
     MAGELENS_E2E_RESOURCE_FILE=/tmp/magelens-ci/magelens-resource \
     bash -c 'mkdir -p "$MAGELENS_TEST_TMPDIR"; cd /home/magelens/project; exec "$@"' bash "$@" || result=$?
