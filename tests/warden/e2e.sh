@@ -42,6 +42,7 @@ printf 'WARDEN_DNSMASQ_ENABLE=0\nWARDEN_PHPMYADMIN_ENABLE=0\n' > "$WARDEN_HOME_D
 cleanup() {
     local rc=$?
     trap - EXIT
+    cd "$project" || exit 1
     if (( rc )); then
         # The store is a public disposable fixture. Only print error summaries.
         for log in web/var/log/{exception,system,warden-e2e}.log; do

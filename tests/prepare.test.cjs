@@ -64,7 +64,7 @@ test('prepared Hyvä property bindings work before attaching the coverage observ
 });
 
 test('repeated runs reuse browser files while resetting all execution artifacts', t => {
-    const {base} = fixture(t);
+    const {base, write} = fixture(t);
     prepare({runtimeOnly: true, themeRoots: []});
     const script = `.runtime/${base}/view/frontend/web/js/example.js`;
     const template = `.runtime/${base}/view/frontend/web/template/example.html`;
@@ -72,9 +72,13 @@ test('repeated runs reuse browser files while resetting all execution artifacts'
     prepare({themeRoots: []});
     const first = read('coverage/run.json');
     fs.writeFileSync('coverage/old-record.json', '{}');
+    write('.nyc_output/playwright-old.json', '{}');
+    const javascriptOutput = fs.statSync('.nyc_output', {bigint: true}).ino;
     prepare({themeRoots: []});
     assert.notEqual(read('coverage/run.json').id, first.id);
     assert.equal(fs.existsSync('coverage/old-record.json'), false);
+    assert.deepEqual(fs.readdirSync('.nyc_output'), []);
+    assert.equal(fs.statSync('.nyc_output', {bigint: true}).ino, javascriptOutput, 'Keep the Warden bind mount');
     assert.equal(fs.existsSync('coverage/.active-run'), false, 'Activation waits for collector preparation');
     assert.deepEqual([script, template].map(file => fs.statSync(file, {bigint: true}).mtimeNs), mtimes);
     const baseline = read('.runtime/js-baseline.json');

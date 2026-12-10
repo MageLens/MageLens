@@ -29,6 +29,21 @@ service_id() {
 label() { docker inspect --format "{{index .Config.Labels \"$2\"}}" "$1"; }
 image_id() { docker inspect --format '{{.Image}}' "$1"; }
 apply_services() { MAGELENS_WARDEN_APPLY=$1 warden_env config --services; }
+wait_for_restored_storefront() {
+    local url=$1 status deadline=$((SECONDS + 30))
+    # Container health can pass before Traefik has picked up the new nginx address.
+    while :; do
+        status=$(php_exec curl -ksS --max-time 3 -o /dev/null -w '%{http_code}' -- "$url" 2>/dev/null) || status=000
+        case "$status" in
+            [234][0-9][0-9]) return 0 ;;
+            000|502|503|504)
+                if (( SECONDS < deadline )); then sleep 1; continue; fi
+                ;;
+        esac
+        printf 'The restored Warden storefront did not become ready (HTTP %s).\n' "$status" >&2
+        return 1
+    done
+}
 restore() {
     local id
     [[ -f "$lease/workspace" && $(cat "$lease/workspace") -ef "$ROOT" ]] || return 1
@@ -39,6 +54,9 @@ restore() {
             id=$(service_id "$service") || return 1
             [[ $(image_id "$id") == "$(cat "$session/$service.image")" ]] || return 1
         done
+        if [[ -s "$session/url" ]]; then
+            wait_for_restored_storefront "$(cat "$session/url")" || return 1
+        fi
     fi
     local ids
     ids=$(docker ps -aq --filter "label=com.docker.compose.project=$MAGELENS_WARDEN_NAME" \
@@ -84,6 +102,7 @@ if ! mkdir "$lease"; then rmdir "$session"; fail 'Another session owns the selec
 printf '%s\n' "$ROOT" > "$lease/workspace"
 printf '%s\n' "$MAGELENS_WARDEN_PROJECT" > "$session/project"
 printf '%s\n' "$MAGELENS_WARDEN_NAME" > "$session/name"
+printf '%s\n' "$url" > "$session/url"
 printf '%s\n' "$$" > "$session/pid"
 image_id "$php_id" > "$session/php-fpm.image"
 image_id "$web_id" > "$session/nginx.image"
@@ -98,7 +117,8 @@ finish() {
 trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-mkdir -p .runtime/pcov coverage
+[[ ! -L .nyc_output ]] || fail 'The Warden JavaScript coverage directory .nyc_output must not be a symlink.'
+mkdir -p .runtime/pcov coverage .nyc_output
 mkdir -p "$session/assets/pub/static" "$session/assets/var/view_preprocessed"
 # Magento keeps its static deployment version and web server controls beside
 # generated assets. Preserve those inputs while regenerating the assets locally.

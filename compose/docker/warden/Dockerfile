@@ -8,7 +8,10 @@ ARG PCOV_VERSION
 ARG OPENTELEMETRY_VERSION
 ARG OPENTELEMETRY_SHA256
 WORKDIR /tmp
-RUN dnf install -y php-devel gcc make autoconf diffutils tar gzip && dnf clean all
+# PCOV writes the exact PHP patch version from its build headers into every record.
+RUN php_rpm=$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}' php-cli) \
+    && dnf install -y "php-devel-$php_rpm" gcc make autoconf diffutils tar gzip \
+    && dnf clean all
 RUN curl -fsSL --retry 3 "https://codeload.github.com/MageLens/PCOV/tar.gz/refs/tags/v${PCOV_VERSION}" -o pcov.tgz \
     && mkdir pcov && tar xzf pcov.tgz -C pcov --strip-components=1 && cd pcov \
     && phpize && ./configure && make -j2 && make install \
@@ -35,10 +38,25 @@ RUN ext_dir=$(php -r 'echo ini_get("extension_dir");') \
     && (php -m | grep -qix pcov || echo 'extension=pcov.so' > /etc/php.d/50-magelens-pcov.ini) \
     && (php -m | grep -qix opentelemetry || echo 'extension=opentelemetry.so' > /etc/php.d/51-magelens-otel.ini) \
     && php -r 'exit(phpversion("pcov") === $argv[1] && function_exists("pcov\\export") && phpversion("opentelemetry") === $argv[2] ? 0 : 1);' "$PCOV_VERSION" "$OPENTELEMETRY_VERSION"
-COPY docker/php/composer.json docker/php/composer.lock /opt/report/
+RUN probe=$(mktemp -d) \
+    && printf '<?php return 1;\n' > "$probe/source.php" \
+    && php -d pcov.enabled=1 -d "pcov.directory=$probe" -r ' \
+        require "/opt/pcov-tools/pcov_record_loader.php"; \
+        $source = "$argv[1]/source.php"; \
+        $record = "$argv[1]/probe.pcov"; \
+        pcov\start(); \
+        require $source; \
+        pcov\stop(); \
+        if (pcov\export($record, null, str_repeat("0", 64)) === false \
+            || (pcov_record_load($record)["records"][$source][1] ?? 0) !== 1) { \
+            throw new RuntimeException("PCOV could not round-trip an executed line on Warden PHP " . PHP_VERSION); \
+        }' "$probe" \
+    && rm -r "$probe"
+RUN install -d -m 0755 /opt/application /opt/report
+COPY --chmod=0644 docker/php/composer.json docker/php/composer.lock /opt/report/
 RUN COMPOSER_ALLOW_SUPERUSER=1 composer2 --working-dir=/opt/report install --no-dev --no-interaction --prefer-dist
-COPY docker/php/coverage.ini /etc/php.d/98-magelens.ini
-COPY docker/php/collect.php docker/php/php-layout-compatibility.php docker/php/collection.php /opt/application/
+COPY --chmod=0644 docker/php/coverage.ini /etc/php.d/98-magelens.ini
+COPY --chmod=0644 docker/php/collect.php docker/php/php-layout-compatibility.php docker/php/collection.php /opt/application/
 RUN printf '\n[www]\nphp_admin_value[auto_prepend_file] = /opt/application/collect.php\npm = static\npm.max_children = 1\n' > /etc/php-fpm.d/zz-magelens.conf \
     && curl -fsSL --retry 3 "https://files.magerun.net/n98-magerun2-$MAGERUN_VERSION.phar" -o /opt/application/magerun.phar \
     && echo "$MAGERUN_SHA256  /opt/application/magerun.phar" | sha256sum -c -
@@ -46,3 +64,6 @@ WORKDIR /var/www/html
 ENV MAGELENS_MAGERUN_PHAR=/opt/application/magerun.phar
 ARG WARDEN_RUNTIME_USER
 USER ${WARDEN_RUNTIME_USER}
+RUN test -r /opt/application/collect.php && test -r /opt/application/php-layout-compatibility.php \
+    && test -r /opt/application/collection.php && test -r /etc/php.d/98-magelens.ini \
+    && php -r 'require "/opt/report/vendor/autoload.php"; require "/opt/pcov-tools/pcov_record_loader.php";'

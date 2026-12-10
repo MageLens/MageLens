@@ -15,4 +15,6 @@ assert.ok(executed > 0);
 const hits = read('coverage/php/merged-lines.json');
 assert.equal(hits[prefix + controller][executed], 1, 'Expected a hit on the storefront controller line');
 assert.ok(read('coverage/php/coverage-summary.json').undiscovered.includes(prefix + 'Model/Unvisited.php'));
+const javascript = read('coverage/js/coverage-summary.json')['/workspace/src/app/code/Vitalii/TodoList/view/frontend/web/js/list.js'];
+assert.ok(javascript?.statements.covered > 0, 'Expected executed statements in the storefront script');
 assert.ok(fs.statSync('coverage/index.html').size > 0);

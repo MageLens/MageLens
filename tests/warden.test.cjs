@@ -27,6 +27,14 @@ test('PHP and nginx share disposable source and static files, and the runner rea
         assert.equal(byTarget['/var/www/html/pub/static'].source, workspace + '/.runtime/warden-session/assets/pub/static');
     }
     assert.equal(services.runner.volumes.find(v => v.target === '/workspace/src').read_only, true);
+    assert.deepEqual(services.runner.volumes.find(v => v.target === '/workspace/assets'), {
+        type: 'bind', source: workspace + '/assets', target: '/workspace/assets',
+        read_only: true, bind: {create_host_path: false}
+    });
+    assert.deepEqual(services.runner.volumes.find(v => v.target === '/workspace/.nyc_output'), {
+        type: 'bind', source: workspace + '/.nyc_output', target: '/workspace/.nyc_output',
+        read_only: false, bind: {create_host_path: false}
+    });
     assert.deepEqual(services.runner.extra_hosts, {'app.shop.test': '172.20.0.5'});
 });
 
