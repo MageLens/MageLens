@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Copyright (c)  MageLens
+# SPDX-License-Identifier: Elastic-2.0
+# License: see LICENSE in the repository root.
+
+# Sourced in the dedicated Warden workspace while its lock is held.
+runner_node() {
+    docker run --rm --user "$LOCAL_UID:$LOCAL_GID" -v "$ROOT:/workspace:ro" -w /workspace \
+        --env WARDEN_PREPARED --entrypoint node "$PLAYWRIGHT_RUNNER_IMAGE" "$@"
+}
+runner_fingerprint=$(runner_node bin/image-inputs.cjs inputs runner-playwright)
+runner_image="magelens-warden-runner:$runner_fingerprint"
+if ! docker image inspect "$runner_image" >/dev/null 2>&1; then
+    architecture=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')
+    published=$(runner_node -e '
+        require("./bin/image-inputs.cjs").resolve(process.cwd(), {MAGELENS_IMAGE_PLATFORM: process.argv[1],
+            MAGELENS_RUNNER: "playwright", MAGELENS_PHP_SERIES: "8.4"})
+            .then(images => console.log(images["runner-playwright"]?.image || "")).catch(e => {console.error(e.message); process.exitCode = 1;})' "$architecture")
+    if [[ -n "$published" ]]; then
+        docker pull "$published"
+        docker tag "$published" "$runner_image"
+    else
+        "$ROOT/bin/build-browser-image" playwright "$runner_image"
+    fi
+fi
+[[ "$(docker image inspect --format '{{index .Config.Labels "org.magelens.inputs"}}' "$runner_image")" == "$runner_fingerprint" ]] || fail 'Browser image fingerprint differs from the selected release inputs.'

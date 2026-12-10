@@ -10,7 +10,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: ci-${{ github.event.pull_request.number }}
+  group: ci-${{ github.event.pull_request.number }}-${{ github.event.label.name }}
   cancel-in-progress: true
 jobs:
   static:
@@ -165,10 +165,44 @@ jobs:
       - run: bash tests/ci/prepare-disk.sh
       - name: Build and validate both PHP variants and both browser runner images without publishing
         run: bash tests/release/build-images.sh test
+  warden:
+    if: github.event.label.name == 'run-ci' || github.event.label.name == 'run-warden-e2e'
+    name: Warden · Mage-OS · Luma · Playwright
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out Warden 0.16.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: wardenenv/warden
+          ref: c627ecc815c3d9c648e618f20af4cb1188b99a15
+          path: .warden-cli
+          persist-credentials: false
+      - name: Run coverage on an existing Warden store
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture=$(mktemp -d)
+          mkdir -p "$fixture/tests/fixtures" "$fixture/home" "$fixture/composer"
+          cp -R compose .warden-cli "$fixture/"
+          cp -R tests/warden "$fixture/tests/"
+          cp -R tests/fixtures/todo "$fixture/tests/fixtures/"
+          # Stock Warden PHP writes the native project bind mount as uid 1000.
+          owner=$(id -nu 1000)
+          sudo chown -R "$owner" "$fixture"
+          sudo usermod -aG docker "$owner"
+          sudo sysctl -w vm.max_map_count=262144
+          sudo -Hu "$owner" env PATH="$fixture/.warden-cli/bin:$PATH" \
+            WARDEN_HOME_DIR="$fixture/home" WARDEN_COMPOSER_DIR="$fixture/composer" \
+            bash "$fixture/tests/warden/e2e.sh"
+
   gate:
     name: Required CI gate
     if: always() && github.event.label.name == 'run-ci'
-    needs: [static, integration, copyright, e2e, magento, images]
+    needs: [static, integration, copyright, e2e, magento, images, warden]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

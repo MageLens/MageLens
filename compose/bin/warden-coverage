@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# Copyright (c)  MageLens
+# SPDX-License-Identifier: Elastic-2.0
+# License: see LICENSE in the repository root.
+
+source "$(dirname "$0")/common"
+usage='Usage: bin/warden-coverage /absolute/warden/project [--include-machine-report | --restore]'
+[[ ${1:-} != --help ]] || { echo "$usage"; exit 0; }
+[[ $# -ge 1 && $# -le 2 && $1 == /* ]] || fail "$usage"
+case ${2:-} in ''|--include-machine-report|--restore) ;; *) fail "$usage" ;; esac
+export MAGELENS_WARDEN_PROJECT
+MAGELENS_WARDEN_PROJECT=$(cd -P -- "$1" && pwd)
+shift
+source "$ROOT/docker/warden/adapter.sh"
+preflight
+command -v warden >/dev/null || fail 'Install Warden and start the selected project first.'
+[[ ! -e .runtime/installed && ! -e .runtime/install-profile ]] || fail 'Use a separate MageLens checkout for Warden coverage.'
+session=$ROOT/.runtime/warden-session
+lease=$MAGELENS_WARDEN_PROJECT/.magelens-coverage.lock
+export MAGELENS_WARDEN_OVERLAY='' MAGELENS_WARDEN_NAME
+unset MAGELENS_WARDEN_APPLY MAGELENS_WARDEN_ACTIVE DOCKER_COMPOSE_COMMAND
+export PATH="$ROOT/docker/warden:$PATH"
+
+service_id() {
+    local id
+    id=$(warden_env ps -q "$1") && [[ "$id" =~ ^[a-f0-9]{12,64}$ ]] || fail "Expected one running $1 in the selected store."
+    printf '%s\n' "$id"
+}
+label() { docker inspect --format "{{index .Config.Labels \"$2\"}}" "$1"; }
+image_id() { docker inspect --format '{{.Image}}' "$1"; }
+apply_services() { MAGELENS_WARDEN_APPLY=$1 warden_env config --services; }
+restore() {
+    local id
+    [[ -f "$lease/workspace" && $(cat "$lease/workspace") -ef "$ROOT" ]] || return 1
+    MAGELENS_WARDEN_OVERLAY=''
+    if [[ -e "$session/application" ]]; then
+        apply_services application || return 1
+        for service in php-fpm nginx; do
+            id=$(service_id "$service") || return 1
+            [[ $(image_id "$id") == "$(cat "$session/$service.image")" ]] || return 1
+        done
+    fi
+    local ids
+    ids=$(docker ps -aq --filter "label=com.docker.compose.project=$MAGELENS_WARDEN_NAME" \
+        --filter 'label=com.docker.compose.service=runner' --filter "label=org.magelens.warden.workspace=$ROOT") || return 1
+    if [[ -n "$ids" ]]; then
+        while IFS= read -r id; do docker rm -f "$id" >/dev/null || return 1; done <<< "$ids"
+    fi
+    rm -f "$lease/workspace" && rmdir "$lease" && rm -rf "$session"
+}
+export DOCKER_COMPOSE_COMMAND=magelens-warden-compose
+if [[ ${1:-} == --restore ]]; then
+    [[ -f "$session/project" && $(cat "$session/project") -ef "$MAGELENS_WARDEN_PROJECT" ]] || fail 'No matching session in this workspace.'
+    MAGELENS_WARDEN_NAME=$(cat "$session/name")
+    if kill -0 "$(cat "$session/pid")" 2>/dev/null; then fail 'Coverage is still running.'; fi
+    restore || fail 'Restore failed. The session was retained.'
+    exit
+fi
+# Discover the project using native Warden before enabling the overlay.
+unset DOCKER_COMPOSE_COMMAND
+php_id=$(service_id php-fpm)
+web_id=$(service_id nginx)
+MAGELENS_WARDEN_NAME=$(label "$php_id" com.docker.compose.project)
+[[ -n "$MAGELENS_WARDEN_NAME" && $(label "$php_id" com.docker.compose.project.working_dir) -ef "$MAGELENS_WARDEN_PROJECT" ]] || fail 'Warden selected a different working directory.'
+[[ $(label "$web_id" com.docker.compose.project) == "$MAGELENS_WARDEN_NAME" ]] || fail 'Warden services belong to different projects.'
+mount_source='{{range .Mounts}}{{if and (eq .Type "bind") (eq .Destination "/var/www/html")}}{{.Source}}{{end}}{{end}}'
+source_dir=$(docker inspect --format "$mount_source" "$php_id")
+[[ "$source_dir" == /* && -f "$source_dir/app/etc/env.php" && $(docker inspect --format "$mount_source" "$web_id") -ef "$source_dir" ]] || fail 'Use a native bind-mounted, installed Magento store shared by PHP and nginx.'
+source_dir=$(cd -P -- "$source_dir" && pwd)
+case "$ROOT/" in "$source_dir/"*) fail 'Keep the MageLens workspace outside the Magento source.' ;; esac
+services=$(warden_env config --services)
+if grep -Fxq runner <<< "$services" || [[ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$MAGELENS_WARDEN_NAME" --filter label=com.docker.compose.service=runner)" ]]; then
+    fail 'The selected project already owns a runner service.'
+fi
+[[ $(php_exec id -u) == "$LOCAL_UID" ]] || fail 'Run as the same numeric user as Warden PHP so coverage files are writable.'
+url=$(php_exec php < "$ROOT/docker/warden/preflight.php")
+host=$(php_exec php -r 'echo parse_url($argv[1], PHP_URL_HOST);' "$url")
+address=$(php_exec getent ahostsv4 "$host" | awk 'NR==1 {print $1}')
+[[ -n "$address" ]] || fail 'Cannot resolve the storefront inside Warden.'
+mkdir -p .runtime
+mkdir "$session" || fail 'Another session exists. After interruption use --restore.'
+if ! mkdir "$lease"; then rmdir "$session"; fail 'Another session owns the selected project.'; fi
+printf '%s\n' "$ROOT" > "$lease/workspace"
+printf '%s\n' "$MAGELENS_WARDEN_PROJECT" > "$session/project"
+printf '%s\n' "$MAGELENS_WARDEN_NAME" > "$session/name"
+printf '%s\n' "$$" > "$session/pid"
+image_id "$php_id" > "$session/php-fpm.image"
+image_id "$web_id" > "$session/nginx.image"
+export DOCKER_COMPOSE_COMMAND=magelens-warden-compose
+finish() {
+    local status=$?
+    trap - EXIT
+    trap '' INT TERM
+    restore || { echo 'Restore incomplete. Run bin/warden-coverage with the same project and --restore.' >&2; exit 1; }
+    exit "$status"
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+mkdir -p .runtime/pcov coverage
+mkdir -p "$session/assets/pub/static" "$session/assets/var/view_preprocessed"
+source "$ROOT/docker/warden/runner-image"
+base_id=$(cat "$session/php-fpm.image")
+base_tag="magelens-warden-base:${base_id#sha256:}"
+docker tag "$base_id" "$base_tag"
+php_image="magelens-warden-php:$MAGELENS_WARDEN_NAME"
+docker build -t "$php_image" -f docker/warden/Dockerfile --build-arg "WARDEN_PHP_IMAGE=$base_tag" --build-arg "WARDEN_RUNTIME_USER=$(docker image inspect --format '{{if .Config.User}}{{.Config.User}}{{else}}root{{end}}' "$base_id")" \
+    --build-arg PCOV_VERSION --build-arg OPENTELEMETRY_VERSION --build-arg OPENTELEMETRY_SHA256 \
+    --build-arg MAGERUN_VERSION --build-arg MAGERUN_SHA256 .
+write_overlay() {
+    runner_node docker/warden/overlay.cjs "$ROOT" "$source_dir" "$runner_image" "$php_image" "$url" "$address" "$LOCAL_UID" "$LOCAL_GID" > "$session/next.json"
+    mv "$session/next.json" "$session/compose.json"
+}
+export MAGELENS_WARDEN_OVERLAY=$session/compose.json
+write_overlay
+apply_services runner
+runner_exec node bin/prepare.cjs --plain
+WARDEN_PREPARED=1 write_overlay
+touch "$session/application"
+apply_services application
+warden_require_healthy 120 php-fpm nginx runner
+export MAGELENS_WARDEN_ACTIVE=1 MAGELENS_WARDEN_SOURCE="$source_dir"
+"$ROOT/bin/run-coverage" "$@"

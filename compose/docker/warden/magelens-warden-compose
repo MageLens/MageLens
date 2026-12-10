@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Copyright (c)  MageLens
+# SPDX-License-Identifier: Elastic-2.0
+# License: see LICENSE in the repository root.
+set -euo pipefail
+
+# Warden supplies the environment and orders its stock and project Compose files.
+# Use its read-only config route to get those arguments without invoking the
+# network and whole-stack initialization performed by Warden's env up command.
+if [[ ${1:-} == --project-directory && ${2:-} -ef "$MAGELENS_WARDEN_PROJECT" && ${3:-} == -p && ${4:-} == "$MAGELENS_WARDEN_NAME" ]]; then
+    prefix=("$1" "$2" "$3" "$4")
+    shift 4
+    while [[ ${1:-} == -f ]]; do prefix+=("$1" "$2"); shift 2; done
+    if [[ -n ${MAGELENS_WARDEN_OVERLAY:-} ]]; then prefix+=(-f "$MAGELENS_WARDEN_OVERLAY"); fi
+    if [[ -n ${MAGELENS_WARDEN_APPLY:-} ]]; then
+        [[ $# == 2 && $1 == config && $2 == --services ]] || exit 2
+        docker network inspect "${MAGELENS_WARDEN_NAME}_default" >/dev/null
+        case "$MAGELENS_WARDEN_APPLY" in
+            runner) set -- runner ;;
+            application) set -- php-fpm nginx ;;
+            *) exit 2 ;;
+        esac
+        exec docker compose "${prefix[@]}" up -d --no-deps --no-build --pull never --wait --wait-timeout 120 "$@"
+    fi
+    exec docker compose "${prefix[@]}" "$@"
+fi
+exec docker compose "$@"
