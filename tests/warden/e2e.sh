@@ -101,7 +101,9 @@ until run_php curl -fsS http://opensearch:9200/_cluster/health >/dev/null && war
     sleep 3
 done
 version=$(awk -F'"' '/^MAGEOS_VERSION:/ {print $2}' "$root/compose/dependencies.yaml")
-run_php composer2 create-project --no-interaction --no-progress --prefer-dist --repository=https://repo.mage-os.org/ "mage-os/project-community-edition:$version" .
+run_php composer2 create-project --no-install --no-interaction --no-progress --prefer-dist --repository=https://repo.mage-os.org/ "mage-os/project-community-edition:$version" .
+run_php bash -s -- composer2 < "$root/compose/docker/php/configure-composer-advisories.sh"
+run_php composer2 install --no-interaction --no-progress --prefer-dist
 module=web/app/code/Vitalii/TodoList
 mkdir -p "$module/Test/Playwright" "$module/Test/MageLens"
 cp -R "$root/tests/fixtures/todo/module/." "$module/"
