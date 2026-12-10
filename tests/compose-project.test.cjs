@@ -99,7 +99,7 @@ test('reinstall records the installed PHP series of a legacy profile unless PHP 
         f.write('.runtime/php-base.Dockerfile', 'FROM php:8.5.13-fpm-bookworm AS base\n');
         const result = f.install(installArgs);
         assert.equal(result.status, 29, result.stderr);
-        assert.equal(f.read('.runtime/install-profile'), `luma cypress magento ${expected}\n`);
+        assert.equal(f.read('.runtime/install-profile'), `luma cypress magento ${expected} fast\n`);
     }
 });
 

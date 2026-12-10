@@ -145,7 +145,17 @@ for (const [profile, platform, versionKey, phpSeries = '8.4'] of [
     });
 }
 
-for (const profile of ['luma cypress unknown', 'luma cypress mageos 8.6', 'luma cypress mageos 8.4 extra']) {
+for (const [profile, mode] of [['luma cypress mageos 8.4', 'debug'], ['luma cypress mageos 8.4 debug', 'debug'], ['luma cypress mageos 8.4 fast', 'fast']]) {
+    test(`profile ${profile} selects ${mode} mode; profiles before the mode selection were installed for development`, t => {
+        const directory = profileWorkspace(t, profile);
+        const result = spawnSync('bash', ['-c', 'source "$1/bin/common"; printf "%s\\n" "$MAGELENS_MODE"', 'test', directory],
+            {encoding: 'utf8', env: {...process.env, MAGELENS_MODE: 'stale'}});
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.stdout.trim(), mode);
+    });
+}
+
+for (const profile of ['luma cypress unknown', 'luma cypress mageos 8.6', 'luma cypress mageos 8.4 production', 'luma cypress mageos 8.4 fast extra']) {
     test(`invalid profile ${profile} fails before invoking Docker`, t => {
         const directory = profileWorkspace(t, profile);
         const result = spawnSync('bash', [path.join(directory, 'bin/common')], {encoding: 'utf8'});

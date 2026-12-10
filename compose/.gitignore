@@ -34,6 +34,7 @@
 !/bin/compose-project
 !/bin/dependencies
 !/bin/deploy-production
+!/bin/production-deploy
 !/bin/environment
 !/bin/expose-tools
 !/bin/export-coverage
