@@ -22,7 +22,8 @@ if [[ -n "$focus" && ( "$focus" != default-coverage || "$platform/$theme/$runner
     fail 'The default-coverage focus requires the default Magento Open Source, Luma and Cypress installation.'
 fi
 select_php "${MAGELENS_E2E_PHP:-8.5}"
-install_options=()
+# Fixtures and proofs run in developer mode; production cases deploy before coverage, which selects Fast mode.
+install_options=(--debug)
 [[ -z "${MAGELENS_E2E_PHP:-}" ]] || install_options+=(--php "$MAGELENS_E2E_PHP")
 [[ "${MAGELENS_BUILD_FROM_SOURCE:-0}" != 1 ]] || install_options+=(--build-from-source)
 [[ "$platform" != mageos ]] || install_options+=(--mageos)

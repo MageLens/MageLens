@@ -27,6 +27,9 @@ on:
       php:
         required: true
         type: string
+      mode:
+        required: true
+        type: string
       sha:
         required: true
         type: string
@@ -35,7 +38,7 @@ permissions:
   actions: read
 jobs:
   case:
-    name: ${{ inputs.os }} / ${{ inputs.platform }} / ${{ inputs.theme }} / ${{ inputs.runner }} / PHP ${{ inputs.php }}
+    name: ${{ inputs.os }} / ${{ inputs.platform }} / ${{ inputs.theme }} / ${{ inputs.runner }} / PHP ${{ inputs.php }} / ${{ inputs.mode }}
     runs-on: ${{ inputs.os }}
     timeout-minutes: ${{ inputs.os == 'windows-latest' && 180 || 150 }}
     defaults:
@@ -44,7 +47,8 @@ jobs:
     env:
       MAGELENS_BUILD_FROM_SOURCE: '1'
       CI_SHA: ${{ inputs.sha }}
-      CI_CASE: ${{ inputs.os }}-${{ inputs.platform }}-${{ inputs.theme }}-${{ inputs.runner }}
+      CI_CASE: ${{ inputs.os }}-${{ inputs.platform }}-${{ inputs.theme }}-${{ inputs.runner }}${{ inputs.mode == 'developer' && '-debug' || '' }}
+      MAGELENS_E2E_MODE: ${{ inputs.mode }}
       MAGELENS_E2E_PLATFORM: ${{ inputs.platform }}
       MAGELENS_E2E_THEME: ${{ inputs.theme }}
       MAGELENS_E2E_RUNNER: ${{ inputs.runner }}
@@ -144,7 +148,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && steps.artifact-size.outcome == 'success'
         with:
-          name: case-${{ inputs.os }}-${{ inputs.platform }}-${{ inputs.theme }}-${{ inputs.runner }}-attempt-${{ github.run_attempt }}
+          name: case-${{ env.CI_CASE }}-attempt-${{ github.run_attempt }}
           path: ci-reports/${{ inputs.os }}-${{ inputs.platform }}-${{ inputs.theme }}-${{ inputs.runner }}/
           retention-days: 1
           if-no-files-found: error

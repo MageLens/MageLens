@@ -36,7 +36,7 @@ if (runner === 'playwright') {
     assert.equal(config.use.headless, false);
     assert.equal(config.use.channel, 'chrome');
 }
-assert.equal(fs.readFileSync('.runtime/install-profile', 'utf8').trim(), `${theme} ${runner} ${platform} ${phpSeries}`);
+assert.equal(fs.readFileSync('.runtime/install-profile', 'utf8').trim(), `${theme} ${runner} ${platform} ${phpSeries} debug`);
 const composer = JSON.parse(fs.readFileSync('src/composer.lock'));
 const vendor = platform === 'mageos' ? 'mage-os' : 'magento';
 const otherVendor = platform === 'mageos' ? 'magento' : 'mage-os';
