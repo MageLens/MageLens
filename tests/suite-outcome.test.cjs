@@ -129,3 +129,23 @@ test('Playwright: a failed test or an unfinished run fails the suite', t => {
     assert.equal(playwright(t, {...counts, totalPassed: 1, totalFailed: 1, status: 'failed'}, 1).status, 1);
     assert.equal(playwright(t, {...counts, totalSkipped: 0, totalPending: 1, status: 'timedout'}, 0).status, 1);
 });
+
+for (const [mode, runnerUi] of [['fast', false], ['debug', true], [null, true]]) {
+    for (const args of [[], ['--warmup']]) {
+        test(`Cypress ${args.length ? 'warm-up' : 'suite'} in ${mode ?? 'an unselected'} mode runs ${runnerUi ? 'with' : 'without'} the Runner UI`, t => {
+            const spec = args.length ? 'cypress/warmup/storefront.cy.js' : 'cypress/e2e/shop.cy.js';
+            const result = suite(t, 'run-browser.cjs', {
+                'coverage/run.json': JSON.stringify({id: 'current-run', mode: {magelens: mode, magento: null}}),
+                'cypress/e2e/shop.cy.js': '',
+                'cypress.config.cjs': 'module.exports = {e2e: {specPattern: "cypress/e2e/**/*.cy.js"}};',
+                'node_modules/cypress/index.js': `module.exports = {run: async options => {
+                    require('node:assert/strict').deepEqual([options.runnerUi, options.headed], [${runnerUi}, true]);
+                    return {browserName: 'chrome-for-testing', browserVersion: '1', status: 'finished', totalTests: 1, totalPassed: 1,
+                        totalFailed: 0, totalPending: 0, totalSkipped: 0, runs: [{spec: {relative: ${JSON.stringify(spec)}}, tests: [{title: ['passes'], state: 'passed'}]}]};
+                }};`,
+                'docker/runner/cypress-source/provenance.cjs': 'module.exports = {verifyInstalled: () => null};'
+            }, args, {NODE_PATH: path.resolve(require.resolve('@magelens/cypress-globby/package.json'), '../../..')});
+            assert.equal(result.status, 0, result.stderr);
+        });
+    }
+}
