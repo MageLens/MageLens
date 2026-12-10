@@ -28,6 +28,7 @@
 !/bin/cli-relay
 !/bin/combined-report/
 !/bin/common
+!/bin/coverage-cleanup
 !/bin/compose-project
 !/bin/dependencies
 !/bin/deploy-production

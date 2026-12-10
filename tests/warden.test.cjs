@@ -18,8 +18,11 @@ test('Warden uses the exact adapter from the pinned Core package', () => {
 test('PHP and nginx share disposable source and static files, and the runner reads the original source', () => {
     const workspace = '/work/magelens';
     const source = '/shop/web';
-    const {services} = overlay({workspace, source, runner: 'runner', php: 'php', url: 'https://app.shop.test',
+    const nginx = 'sha256:' + 'a'.repeat(64);
+    const {services} = overlay({workspace, source, runner: 'runner', php: 'php', nginx, url: 'https://app.shop.test',
         address: '172.20.0.5', uid: 1000, gid: 1000}, ['app/code/Example/Module']);
+    assert.equal(services.nginx.image, nginx);
+    assert.equal(services.nginx.pull_policy, 'never');
     for (const service of [services.nginx, services['php-fpm']]) {
         const byTarget = Object.fromEntries(service.volumes.map(v => [v.target, v]));
         assert.equal(byTarget['/var/www/html/app/code/Example/Module'].source, workspace + '/.runtime/app/code/Example/Module');

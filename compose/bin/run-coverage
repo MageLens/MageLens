@@ -4,6 +4,7 @@
 # License: see LICENSE in the repository root.
 
 source "$(dirname "$0")/common"
+source "$ROOT/bin/coverage-cleanup"
 if [[ ${MAGELENS_WARDEN_ACTIVE:-} == 1 ]]; then
     source "$ROOT/docker/warden/adapter.sh"
     export MAGELENS_RUNNER=playwright
@@ -63,7 +64,11 @@ if [[ ${MAGELENS_WARDEN_ACTIVE:-} != 1 ]]; then
     [[ "$installed_runtime" == 6 ]] \
         || fail 'Rerun ./install.sh with your saved platform, theme and runner flags to install the current browser runner and PHP coverage hooks.'
 fi
-lock_workflow
+if [[ ${MAGELENS_WARDEN_ACTIVE:-} == 1 ]]; then
+    [[ .runtime/workflow.lock -ef .runtime/warden-session/workflow ]] || fail 'Start Warden coverage through bin/warden-coverage.'
+else
+    lock_workflow
+fi
 # Discover specs before checking fixtures, starting coverage or replacing the previous report.
 discovery=(runner_exec)
 if (( start_services )); then discovery=(dc run --rm --no-deps -T runner); fi
@@ -115,12 +120,6 @@ if [[ "$runner" == playwright ]]; then
         || fail 'Playwright coverage requires template coverage 1.2 or newer. Update dependencies.yaml and rerun ./install.sh --playwright.'
 fi
 php_exec php /application/docker/php/collection.php stop || fail 'Cannot prepare PHP collection. If services are stopped, use --start.'
-cleanup_hooks() {
-    if [[ -f .runtime/hooks-active ]]; then
-        php_exec php /application/docker/php/project-hooks.php cleanup || return 1
-        rm -f .runtime/hooks-active
-    fi
-}
 report_ready=0
 suite_started=0
 report_url=''
@@ -196,13 +195,11 @@ cleanup() {
     trap '' INT TERM
     # docker exec does not pass the interrupt on: stop a suite that still runs in the runner,
     # also when the run ended before the suite wrote its record.
-    if [[ -f .runtime/runner-suite ]] || (( suite_started && exit_code )); then
-        runner_exec bash bin/runner-suite stop || result=1
+    if (( suite_started && exit_code )); then
+        cleanup_coverage --stop-suite || result=1
+    else
+        cleanup_coverage || result=1
     fi
-    if [[ -f coverage/.active-run ]]; then
-        php_exec php /application/docker/php/collection.php stop || result=1
-    fi
-    cleanup_hooks || result=1
     trap 'exit 130' INT
     trap - TERM
     # A failed cleanup fails the run, so the run stage ends only after it.
@@ -213,7 +210,9 @@ cleanup() {
     if (( result == 0 && report_ready )); then
         publish_report || { printf 'Cannot publish the coverage report through pub/media. Local reports remain in coverage/.\n' >&2; result=1; }
     fi
-    rmdir "$ROOT/.runtime/workflow.lock" || result=1
+    if [[ ${MAGELENS_WARDEN_ACTIVE:-} != 1 ]]; then
+        rmdir "$ROOT/.runtime/workflow.lock" || result=1
+    fi
     local published=0
     if (( result == 0 && report_ready )); then
         printf '\nOpen the combined coverage report: %s\n' "$report_url"

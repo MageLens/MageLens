@@ -324,10 +324,10 @@ See [AGENTS.md](AGENTS.md) for installation, coverage and testing instructions f
 
 ### Coverage on an existing Warden store
 
-From a dedicated MageLens checkout, select the absolute root containing the store’s Warden `.env`. The current integration targets Warden 0.16.1 on Linux, native bind mounts, PHP 8.4, Luma and Playwright. Start the store first. Use developer mode and disable full-page and block HTML caching, static signing, JS bundling, and HTML, CSS and JS minification and merging. Run as the same numeric user as Warden PHP. Place a Playwright spec in your module’s `Test/Playwright/` directory or in the MageLens workspace’s `playwright/e2e/` directory.
+From a dedicated MageLens checkout, select the absolute root containing the store’s Warden `.env`. The current integration targets Warden 0.16.1 on Linux, native bind mounts, PHP 8.4, Luma and Playwright. The host needs `flock` from util-linux. Set `WARDEN_VARNISH=0` and stop any running Varnish service for the project before attaching. Start the store in developer mode and disable full-page and block HTML caching, static signing, JS bundling, and HTML, CSS and JS minification and merging. Run as the same numeric user as Warden PHP. Place a Playwright spec in your module’s `Test/Playwright/` directory or in the MageLens workspace’s `playwright/e2e/` directory.
 
 ```bash
 ./bin/warden-coverage /absolute/path/to/warden-project
 ```
 
-The command temporarily recreates the selected PHP-FPM and nginx services. It builds a local coverage image from the running Warden PHP image, starts the shared browser runner, and restores the original services when the run finishes. Open `coverage/index.html` in the MageLens workspace. If the host or process was killed during coverage, use the same checkout and project path with `--restore`.
+The command temporarily recreates the selected PHP-FPM and nginx services. It builds a local coverage image from the running Warden PHP image, starts the shared browser runner, and restores the services from their original image IDs when the run finishes. Open `coverage/index.html` in the MageLens workspace. If the host or process was killed during coverage, use the same checkout and project path with `--restore` to stop collection, clean up fixtures and restore the services.

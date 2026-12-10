@@ -7,6 +7,10 @@ set -euo pipefail
 # The workflow gives the checkout copy and Magento's bind mount to Warden's UID.
 root=$(cd "$(dirname "$0")/../.." && pwd)
 project=$(mktemp -d "$WARDEN_HOME_DIR/shop-XXXXXXXX")
+image_namespace="magelens-warden-e2e-${project##*/}"
+php_tag="${image_namespace,,}:php"
+nginx_tag="${image_namespace,,}:nginx"
+launcher_pid=
 mkdir -p "$project/web" "$project/.warden" "$WARDEN_COMPOSER_DIR"
 cd "$project"
 cat > .env <<EOF
@@ -42,6 +46,10 @@ printf 'WARDEN_DNSMASQ_ENABLE=0\nWARDEN_PHPMYADMIN_ENABLE=0\n' > "$WARDEN_HOME_D
 cleanup() {
     local rc=$?
     trap - EXIT
+    if [[ -n "$launcher_pid" ]]; then
+        kill -KILL -- "-$launcher_pid" 2>/dev/null || true
+        wait "$launcher_pid" 2>/dev/null || true
+    fi
     cd "$project" || exit 1
     if (( rc )); then
         # The store is a public disposable fixture. Only print error summaries.
@@ -56,10 +64,34 @@ cleanup() {
     fi
     warden env down --volumes || rc=1
     warden svc down --volumes || rc=1
+    for tag in "$php_tag" "$nginx_tag"; do
+        if docker image inspect "$tag" >/dev/null 2>&1; then docker image rm "$tag" || rc=1; fi
+    done
     exit "$rc"
 }
 trap cleanup EXIT
 warden svc up -d
+# Give the fixture private image tags so retagging exercises restoration without
+# moving Warden's shared tags on the local Docker host.
+configured_images=$(warden env config --format json | node -e '
+    const config = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    console.log(config.services["php-fpm"].image);
+    console.log(config.services.nginx.image);')
+mapfile -t image_names <<< "$configured_images"
+for image in "${image_names[@]}"; do
+    docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"
+done
+php_image=$(docker image inspect --format '{{.Id}}' "${image_names[0]}")
+nginx_image=$(docker image inspect --format '{{.Id}}' "${image_names[1]}")
+docker tag "$php_image" "$php_tag"
+docker tag "$nginx_image" "$nginx_tag"
+cat > .warden/warden-env.linux.yml <<YAML
+services:
+  php-fpm:
+    image: $php_tag
+  nginx:
+    image: $nginx_tag
+YAML
 warden env up -d
 run_php() { warden env exec -T php-fpm "$@"; }
 url=https://app.magelens-warden.test/
@@ -71,9 +103,10 @@ done
 version=$(awk -F'"' '/^MAGEOS_VERSION:/ {print $2}' "$root/compose/dependencies.yaml")
 run_php composer2 create-project --no-interaction --no-progress --prefer-dist --repository=https://repo.mage-os.org/ "mage-os/project-community-edition:$version" .
 module=web/app/code/Vitalii/TodoList
-mkdir -p "$module/Test/Playwright"
+mkdir -p "$module/Test/Playwright" "$module/Test/MageLens"
 cp -R "$root/tests/fixtures/todo/module/." "$module/"
 cp "$root/tests/warden/todo.spec.js" "$module/Test/Playwright/"
+cp "$root/tests/warden/hooks.php" "$module/Test/MageLens/"
 run_php php bin/magento setup:install --base-url="$url" --base-url-secure="$url" --use-secure=1 --use-secure-admin=1 \
     --db-host=db --db-name=magento --db-user=magento --db-password=magento --backend-frontname=admin \
     --language=en_US --currency=USD --timezone=UTC --use-rewrites=1 --search-engine=opensearch --opensearch-host=opensearch --no-interaction
@@ -102,7 +135,56 @@ snapshot() {
 }
 check_store
 snapshot > "$project/before"
-"$root/compose/bin/warden-coverage" "$project"
+coverage="$root/compose/coverage"
+runtime="$root/compose/.runtime"
+warden_coverage=("$root/compose/bin/warden-coverage" "$project")
+original_containers=$(warden env ps -q php-fpm nginx db)
+cp .env "$project/no-varnish.env"
+sed '/^WARDEN_VARNISH=/d' "$project/no-varnish.env" > .env
+if "${warden_coverage[@]}" > "$project/varnish.log" 2>&1; then
+    echo 'Expected preflight to reject Warden’s default Varnish service.' >&2
+    exit 1
+fi
+mv "$project/no-varnish.env" .env
+grep -Fq 'Warden coverage requires Varnish to be disabled.' "$project/varnish.log"
+[[ $(warden env ps -q php-fpm nginx db) == "$original_containers" && ! -e "$runtime/warden-session" ]]
+echo 'Warden rejected the default Varnish configuration before changing services.'
+
+touch web/var/magelens-warden-interrupt
+setsid "${warden_coverage[@]}" > "$project/interrupted.log" 2>&1 &
+launcher_pid=$!
+end=$((SECONDS+600))
+until [[ -f "$coverage/warden-interrupt-ready" ]]; do
+    if ! kill -0 "$launcher_pid" 2>/dev/null || (( SECONDS >= end )); then
+        cat "$project/interrupted.log" >&2
+        exit 1
+    fi
+    sleep 1
+done
+[[ -f "$coverage/.active-run" && -f "$runtime/hooks-active" && -f web/var/magelens-warden-fixture ]]
+if "${warden_coverage[@]}" --restore > "$project/active.log" 2>&1; then
+    echo 'Restore unexpectedly accepted a running suite.' >&2
+    exit 1
+fi
+grep -Fq 'Coverage is still running.' "$project/active.log"
+kill -KILL -- "-$launcher_pid"
+wait "$launcher_pid" 2>/dev/null && exit 1
+launcher_pid=
+docker tag "$nginx_image" "$php_tag"
+docker tag "$php_image" "$nginx_tag"
+"${warden_coverage[@]}" --restore
+[[ $(docker image inspect --format '{{.Id}}' "$php_tag") == "$nginx_image" ]]
+[[ $(docker image inspect --format '{{.Id}}' "$nginx_tag") == "$php_image" ]]
+snapshot > "$project/recovered"
+diff -u "$project/before" "$project/recovered"
+check_store
+for marker in "$runtime/workflow.lock" "$runtime/runner-suite" "$runtime/hooks-active" "$runtime/warden-session" \
+    "$coverage/.active-run" "$coverage/index.html" web/var/magelens-warden-fixture .magelens-coverage.lock; do
+    [[ ! -e "$marker" && ! -L "$marker" ]] || { printf 'Interrupted run left %s behind.\n' "$marker" >&2; exit 1; }
+done
+echo 'Warden cleaned the interrupted run and restored the original images after both tags moved.'
+rm web/var/magelens-warden-interrupt
+"${warden_coverage[@]}"
 snapshot > "$project/after"
 diff -u "$project/before" "$project/after"
 [[ -z $(docker ps -aq --filter label=com.docker.compose.project=magelens-warden-e2e --filter label=com.docker.compose.service=runner) ]]

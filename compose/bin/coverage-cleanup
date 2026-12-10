@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Copyright (c)  MageLens
+# SPDX-License-Identifier: Elastic-2.0
+# License: see LICENSE in the repository root.
+
+cleanup_hooks() {
+    if [[ -f .runtime/hooks-active ]]; then
+        php_exec php /application/docker/php/project-hooks.php cleanup || return 1
+        rm -f .runtime/hooks-active
+    fi
+}
+
+stop_coverage_suite() {
+    if [[ -f .runtime/runner-suite || ${1:-} == --stop-suite ]]; then
+        runner_exec bash bin/runner-suite stop
+    fi
+}
+
+stop_coverage_collection() {
+    if [[ -f coverage/.active-run ]]; then
+        php_exec php /application/docker/php/collection.php stop
+    fi
+}
+
+cleanup_coverage() {
+    local result=0
+    stop_coverage_suite "$@" || result=1
+    stop_coverage_collection || result=1
+    cleanup_hooks || result=1
+    return "$result"
+}
