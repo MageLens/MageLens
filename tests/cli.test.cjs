@@ -13,7 +13,7 @@ const {spawnSync} = require('node:child_process');
 function suite(t) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-cli-tests-'));
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
-    for (const file of ['bin/cli-relay', 'bin/run-cli.cjs', 'bin/project.cjs', 'bin/test-attempts.cjs', 'bin/javascript-attempts.cjs', 'cli/support.cjs']) {
+    for (const file of ['bin/cli-relay', 'bin/environment', 'bin/run-cli.cjs', 'bin/project.cjs', 'bin/test-attempts.cjs', 'bin/javascript-attempts.cjs', 'cli/support.cjs']) {
         fs.mkdirSync(path.join(root, path.dirname(file)), {recursive: true});
         fs.copyFileSync(projectFile(file), path.join(root, file));
     }
@@ -21,6 +21,7 @@ function suite(t) {
     fs.writeFileSync(path.join(root, 'coverage/run.json'), JSON.stringify({id: 'a'.repeat(32)}));
     fs.writeFileSync(path.join(root, 'bin/common'), `
 set -euo pipefail
+ROOT=$PWD
 fail() { printf '%s\\n' "$*" >&2; exit 1; }
 dc() {
     case "$*" in

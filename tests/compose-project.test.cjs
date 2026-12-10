@@ -13,7 +13,7 @@ const {spawnSync} = require('node:child_process');
 function workspace(t, content = '') {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-project-'));
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
-    for (const file of ['install.sh', 'dependencies.yaml', 'bin/install', 'bin/common', 'bin/dependencies',
+    for (const file of ['install.sh', 'dependencies.yaml', 'bin/environment', 'bin/install', 'bin/common', 'bin/dependencies',
         'bin/compose-project', 'bin/application-domain', 'bin/application-compose', 'bin/expose-tools', 'bin/runner', 'bin/run-coverage']) {
         fs.mkdirSync(path.dirname(path.join(root, file)), {recursive: true});
         fs.copyFileSync(projectFile(file), path.join(root, file));

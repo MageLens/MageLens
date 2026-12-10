@@ -4,13 +4,14 @@
 # License: see LICENSE in the repository root.
 
 source "$(dirname "$0")/common"
+source "$ROOT/bin/environment"
 
 # Keep these pipes on the host. The runner only sees standard input and output,
 # so it needs neither Docker access nor a command endpoint on the network.
 relay=$(mktemp -d "${TMPDIR:-/tmp}/magelens-cli.XXXXXX")
 trap 'rm -rf "$relay"' EXIT
 mkfifo "$relay/requests" "$relay/responses"
-dc exec -T runner bash bin/runner-suite run node bin/run-cli.cjs \
+runner_exec bash bin/runner-suite run node bin/run-cli.cjs \
     < "$relay/responses" > "$relay/requests" &
 runner_pid=$!
 exec 4>"$relay/responses" 3<"$relay/requests"
@@ -27,7 +28,7 @@ execute_request() {
             return
         fi
     fi
-    dc exec -T phpfpm php -d display_errors=stderr /application/docker/php/cli-command.php "$tool" <<< "$request"
+    php_exec php -d display_errors=stderr /application/docker/php/cli-command.php "$tool" <<< "$request"
 }
 while IFS=$'\t' read -r tool request <&3; do
     [[ -n "$tool" ]] || break
