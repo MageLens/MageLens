@@ -29,6 +29,7 @@ echo cli-relay >> calls
 set -euo pipefail
 ROOT=$PWD
 MAGELENS_RUNNER=${runner}
+MAGELENS_MODE=\${TEST_MODE:-fast}
 preflight() { :; }
 say() { printf '%s\\n' \"$*\"; }
 fail() { echo "$*" >&2; exit 1; }
@@ -63,6 +64,7 @@ dc() {
         *report-browser.cjs*) [[ "$TEST_FAILURE" != browser-report && "$TEST_FAILURE" != xml-report && "$TEST_FAILURE" != finalize && "$TEST_FAILURE" != tests+finalize ]] || return 1
             printf '<html>current</html>' > coverage/index.html; echo '{}' > coverage/summary.json ;;
         *theme-scope.php) echo '[]' ;;
+        *MAGE_MODE*) echo "\${TEST_MAGENTO_MODE:-production}" ;;
         # These fakes stand in for bin/runner-suite, whose own behaviour tests/verify-runner-suite.cjs checks in the runner:
         # check fails while a suite still runs and removes a stale record; stop removes the record.
         *runner-suite\\ check) [[ "$TEST_FAILURE" != leftover ]] || { printf 'A suite from an earlier run is still running in the runner container:\\n  process 7: node bin/run-browser.cjs\\n' >&2; return 1; }
@@ -96,7 +98,7 @@ dc() {
     setup(directory);
     const started = Date.now();
     const result = spawnSync('bash', ['bin/run-coverage', ...args], {
-        cwd: directory, encoding: 'utf8', env: {...process.env, TEST_FAILURE: failure, RUN_ID: runId, MAGELENS_PLATFORM: 'mageos', MAGELENS_THEME: 'hyva',
+        cwd: directory, encoding: 'utf8', env: {...process.env, ...workflow.env, TEST_FAILURE: failure, RUN_ID: runId, MAGELENS_PLATFORM: 'mageos', MAGELENS_THEME: 'hyva',
             MEASURE_SCRIPT: projectFile('bin/measure.cjs'),
             DISCOVERY_NODE_PATH: path.dirname(path.dirname(require.resolve('playwright/package.json')))},
     });
@@ -492,6 +494,25 @@ test(`${runner}: default run preserves running services, configuration and cache
         assert.ok(result.calls.indexOf(ordered[index - 1]) < result.calls.indexOf(ordered[index]), `${ordered[index - 1]} must precede ${ordered[index]}`);
     }
 });
+
+for (const [mode, magento, expected] of [['fast', 'production'], ['debug', 'developer'],
+    ['fast', 'developer', 'Magento is not in production mode. Run ./bin/deploy-production, or reinstall with --debug for Debug mode.'],
+    ['debug', 'production', 'Magento is not in developer mode. Reinstall with your saved flags and --debug.'],
+    ['fast', 'default', 'Magento is not in production mode. Run ./bin/deploy-production, or reinstall with --debug for Debug mode.']]) {
+    test(`${runner}: ${mode} mode with Magento in ${magento} mode ${expected ? 'fails before coverage' : 'reaches preparation with both modes'}`, t => {
+        workflow.env = {TEST_MODE: mode, TEST_MAGENTO_MODE: magento};
+        t.after(() => { delete workflow.env; });
+        const result = workflow(t, [], '', false, runner);
+        if (expected) {
+            assert.equal(result.status, 1);
+            assert.equal(result.stderr.trim(), expected);
+            assert.doesNotMatch(result.calls, /prepare\.cjs|collection\.php start|project-hooks\.php before/);
+        } else {
+            assert.equal(result.status, 0, result.stderr);
+            assert.match(result.calls, new RegExp(`-e MAGELENS_MODE=${mode} -e MAGENTO_MODE=${magento} .*node bin/prepare\\.cjs`));
+        }
+    });
+}
 
 test(`${runner}: refreshes run only when requested`, t => {
     const result = workflow(t, ['--start', '--refresh-assets', '--refresh-cache', '--restart-php'], '', false, runner);
