@@ -67,7 +67,7 @@ function createMeasurer({directory = 'coverage', root = '.', environment = proce
             const addEnvironment = database.prepare('INSERT INTO measurement_environment VALUES (?, ?)');
             for (const [name, value] of [
                 ['commit', commitSha(root)], ['platform', environment.MAGELENS_PLATFORM || null], ['theme', environment.MAGELENS_THEME || null],
-                ['runner', run.runner || null], ['container-architecture', os.arch()], ['container-cpus', String(os.availableParallelism())],
+                ['runner', run.runner || null], ['php-records', run.records || null], ['container-architecture', os.arch()], ['container-cpus', String(os.availableParallelism())],
                 ['container-memory-bytes', String(os.totalmem())], ...configuredPins
             ]) addEnvironment.run(name, value);
             for (const stage of stages.values()) write(stage);

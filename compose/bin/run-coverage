@@ -57,6 +57,8 @@ done
 (( !measure || ${#report_options[@]} )) \
     || fail '--measure requires --include-machine-report: measurements are stored in coverage/report.sqlite.'
 (( measure )) && report_options+=(--measure)
+[[ -z "${MAGELENS_RECORDS:-}" || "$MAGELENS_RECORDS" == raw || "$MAGELENS_RECORDS" == compressed ]] \
+    || fail 'MAGELENS_RECORDS must be raw or compressed.'
 [[ "$runner" == "${MAGELENS_RUNNER:-cypress}" ]] || fail 'This runner is not installed. Rerun ./install.sh with the required runner selection.'
 preflight
 if [[ -z ${MAGELENS_STORE_ADAPTER:-} ]]; then
@@ -126,7 +128,6 @@ case "$mode:$magento_mode" in
 esac
 # Fast mode stores PHP records compressed; MAGELENS_RECORDS overrides it to compare both in one mode.
 records=${MAGELENS_RECORDS:-$([[ "$mode" == fast ]] && echo compressed || echo raw)}
-[[ "$records" == raw || "$records" == compressed ]] || fail 'MAGELENS_RECORDS must be raw or compressed.'
 # A suite left running by an interrupted run would add its records to this run's coverage.
 if [[ -f .runtime/runner-suite ]]; then
     runner_exec bash bin/runner-suite check || fail 'Coverage did not start. See the message above.'

@@ -33,6 +33,7 @@ function coverageCollectionFailureSummary(array $files): string
         'Native plugin execution hooks failed their self-check',
         'Native PCOV export failed',
         'VitaliyBoyko PCOV native export is unavailable',
+        'Cannot compress the PHP coverage record',
     ];
     $reasons = [];
     $unknown = 0;
@@ -108,7 +109,8 @@ function coverageRecords(string $directory, ?string $storage): array
 {
     $compressed = $storage === 'compressed';
     if (glob("$directory/*" . ($compressed ? '.pcov' : '.pcov.gz'))) {
-        throw new RuntimeException('PHP records do not match the run storage: ' . ($storage ?? 'raw'));
+        throw new RuntimeException('PHP records do not match the run storage: ' . ($compressed
+            ? 'compressed (a raw record remains; a request may have been interrupted during compression)' : 'raw'));
     }
     $suffix = $compressed ? '.pcov.gz' : '.pcov';
     $records = [];

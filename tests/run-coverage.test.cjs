@@ -546,13 +546,13 @@ for (const [mode, records, expected] of [['fast', undefined, 'compressed'], ['de
     });
 }
 
-test(`${runner}: an unknown PHP record storage fails before coverage`, t => {
+test(`${runner}: an unknown PHP record storage fails before services start`, t => {
     workflow.env = {MAGELENS_RECORDS: 'zip'};
     t.after(() => { delete workflow.env; });
-    const result = workflow(t, [], '', false, runner);
+    const result = workflow(t, ['--start', '--restart-php'], '', false, runner);
     assert.equal(result.status, 1);
     assert.equal(result.stderr.trim(), 'MAGELENS_RECORDS must be raw or compressed.');
-    assert.doesNotMatch(result.calls, /prepare\.cjs|collection\.php start/);
+    assert.equal(result.calls, '');
 });
 
 test(`${runner}: refreshes run only when requested`, t => {

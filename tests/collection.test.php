@@ -88,6 +88,9 @@ try {
     check(false, 'Compression onto a full disk must fail');
 } catch (RuntimeException $error) {
     check($error->getMessage() === 'Cannot compress the PHP coverage record', 'Full disk must be reported');
+    file_put_contents('/coverage/compress/d.error', $error->getMessage());
+    check(coverageCollectionFailureSummary(['/coverage/compress/d.error']) === '1 failed request records: Cannot compress the PHP coverage record',
+        'Compression failures must be diagnosable');
 }
 check(file_get_contents('/coverage/compress/d.pcov') === 'small record' && !file_exists('/coverage/compress/d.pcov.gz'),
     'Compression onto a full disk must keep the raw record and publish nothing');
@@ -110,7 +113,7 @@ $refused = static function (string $storage) {
 };
 check($refused('raw') === 'PHP records do not match the run storage: raw', 'A raw run must refuse compressed records');
 touch('/coverage/records/d.pcov');
-check($refused('compressed') === 'PHP records do not match the run storage: compressed', 'A compressed run must refuse raw records');
+check($refused('compressed') === 'PHP records do not match the run storage: compressed (a raw record remains; a request may have been interrupted during compression)', 'A compressed run must refuse raw records');
 mkdir('/coverage/raw-records');
 touch('/coverage/raw-records/a.pcov');
 check(coverageRecords('/coverage/raw-records', null) === ['a' => '/coverage/raw-records/a.pcov'], 'Raw records must be listed by name');

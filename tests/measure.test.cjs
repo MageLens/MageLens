@@ -19,7 +19,7 @@ function measured(t, {pins = '', environment = {}} = {}) {
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
     fs.mkdirSync(path.join(root, 'coverage/raw/php'), {recursive: true});
     fs.writeFileSync(path.join(root, 'coverage/raw/php/request.pcov'), 'x'.repeat(10));
-    fs.writeFileSync(path.join(root, 'coverage/run.json'), JSON.stringify({id: 'fixture', runner: 'playwright'}));
+    fs.writeFileSync(path.join(root, 'coverage/run.json'), JSON.stringify({id: 'fixture', runner: 'playwright', records: 'compressed'}));
     if (pins) fs.writeFileSync(path.join(root, 'dependencies.yaml'), pins);
     let ticks = 0n;
     let seconds = 0;
@@ -131,7 +131,7 @@ test('the environment holds the selection, container resources and pins, with un
     run.send(['prepared', 'finish 0']);
     const environment = Object.fromEntries(run.query('SELECT name, value FROM measurement_environment').map(row => [row.name, row.value]));
     assert.deepEqual(Object.fromEntries(Object.entries(environment).filter(([name]) => /^[a-z]/.test(name))), {
-        commit: null, platform: 'mageos', theme: null, runner: 'playwright', 'container-architecture': os.arch(),
+        commit: null, platform: 'mageos', theme: null, runner: 'playwright', 'php-records': 'compressed', 'container-architecture': os.arch(),
         'container-cpus': String(os.availableParallelism()), 'container-memory-bytes': String(os.totalmem())});
     assert.equal(environment.PCOV_VERSION, '2.1.4');
     assert.equal(environment.HTML_VALIDATE_VERSION, '11.24.0');
