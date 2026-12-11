@@ -9,7 +9,7 @@ declare(strict_types=1);
 require '/var/www/html/app/bootstrap.php';
 $om = Magento\Framework\App\Bootstrap::create(BP, $_SERVER)->getObjectManager();
 if ($om->get(Magento\Framework\App\State::class)->getMode() !== 'developer') {
-    throw new RuntimeException('Warden coverage requires a developer-mode store.');
+    throw new RuntimeException('Coverage of an existing store requires developer mode.');
 }
 $cache = $om->get(Magento\Framework\App\Cache\StateInterface::class);
 foreach (['full_page', 'block_html'] as $type) {
@@ -28,9 +28,9 @@ if (!filter_var($url, FILTER_VALIDATE_URL) || parse_url($url, PHP_URL_SCHEME) !=
     || parse_url($url, PHP_URL_QUERY) !== null || parse_url($url, PHP_URL_FRAGMENT) !== null) {
     throw new RuntimeException('Configure an HTTPS storefront base URL.');
 }
-$domain = strtolower((string) getenv('TRAEFIK_DOMAIN'));
+$domain = strtolower((string) (getenv('MAGELENS_STORE_DOMAIN') ?: getenv('TRAEFIK_DOMAIN')));
 $host = strtolower((string) parse_url($url, PHP_URL_HOST));
 if ($domain === '' || ($host !== $domain && !str_ends_with($host, '.' . $domain))) {
-    throw new RuntimeException('The storefront base URL must belong to this Warden project domain.');
+    throw new RuntimeException('The storefront base URL must belong to the selected project domain.');
 }
 echo $url, "\n";

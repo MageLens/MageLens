@@ -21,7 +21,7 @@ session=$ROOT/.runtime/warden-session
 lease=$MAGELENS_WARDEN_PROJECT/.magelens-coverage.lock
 workflow_lock=$ROOT/.runtime/workflow.lock
 export MAGELENS_WARDEN_OVERLAY='' MAGELENS_WARDEN_NAME
-unset MAGELENS_WARDEN_APPLY MAGELENS_WARDEN_ACTIVE DOCKER_COMPOSE_COMMAND
+unset MAGELENS_WARDEN_APPLY MAGELENS_STORE_ADAPTER DOCKER_COMPOSE_COMMAND
 export PATH="$ROOT/docker/warden:$PATH"
 
 service_id() {
@@ -152,9 +152,9 @@ restore() {
             [[ $(image_id "$id") == "$(cat "$session/$service.image")" ]] || return 1
         done
         if [[ -s "$session/url" ]]; then url=$(cat "$session/url") || return 1
-        else url=$(php_exec php < "$ROOT/docker/warden/preflight.php") || return 1
+        else url=$(php_exec php < "$ROOT/docker/php/store-preflight.php") || return 1
         fi
-        php_exec bash -s -- "$url" < "$ROOT/docker/warden/storefront-ready.sh" || return 1
+        php_exec bash -s -- "$url" Warden < "$ROOT/docker/php/storefront-ready.sh" || return 1
     fi
     ids=$(runner_ids -aq) || return 1
     if [[ -n "$ids" ]]; then
@@ -219,7 +219,7 @@ if grep -Fxq runner <<< "$services" || [[ -n "$(docker ps -aq --filter "label=co
     fail 'The selected project already owns a runner service.'
 fi
 [[ $(php_exec id -u) == "$LOCAL_UID" ]] || fail 'Run as the same numeric user as Warden PHP so coverage files are writable.'
-url=$(php_exec php < "$ROOT/docker/warden/preflight.php")
+url=$(php_exec php < "$ROOT/docker/php/store-preflight.php")
 host=$(php_exec php -r 'echo parse_url($argv[1], PHP_URL_HOST);' "$url")
 address=$(docker inspect --format "{{with index .NetworkSettings.Networks \"${MAGELENS_WARDEN_NAME}_default\"}}{{.IPAddress}}{{end}}" traefik)
 resolved=$(php_exec getent ahostsv4 "$host" | awk 'NR==1 {print $1}')
@@ -281,7 +281,7 @@ WARDEN_PREPARED=1 write_overlay
 touch "$session/application"
 apply_services application
 warden_require_healthy 120 php-fpm nginx runner
-export MAGELENS_WARDEN_ACTIVE=1 MAGELENS_WARDEN_SOURCE="$source_dir"
+export MAGELENS_STORE_ADAPTER=warden MAGELENS_STORE_SOURCE="$source_dir"
 (
     # Register the host process before it can start a suite, even if the launcher is killed.
     exec 9<>"$session/recovery.lock"
