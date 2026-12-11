@@ -274,6 +274,12 @@ fi
     mkdir -p coverage
     printf 'obsolete report content\n' > coverage/obsolete-publication.txt
     MAGELENS_MAGERUN_OFFLINE=1 ./bin/run-coverage --include-machine-report ${coverage_options[@]+"${coverage_options[@]}"} | tee .runtime/coverage-run.log
+    # Fast mode stores PHP records compressed and Debug mode keeps them raw, unless MAGELENS_RECORDS selects one.
+    records=${MAGELENS_RECORDS:-$([[ "$mode" == production ]] && echo compressed || echo raw)}
+    stored=pcov other=pcov.gz
+    if [[ "$records" == compressed ]]; then stored=pcov.gz other=pcov; fi
+    [[ -n $(find coverage/raw/php -name "*.$stored" -print -quit) && -z $(find coverage/raw/php -name "*.$other" -print -quit) ]] \
+        || fail "The $mode run must store its PHP records only as .$stored files."
     if [[ "$theme/$runner" == hyva/playwright ]]; then
         ./bin/runner node --test tests/hyva-csp-no-observer.cjs
     fi
