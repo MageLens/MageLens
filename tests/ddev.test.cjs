@@ -6,7 +6,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {spawnSync} = require('node:child_process');
+const {spawn, spawnSync} = require('node:child_process');
+const {once} = require('node:events');
+const {setTimeout: delay} = require('node:timers/promises');
 const {overlay} = require('../compose/docker/ddev/overlay.cjs');
 
 test('DDEV uses the exact adapter from the pinned Core package', () => {
@@ -86,12 +88,23 @@ function launcherFixture(t) {
 case "$1 $2" in
     'compose version') echo 2.24.4 ;;
     'volume ls') [[ \${MUTAGEN:-} != volume ]] || echo shop_project_mutagen ;;
+    'image tag')
+        if [[ $4 == stock:shop ]]; then echo "$3" > "$WORKSPACE/stock-tag"
+        elif [[ $4 == magelens-ddev-original:* ]]; then echo "$3" > "$WORKSPACE/pin"
+        else exit 2; fi ;;
+    'image ls') [[ ! -f "$WORKSPACE/pin" ]] || cat "$WORKSPACE/pin" ;;
+    'image rm') [[ $3 == magelens-ddev-original:* ]] && rm "$WORKSPACE/pin" ;;
     'image inspect')
         case "$*" in
-            *'{{.Id}}'*) [[ \${IMAGE_ERROR:-} != image ]] && echo "$RESTORED_IMAGE" ;;
+            *'{{.Id}}'*) [[ \${IMAGE_ERROR:-} != image ]] && echo "$5" ;;
             *org.magelens.inputs*) echo fingerprint ;;
         esac ;;
-    'inspect --format') [[ \${IMAGE_ERROR:-} != container ]] && echo "$RESTORED_IMAGE" ;;
+    'inspect --format')
+        if [[ $3 == '{{.Config.Image}}' ]]; then echo stock:shop
+        else
+            [[ \${IMAGE_ERROR:-} != container ]] || exit 1
+            if [[ -s "$WORKSPACE/running-image" ]]; then cat "$WORKSPACE/running-image"; else echo "$ORIGINAL"; fi
+        fi ;;
     'run --rm')
         if [[ "$*" == *bin/image-inputs.cjs* ]]; then echo fingerprint; else echo '{}'; fi ;;
     'ps -aq') ;;
@@ -119,10 +132,17 @@ elif [[ $1 == exec && $3 == web ]]; then
     exec bash -c "$4"
 elif [[ $1 == exec && $3 == runner ]]; then
     if [[ "$4" == *bin/project.cjs* ]]; then
+        if [[ /dev/fd/9 -ef "$WORKSPACE/.runtime" ]]; then echo 'coverage inherited the launcher lock' >&2; exit 1; fi
         echo 'entered coverage discovery' >&2
         exit 1
     fi
+elif [[ $1 == utility && $2 == compose-config ]]; then
+    [[ ! -e .ddev/docker-compose.magelens.yaml ]]
 elif [[ $1 == restart || $1 == start ]]; then
+    if [[ $1 == restart ]]; then
+        [[ -s "$WORKSPACE/pin" ]] || { echo 'Original web image was not pinned before restart' >&2; exit 1; }
+        echo rebuilt > "$WORKSPACE/stock-tag"
+    fi
     if [[ -f .ddev/web-build/Dockerfile.magelens ]]; then
         echo 'start instrumented web' >> "$TRACE"
         if [[ \${KILL_BUILD:-} == 1 ]]; then
@@ -132,20 +152,30 @@ elif [[ $1 == restart || $1 == start ]]; then
         [[ \${BROKEN_BUILD:-} != 1 ]]
     else
         echo 'start stock web' >> "$TRACE"
+        if [[ $1 == start ]]; then
+            grep -Fxq "    image: 'stock:shop'" .ddev/docker-compose.magelens.yaml
+            grep -Fxq '    build: !reset null' .ddev/docker-compose.magelens.yaml
+            grep -Fxq '    pull_policy: never' .ddev/docker-compose.magelens.yaml
+            [[ "$(cat "$WORKSPACE/pin")" == "$ORIGINAL" && "$(cat "$WORKSPACE/stock-tag")" == "$ORIGINAL" ]]
+            echo "\${RESTORED_IMAGE:-$ORIGINAL}" > "$WORKSPACE/running-image"
+        fi
     fi
+elif [[ $1 == stop && -n \${PAUSE_STOP:-} ]]; then
+    touch "$PAUSE_STOP/entered"
+    read -r _ < "$PAUSE_STOP/resume"
 elif [[ $1 != stop ]]; then exit 2
 fi
 `);
     // Advance the clock only in scripts sourced by the fixture's bash processes.
     fs.writeFileSync(path.join(dir, 'bash-env'), 'sleep() { SECONDS=$((SECONDS + 10)); }\n');
     const env = {...process.env, PATH: dir + ':' + process.env.PATH, TRACE: trace, WORKSPACE: workspace,
-        RESTORED_IMAGE: original, STOREFRONT_STATUS: '200', BASH_ENV: path.join(dir, 'bash-env')};
+        ORIGINAL: original, STOREFRONT_STATUS: '200', BASH_ENV: path.join(dir, 'bash-env')};
     const run = (args = [], overrides = {}) => {
         fs.writeFileSync(trace, '');
         return spawnSync(path.join(workspace, 'bin/ddev-coverage'), [project, ...args],
             {env: {...env, ...overrides}, encoding: 'utf8', timeout: 10000});
     };
-    return {workspace, runtime, session, workflow, lease, overlay, original, run, calls: () => fs.readFileSync(trace, 'utf8')};
+    return {workspace, project, runtime, session, workflow, lease, overlay, original, env, run, calls: () => fs.readFileSync(trace, 'utf8')};
 }
 
 test('DDEV refuses a busy workspace and Mutagen stores before changing the project', t => {
@@ -209,6 +239,69 @@ test('DDEV restores a killed web build without restarting it and retains reserva
     const result = run(['--restore'], {BROKEN_BUILD: '1'});
     assert.equal(result.status, 0, result.stderr);
     for (const entry of [session, workflow, lease]) assert.equal(fs.existsSync(entry), false, entry);
+});
+
+test('DDEV serializes competing restores and attaches until teardown releases the session', async t => {
+    const {workspace, project, session, workflow, lease, overlay, env, run} = launcherFixture(t);
+    assert.equal(run([], {KILL_BUILD: '1'}).signal, 'SIGKILL');
+    const fifo = path.join(workspace, 'resume');
+    assert.equal(spawnSync('mkfifo', [fifo]).status, 0);
+    const first = spawn(path.join(workspace, 'bin/ddev-coverage'), [project, '--restore'],
+        {env: {...env, PAUSE_STOP: workspace}, stdio: 'ignore'});
+    const finished = once(first, 'exit');
+    try {
+        const deadline = Date.now() + 10000;
+        while (!fs.existsSync(path.join(workspace, 'entered'))) {
+            assert.ok(first.exitCode === null && Date.now() < deadline, 'first restore did not reach ddev stop');
+            await delay(20);
+        }
+        for (const args of [['--restore'], []]) {
+            const busy = run(args);
+            assert.equal(busy.status, 1, busy.stderr);
+            assert.match(busy.stderr, /using or restoring/);
+            for (const entry of [session, workflow, lease, overlay]) assert.ok(fs.existsSync(entry), entry);
+        }
+    } finally {
+        if (fs.existsSync(path.join(workspace, 'entered'))) fs.writeFileSync(fifo, 'resume\n');
+        else first.kill();
+    }
+    assert.equal((await finished)[0], 0);
+    assert.equal(fs.existsSync(path.join(workspace, 'pin')), false);
+    assert.equal(run([], {KILL_BUILD: '1'}).signal, 'SIGKILL');
+    for (const entry of [session, workflow, lease, overlay]) assert.ok(fs.existsSync(entry), entry);
+    assert.equal(run(['--restore']).status, 0);
+});
+
+test('DDEV reclaims interrupted reservations before changes and leaves foreign locks alone', t => {
+    const {project, session, workflow, lease, run, calls} = launcherFixture(t);
+    fs.mkdirSync(lease);
+    fs.mkdirSync(workflow);
+    for (const hasProject of [false, true]) {
+        fs.mkdirSync(session);
+        if (hasProject) fs.writeFileSync(path.join(session, 'project'), project + '\n');
+        const result = run(['--restore']);
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(fs.existsSync(session), false);
+        assert.deepEqual(fs.readdirSync(workflow), []);
+        assert.deepEqual(fs.readdirSync(lease), []);
+        assert.equal(calls(), '');
+    }
+    fs.mkdirSync(session);
+    fs.writeFileSync(path.join(session, 'project'), project + '\n');
+    fs.writeFileSync(path.join(session, 'application'), '');
+    const ambiguous = run(['--restore']);
+    assert.equal(ambiguous.status, 1, ambiguous.stderr);
+    assert.ok(fs.existsSync(path.join(session, 'application')));
+    fs.rmSync(session, {recursive: true});
+    fs.rmdirSync(lease);
+    fs.rmdirSync(workflow);
+    fs.mkdirSync(session);
+    fs.writeFileSync(path.join(session, 'project'), project + '\n');
+    fs.mkdirSync(path.join(session, 'workflow.lock'));
+    fs.symlinkSync(path.join(session, 'workflow.lock'), workflow);
+    assert.equal(run(['--restore']).status, 0);
+    assert.equal(fs.lstatSync(workflow, {throwIfNoEntry: false}), undefined);
+    assert.match(run().stderr, /entered coverage discovery/);
 });
 
 test('DDEV restores the instrumented services for pending collection and fixture cleanup', t => {

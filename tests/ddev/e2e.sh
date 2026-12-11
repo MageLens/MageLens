@@ -52,7 +52,7 @@ check_store() {
     run_php curl -kfSs "${url}todo/" > "$evidence/page.html" && grep -Fq 'Tasks for today' "$evidence/page.html"
 }
 snapshot() {
-    docker inspect --format '{{.Image}}' "ddev-$name-web"
+    docker inspect --format '{{.Image}} {{.Config.Image}}' "ddev-$name-web"
     # DDEV recreates containers on every start; the database lives in this volume.
     docker volume inspect --format '{{.Name}} {{.CreatedAt}}' "$name-mariadb"
     run_php mysql -N -e 'CHECKSUM TABLE core_config_data, store, url_rewrite'
@@ -68,6 +68,9 @@ snapshot() {
 }
 kill_tree() {
     local child
+    # Freeze each parent before enumerating its children so killing a child
+    # cannot wake the parent and launch more work during the interruption.
+    kill -STOP "$1" 2>/dev/null || return 0
     for child in $(pgrep -P "$1"); do kill_tree "$child"; done
     kill -9 "$1" 2>/dev/null || true
 }

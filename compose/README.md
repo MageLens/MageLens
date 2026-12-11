@@ -334,7 +334,7 @@ The command temporarily recreates the selected PHP-FPM and nginx services. It bu
 
 ### Coverage on an existing DDEV store
 
-From a dedicated MageLens checkout, select the absolute root of the DDEV project (the directory containing `.ddev/config.yaml`). The current integration targets DDEV 1.25.6, PHP 8.4, Luma and Playwright. Start the project first and prepare the store as for Warden: developer mode, full-page and block HTML caching disabled, and static signing, JS bundling, and HTML, CSS and JS minification and merging disabled. Run as the same user as DDEV, which maps your host user into the web container. Place a Playwright spec in your module’s `Test/Playwright/` directory or in the MageLens workspace’s `playwright/e2e/` directory.
+From a dedicated MageLens checkout, select the absolute root of the DDEV project (the directory containing `.ddev/config.yaml`). The current integration targets DDEV 1.25.6, PHP 8.4, Luma and Playwright. Start the project first and prepare the store as for Warden: developer mode, full-page and block HTML caching disabled, and static signing, JS bundling, and HTML, CSS and JS minification and merging disabled. Run as the same user as DDEV, which maps your host user into the web container. The host needs `flock` or Perl for session locking. Place a Playwright spec in your module’s `Test/Playwright/` directory or in the MageLens workspace’s `playwright/e2e/` directory.
 
 ```bash
 ./bin/ddev-coverage /absolute/path/to/ddev-project
