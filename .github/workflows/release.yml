@@ -93,8 +93,9 @@ jobs:
           QUALIFIED_TREE="$(gh api "repos/$GH_REPO/git/commits/$QUALIFIED_SHA" --jq .tree.sha)"
           RELEASE_TREE="$(gh api "repos/$GH_REPO/git/commits/$RELEASE_SHA" --jq .tree.sha)"
           [[ -n "$QUALIFIED_TREE" && "$QUALIFIED_TREE" == "$RELEASE_TREE" ]]
-      - name: Remove leftovers from previous failed releases
+      - name: Clean up registry images before building
         if: steps.publication.outputs.status != 'published'
+        continue-on-error: true
         run: node .cleanup-tools/tests/release/prune-images.cjs && rm -rf .cleanup-tools
   images:
     needs: prepare
@@ -207,6 +208,7 @@ jobs:
           fi
           gh release upload "$RELEASE_TAG" compose/.runtime/release-images/images.json --clobber
           gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false
-      - name: Retain images referenced by published releases
+      - name: Clean up registry images after the release attempt
         if: always() && needs.images.result != 'skipped' && steps.publication.outputs.status != 'published'
+        continue-on-error: true
         run: node .cleanup-tools/tests/release/prune-images.cjs && rm -rf .cleanup-tools

@@ -268,7 +268,7 @@ test('cleanup does not require manifests for releases that predate prebuilt-imag
     assertDeletions(calls, [2, 3]);
 });
 
-test('release workflow pins cleanup to trusted github.sha in .cleanup-tools separately from release checkout', () => {
+test('release workflow uses trusted cleanup and allows publication to proceed after a cleanup failure', () => {
     const workflowPath = path.join(__dirname, '../.github/workflows/release.yml');
     const workflowContent = fs.readFileSync(workflowPath, 'utf8');
 
@@ -278,8 +278,15 @@ test('release workflow pins cleanup to trusted github.sha in .cleanup-tools sepa
     const checkoutMatches = [...workflowContent.matchAll(trustedCleanupCheckoutPattern)];
     assert.equal(checkoutMatches.length, 2, 'Both pre- and post-publication cleanups must checkout github.sha to .cleanup-tools');
 
-    const runMatches = [...workflowContent.matchAll(trustedCleanupCommandPattern)];
-    assert.equal(runMatches.length, 2, 'All cleanup invocations must execute from .cleanup-tools and remove it');
+    const steps = workflowContent.split(/^ {6}- /m).slice(1);
+    const cleanupSteps = steps.filter(step => step.includes('run: node .cleanup-tools/tests/release/prune-images.cjs'));
+    assert.equal(cleanupSteps.length, 2, 'Cleanup must run before and after the release attempt');
+    for (const step of cleanupSteps) {
+        assert.match(step, /^ {8}continue-on-error: true$/m);
+        assert.equal([...step.matchAll(trustedCleanupCommandPattern)].length, 1, 'Run only the trusted cleanup script');
+    }
+    assert.deepEqual(steps.filter(step => /^ {8}continue-on-error:/m.test(step)), cleanupSteps,
+        'Only cleanup may fail without failing the release');
 
     assert.doesNotMatch(workflowContent, historicalCleanupCommandPattern);
 });
@@ -688,6 +695,28 @@ test('retention also works before the first stable release', () => {
     assertDeletions(api.calls, [999]);
     assert.ok(!api.calls.some(args => args.at(-1).endsWith('/latest')));
 });
+
+for (const [failure, invalidate, diagnostic] of [
+    ['missing images.json', fixture => { fixture.releases[0].assets = []; }, /missing images.json/],
+    ['missing ARM64 manifest digest', fixture => {
+        delete fixture.assets[101].platforms['linux/arm64']['runner-playwright'].digest;
+    }, /Invalid linux\/arm64 runner-playwright image provenance/],
+    ['missing ARM64 registry digest', fixture => {
+        const digest = fixture.assets[101].platforms['linux/arm64']['runner-playwright'].digest;
+        fixture.inventories['runner-playwright'] = fixture.inventories['runner-playwright'].filter(image => image.name !== digest);
+    }, /Published image missing; refusing cleanup/]
+]) {
+    test(`cleanup preserves all releases and images when an older prerelease has ${failure}`, () => {
+        for (const count of [1, 2]) {
+            const fixture = retentionFixture({count});
+            for (const release of fixture.releases) release.prerelease = true;
+            invalidate(fixture);
+            const {execute, calls} = mockApi(fixture);
+            assert.throws(() => prune(execute, {now}), diagnostic);
+            assert.deepEqual(mutations(calls), []);
+        }
+    });
+}
 
 const manifestChecksum = bytes => createHash('sha256').update(bytes).digest('hex');
 

@@ -197,15 +197,21 @@ else if (!['info', 'network', 'image', 'ps', 'rm', 'tag', 'build'].includes(comm
         calls: () => fs.readFileSync(trace, 'utf8').trim().split('\n').map(JSON.parse)};
 }
 
-test('Warden quick start registers both host processes through ps and enters coverage discovery', t => {
+test('Warden can retry after host process lookup fails and enter coverage discovery through ps', t => {
     const {project, runtime, session, lease, command, env, startup, calls} = recoveryFixture(t);
     fs.rmdirSync(session);
     fs.rmdirSync(lease);
     fs.mkdirSync(path.join(project, 'app/etc'), {recursive: true});
     fs.writeFileSync(path.join(project, 'app/etc/env.php'), '<?php return [];\n');
-    fs.appendFileSync(startup, 'OSTYPE=darwin\n');
-    const result = spawnSync(command, [project], {encoding: 'utf8', timeout: 10000, env: {...env,
-        WARDEN_TEST_ATTACH: '1', HTTP_RESPONSES: '["200"]'}});
+    fs.appendFileSync(startup, 'OSTYPE=darwin\nif [[ $WARDEN_TEST_PS_FAIL == 1 ]]; then ps() { return 1; }; fi\n');
+    const launch = psFail => spawnSync(command, [project], {encoding: 'utf8', timeout: 10000, env: {...env,
+        WARDEN_TEST_ATTACH: '1', WARDEN_TEST_PS_FAIL: psFail, HTTP_RESPONSES: '["200"]'}});
+    const failed = launch('1');
+    assert.equal(failed.status, 1, failed.stderr);
+    assert.match(failed.stderr, /Could not identify the Warden coverage launcher process/);
+    for (const entry of [session, lease, path.join(runtime, 'workflow.lock')]) assert.equal(fs.existsSync(entry), false);
+
+    const result = launch('0');
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, /entered Warden coverage discovery/);
     assert.doesNotMatch(result.stderr, /Restore incomplete/);

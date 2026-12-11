@@ -208,11 +208,11 @@ host=$(php_exec php -r 'echo parse_url($argv[1], PHP_URL_HOST);' "$url")
 address=$(docker inspect --format "{{with index .NetworkSettings.Networks \"${MAGELENS_WARDEN_NAME}_default\"}}{{.IPAddress}}{{end}}" traefik)
 resolved=$(php_exec getent ahostsv4 "$host" | awk 'NR==1 {print $1}')
 [[ -n "$address" && "$resolved" == "$address" ]] || fail 'The storefront must resolve to Traefik on the selected Warden network.'
+launcher_start=$(process_identity "$$") || fail 'Could not identify the Warden coverage launcher process.'
 mkdir "$session"
 printf '%s\n' "$MAGELENS_WARDEN_PROJECT" > "$session/project"
 printf '%s\n' "$MAGELENS_WARDEN_NAME" > "$session/name"
 printf '%s\n' "$url" > "$session/url"
-launcher_start=$(process_identity "$$")
 printf '%s %s\n' "$$" "$launcher_start" > "$session/pid"
 image_id "$php_id" > "$session/php-fpm.image"
 image_id "$web_id" > "$session/nginx.image"

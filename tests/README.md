@@ -90,6 +90,8 @@ Every job runs one installation, with at most four Mage-OS and two Magento jobs 
 
 If a published candidate fails verification, leave the current stable release in place. Fix the issue, bump the version, and qualify and publish a new candidate. Rerunning publication for the same published tag preserves its files. If the run failed before publication, rerun the entire publisher for the same qualified commit so it builds a complete image set in one attempt.
 
+Registry cleanup runs before and after the release attempt. If cleanup cannot verify a previous release’s manifest or digests, it stops before deleting images. The cleanup step logs the failure, and a separately qualified replacement can still publish.
+
 [Image retention](../README.md#docker-compose) protects published prereleases independently of the five newest stable releases. Cleanup removes unreferenced images from failed builds after 14 days. For an eligible stable release, cleanup marks its manifest expired and waits at least 14 more days before removing unshared images.
 
 ## Hosted runner feasibility and cost
