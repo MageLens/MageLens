@@ -251,6 +251,24 @@ test('Warden recovery uses ps to distinguish active sessions from stale PIDs wit
     assert.equal(fs.existsSync(lease), false);
 });
 
+for (const record of ['pid', 'coverage.pid']) {
+    test(`Warden retains the active session when ps cannot check ${record}`, t => {
+        const {runtime, session, lease, run, attached, startup, calls} = recoveryFixture(t);
+        attached();
+        const identity = spawnSync('ps', ['-p', String(process.pid), '-o', 'lstart='],
+            {env: {...process.env, LC_ALL: 'C'}, encoding: 'utf8'});
+        assert.equal(identity.status, 0, identity.stderr);
+        fs.writeFileSync(path.join(session, record), `${process.pid} ${identity.stdout.trim()}\n`);
+        fs.appendFileSync(startup, 'OSTYPE=darwin\nps() { return 1; }\n');
+
+        const result = run();
+        assert.equal(result.status, 1, result.stderr);
+        assert.match(result.stderr, /Could not determine whether.*running.*session was retained/i);
+        assert.ok(!calls().some(call => call[0] === 'compose' && (call.includes('up') || call.includes('start'))));
+        for (const entry of [session, lease, path.join(runtime, 'workflow.lock')]) assert.ok(fs.existsSync(entry), entry);
+    });
+}
+
 test('Warden recovery waits through a Traefik 404 and requires a successful storefront response', t => {
     const {session, runtime, lease, run, attached, calls} = recoveryFixture(t);
     attached();

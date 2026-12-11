@@ -3,25 +3,48 @@
 # SPDX-License-Identifier: Elastic-2.0
 # License: see LICENSE in the repository root.
 
+# Return 1 only for a missing or dead process. Return 2 if the lookup is inconclusive.
 process_identity() {
-    local pid=$1 stat state start
-    if [[ $OSTYPE == linux* && -r /proc/sys/kernel/random/boot_id ]]; then
-        { stat=$(< "/proc/$pid/stat"); } 2>/dev/null || return 1
+    local pid=$1 stat boot state start processes candidate
+    if [[ $OSTYPE == linux* ]] && { stat=$(< "/proc/$pid/stat"); } 2>/dev/null; then
         set -- ${stat##*) }
-        [[ ${1:-} != Z && -n ${20:-} ]] || return 1
-        printf '%s:%s\n' "$(< /proc/sys/kernel/random/boot_id)" "${20}"
-    else
-        read -r state start <<< "$(LC_ALL=C ps -p "$pid" -o stat= -o lstart=)" || return 1
-        [[ "$state" != Z* && -n "$start" ]] || return 1
-        printf '%s\n' "$start"
+        [[ -n ${1:-} && ${20:-} =~ ^[0-9]+$ ]] || return 2
+        [[ $1 != Z && $1 != X ]] || return 1
+        { boot=$(< /proc/sys/kernel/random/boot_id); } 2>/dev/null && [[ -n "$boot" ]] || return 2
+        printf '%s:%s\n' "$boot" "${20}"
+        return
     fi
+
+    # A successful unfiltered listing distinguishes a missing PID from a ps error.
+    processes=$(LC_ALL=C ps -axww -o pid= -o stat= -o lstart=) || return 2
+    while read -r candidate state start; do
+        [[ "$candidate" =~ ^[0-9]+$ && -n "$state" ]] || return 2
+        [[ "$candidate" == "$pid" ]] || continue
+        [[ "$state" != Z* && "$state" != X* ]] || return 1
+        # A live Linux PID still needs its boot ID and start ticks for comparison.
+        [[ $OSTYPE != linux* && -n "$start" && "$start" != '?' && "$start" != '-' ]] || return 2
+        printf '%s\n' "$start"
+        return
+    done <<< "$processes"
+    return 1
+}
+
+# Used directly by recovery. An indeterminate match must stop the restore.
+process_matches() {
+    local pid=$1 start=$2 current
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] || fail 'The recorded coverage PID is invalid. The session was retained.'
+    current=$(process_identity "$pid") || {
+        [[ $? -eq 1 ]] && return 1
+        fail "Could not determine whether recorded coverage process $pid is running. The session was retained."
+    }
+    [[ -z "$start" || "$start" == "$current" ]]
 }
 
 recorded_process_active() {
-    local pid start current
-    [[ -s "$1" ]] && read -r pid start < "$1" && [[ "$pid" =~ ^[0-9]+$ ]] || return 1
-    current=$(process_identity "$pid") || return 1
-    [[ -z "$start" || "$start" == "$current" ]]
+    local pid start
+    [[ -e "$1" || -L "$1" ]] || return 1
+    read -r pid start < "$1" || fail 'Could not read the recorded coverage process. The session was retained.'
+    process_matches "$pid" "$start"
 }
 
 legacy_coverage_active() {

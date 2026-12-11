@@ -342,6 +342,24 @@ test('DDEV refuses recovery after only the launcher dies in a checkout with brac
     assert.equal(fs.existsSync(session), false);
 });
 
+test('DDEV keeps the session when process lookup fails and restores after ps confirms the PID is gone', t => {
+    const {session, workflow, lease, overlay, env, run, calls} = launcherFixture(t);
+    assert.equal(run([], {KILL_BUILD: '1'}).signal, 'SIGKILL');
+    const portableStartup = fs.readFileSync(env.BASH_ENV, 'utf8') + 'OSTYPE=darwin\n';
+    fs.writeFileSync(env.BASH_ENV, portableStartup + 'ps() { return 1; }\n');
+
+    const failed = run(['--restore']);
+    assert.equal(failed.status, 1, failed.stderr);
+    assert.match(failed.stderr, /Could not determine whether.*running.*session was retained/i);
+    assert.equal(calls(), '');
+    for (const entry of [session, workflow, lease, overlay]) assert.ok(fs.existsSync(entry), entry);
+
+    fs.writeFileSync(env.BASH_ENV, portableStartup);
+    const restored = run(['--restore']);
+    assert.equal(restored.status, 0, restored.stderr);
+    for (const entry of [session, workflow, lease, overlay]) assert.equal(fs.existsSync(entry), false, entry);
+});
+
 test('DDEV serializes competing restores and attaches until teardown releases the session', async t => {
     const {workspace, project, session, workflow, lease, overlay, env, run} = launcherFixture(t);
     assert.equal(run([], {KILL_BUILD: '1'}).signal, 'SIGKILL');

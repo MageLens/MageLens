@@ -63,12 +63,13 @@ running_dependencies() {
         awk 'NF && $0 != "php-fpm" && $0 != "nginx" && $0 != "runner"'
 }
 stop_orphaned_coverage() {
-    local pid start deadline=$((SECONDS + 90))
-    recorded_process_active "$session/coverage.pid" || return 0
-    read -r pid start < "$session/coverage.pid"
-    [[ $(process_identity "$pid") == "$start" ]] || return 0
-    kill -TERM "$pid" 2>/dev/null || ! recorded_process_active "$session/coverage.pid" || return 1
-    while recorded_process_active "$session/coverage.pid"; do
+    local record=$session/coverage.pid pid start deadline=$((SECONDS + 90))
+    [[ -e "$record" || -L "$record" ]] || return 0
+    read -r pid start < "$record" || return 1
+    process_matches "$pid" "$start" || return 0
+    [[ -n "$start" ]] || return 1
+    kill -TERM "$pid" 2>/dev/null || ! process_matches "$pid" "$start" || return 1
+    while process_matches "$pid" "$start"; do
         if (( SECONDS >= deadline )); then
             printf 'The interrupted host coverage process is still running.\n' >&2
             return 1
