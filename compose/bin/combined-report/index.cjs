@@ -8,6 +8,11 @@ const {createSourceReader} = require('../share-report-source.cjs');
 const {coverageHeadings, metricCell, sourceBody, counterDetails} = require('../report-views/collectors.cjs');
 const {types, scopedFile} = require('./data.cjs');
 
+const homeIcon = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" style="display: block; transform: translateY(-1px)"
+    stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="m3 10 9-7 9 7 M5 9v11h14V9 M9 20v-7h6v7"/>
+</svg>`;
+
 function totalsTable(metrics) {
     return render('table', {headings: coverageHeadings(Object.keys(metrics)),
         rows: [{heading: {label: 'Total'}, cells: Object.values(metrics).map(metricCell)}]});
@@ -36,7 +41,9 @@ function directoryView(directories, files, {embedded = false, overviewHref = '..
     return renderDirectory({embedded, overviewHref, directories: [...directories.values()],
         files: embedded ? files.map(file => ({...file, href: 'combined/' + file.href})) : files,
         guide: ['PHP uses executable lines. JavaScript uses the starting lines of mapped statements, including inline scripts. Templates use the starting lines of mapped bindings and expressions. XML uses measured configuration lines.',
-            'Each original line counts once. A hit from any included collector covers it. Directory totals sum distinct descendant files. N/A means no measured lines. Limited results have missing or partial measurements.']});
+            'Each original line counts once. A hit from any included collector covers it. Directory totals sum distinct descendant files. N/A means no measured lines. Limited results have missing or partial measurements.']})
+        // Core v0.2.0 renders a text glyph inside this navigation span.
+        .replace('<span id="back-home" aria-hidden="true">⌂</span>', `<span id="back-home" aria-hidden="true">${homeIcon}</span>`);
 }
 
 function writeTree(files, readSource, {directory, target, title, mode, intro, notes, links, label}) {
