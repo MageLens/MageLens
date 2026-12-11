@@ -40,7 +40,26 @@ services:
   php-fpm:
     volumes:
       - ./.warden/log.ini:/etc/php.d/97-warden-ci-log.ini:ro
+  nginx:
+    volumes:
+      - ./.warden/redirect.conf:/etc/nginx/default.d/magelens-redirect.conf:ro
+  db:
+    entrypoint: ["/bin/bash", "/magelens-db/start.sh"]
+    command: ["mariadbd"]
+    volumes:
+      - ./.warden:/magelens-db:ro
 YAML
+cat > .warden/redirect.conf <<'NGINX'
+location = / {
+    absolute_redirect off;
+    return 302 /todo/;
+}
+NGINX
+cat > .warden/start.sh <<'BASH'
+set -euo pipefail
+while [[ -f /magelens-db/delay-db ]]; do sleep 0.2; done
+exec docker-entrypoint.sh "$@"
+BASH
 printf 'log_errors=On\nerror_log=/var/www/html/var/log/warden-e2e.log\n' > .warden/log.ini
 printf 'WARDEN_DNSMASQ_ENABLE=0\nWARDEN_PHPMYADMIN_ENABLE=0\n' > "$WARDEN_HOME_DIR/.env"
 cleanup() {
@@ -51,6 +70,7 @@ cleanup() {
         wait "$launcher_pid" 2>/dev/null || true
     fi
     cd "$project" || exit 1
+    rm -f .warden/delay-db
     if (( rc )); then
         # The store is a public disposable fixture. Only print error summaries.
         for log in web/var/log/{exception,system,warden-e2e}.log; do
@@ -101,7 +121,9 @@ until run_php curl -fsS http://opensearch:9200/_cluster/health >/dev/null && war
     sleep 3
 done
 version=$(awk -F'"' '/^MAGEOS_VERSION:/ {print $2}' "$root/compose/dependencies.yaml")
-run_php composer2 create-project --no-interaction --no-progress --prefer-dist --repository=https://repo.mage-os.org/ "mage-os/project-community-edition:$version" .
+run_php composer2 create-project --no-install --no-interaction --no-progress --prefer-dist --repository=https://repo.mage-os.org/ "mage-os/project-community-edition:$version" .
+run_php bash -s -- composer2 < "$root/compose/docker/php/configure-composer-advisories.sh"
+run_php composer2 install --no-interaction --no-progress --prefer-dist
 module=web/app/code/Vitalii/TodoList
 mkdir -p "$module/Test/Playwright" "$module/Test/MageLens"
 cp -R "$root/tests/fixtures/todo/module/." "$module/"
@@ -124,7 +146,7 @@ run_php php bin/magento config:set design/theme/theme_id "$(run_php php -r '
 run_php php bin/magento indexer:reindex
 run_php php bin/magento cache:clean
 check_store() {
-    run_php curl -kfSs "$url" > /dev/null || return 1
+    [[ $(run_php curl -kfSs -o /dev/null -w '%{http_code}' "$url") == 302 ]] || return 1
     run_php curl -kfSs "${url}todo/" > "$project/page.html" && grep -Fq 'Tasks for today' "$project/page.html"
 }
 snapshot() {
@@ -150,6 +172,11 @@ grep -Fq 'Warden coverage requires Varnish to be disabled.' "$project/varnish.lo
 [[ $(warden env ps -q php-fpm nginx db) == "$original_containers" && ! -e "$runtime/warden-session" ]]
 echo 'Warden rejected the default Varnish configuration before changing services.'
 
+mkdir -p "$runtime/warden-session" .magelens-coverage.lock
+"${warden_coverage[@]}" --restore
+[[ ! -e "$runtime/warden-session" && ! -e .magelens-coverage.lock ]]
+[[ $(warden env ps -q php-fpm nginx db) == "$original_containers" ]]
+
 touch web/var/magelens-warden-interrupt
 setsid "${warden_coverage[@]}" > "$project/interrupted.log" 2>&1 &
 launcher_pid=$!
@@ -162,6 +189,7 @@ until [[ -f "$coverage/warden-interrupt-ready" ]]; do
     sleep 1
 done
 [[ -f "$coverage/.active-run" && -f "$runtime/hooks-active" && -f web/var/magelens-warden-fixture ]]
+run_php php "${module#web/}/Test/MageLens/hooks.php" check-active
 if "${warden_coverage[@]}" --restore > "$project/active.log" 2>&1; then
     echo 'Restore unexpectedly accepted a running suite.' >&2
     exit 1
@@ -170,24 +198,71 @@ grep -Fq 'Coverage is still running.' "$project/active.log"
 kill -KILL -- "-$launcher_pid"
 wait "$launcher_pid" 2>/dev/null && exit 1
 launcher_pid=
+# Simulate the containers left stopped by a host reboot, without touching other projects.
+services=$(warden env ps -q php-fpm nginx db opensearch)
+mapfile -t stopped_services <<< "$services"
+[[ ${#stopped_services[@]} == 4 ]]
+runner_id=$(docker ps -q --filter label=com.docker.compose.project=magelens-warden-e2e --filter label=com.docker.compose.service=runner)
+docker stop "$runner_id" "${stopped_services[@]}"
 docker tag "$nginx_image" "$php_tag"
 docker tag "$php_image" "$nginx_tag"
-"${warden_coverage[@]}" --restore
+touch .warden/delay-db
+setsid "${warden_coverage[@]}" --restore > "$project/restore.log" 2>&1 &
+launcher_pid=$!
+end=$((SECONDS+120))
+until grep -Fq 'Waiting for the Magento database before fixture cleanup' "$project/restore.log"; do
+    if ! kill -0 "$launcher_pid" 2>/dev/null || (( SECONDS >= end )); then
+        cat "$project/restore.log" >&2
+        exit 1
+    fi
+    sleep 1
+done
+[[ -f web/var/magelens-warden-fixture && -f "$runtime/hooks-active" ]]
+rm .warden/delay-db
+wait "$launcher_pid" || { cat "$project/restore.log" >&2; exit 1; }
+launcher_pid=
+cat "$project/restore.log"
 [[ $(docker image inspect --format '{{.Id}}' "$php_tag") == "$nginx_image" ]]
 [[ $(docker image inspect --format '{{.Id}}' "$nginx_tag") == "$php_image" ]]
 snapshot > "$project/recovered"
 diff -u "$project/before" "$project/recovered"
 check_store
+run_php php "${module#web/}/Test/MageLens/hooks.php" check-clean
 for marker in "$runtime/workflow.lock" "$runtime/runner-suite" "$runtime/hooks-active" "$runtime/warden-session" \
     "$coverage/.active-run" "$coverage/index.html" web/var/magelens-warden-fixture .magelens-coverage.lock; do
     [[ ! -e "$marker" && ! -L "$marker" ]] || { printf 'Interrupted run left %s behind.\n' "$marker" >&2; exit 1; }
 done
-echo 'Warden cleaned the interrupted run and restored the original images after both tags moved.'
+echo 'Warden waited for MariaDB, cleaned the interrupted fixtures, and restored the original images after both tags moved.'
 rm web/var/magelens-warden-interrupt
-"${warden_coverage[@]}"
+setsid "${warden_coverage[@]}" > "$project/complete.log" 2>&1 &
+launcher_pid=$!
+end=$((SECONDS+600))
+until [[ -s "$runtime/warden-session/coverage.pid" ]]; do
+    if ! kill -0 "$launcher_pid" 2>/dev/null || (( SECONDS >= end )); then
+        cat "$project/complete.log" >&2
+        exit 1
+    fi
+    sleep 1
+done
+# The launcher has released both reservation locks and must wait for this one during teardown.
+exec 8< "$project"
+flock -n 8
+until pgrep -P "$launcher_pid" -x flock >/dev/null; do
+    if ! kill -0 "$launcher_pid" 2>/dev/null || (( SECONDS >= end )); then
+        cat "$project/complete.log" >&2
+        exit 1
+    fi
+    sleep 1
+done
+exec 8<&-
+wait "$launcher_pid" || { cat "$project/complete.log" >&2; exit 1; }
+launcher_pid=
+cat "$project/complete.log"
 snapshot > "$project/after"
 diff -u "$project/before" "$project/after"
 [[ -z $(docker ps -aq --filter label=com.docker.compose.project=magelens-warden-e2e --filter label=com.docker.compose.service=runner) ]]
 check_store
+run_php php "${module#web/}/Test/MageLens/hooks.php" check-clean
+echo 'Warden completed normal teardown after the project reservation was released.'
 cd "$root/compose"
 node "$root/tests/warden/verify.cjs" "$project/$module"

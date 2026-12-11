@@ -17,6 +17,7 @@ if [[ ${1:-} == --project-directory && ${2:-} -ef "$MAGELENS_WARDEN_PROJECT" && 
         docker network inspect "${MAGELENS_WARDEN_NAME}_default" >/dev/null
         case "$MAGELENS_WARDEN_APPLY" in
             runner) set -- runner ;;
+            php) set -- php-fpm ;;
             application) set -- php-fpm nginx ;;
             *) exit 2 ;;
         esac

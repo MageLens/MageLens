@@ -57,6 +57,27 @@ export APPLICATION_PORT=${MAGELENS_TEST_PORT:-18080}
 export APPLICATION_HTTPS_PORT=${MAGELENS_TEST_HTTPS_PORT:-18443}
 export RUNNER_VIEW_PORT=${MAGELENS_TEST_VIEW_PORT:-16080}
 
+# Two Playwright workers run tests at the same time during one collection run;
+# each test attempt keeps only its own PHP requests (#72).
+prove_parallel_attempts() (
+    cleanup_parallel_attempts() {
+        local result=$?
+        ./bin/application-compose exec -T phpfpm php /application/docker/php/collection.php stop || result=1
+        rm -rf .runtime/parallel-attempts || result=1
+        find coverage -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + || result=1
+        exit "$result"
+    }
+    trap cleanup_parallel_attempts EXIT
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/theme-scope.php > .runtime/active-themes.json
+    ./bin/runner node bin/prepare.cjs --theme-roots .runtime/active-themes.json
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/xml-manifest.php
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/manifest.php
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/collection.php start
+    ./bin/runner node tests/verify-parallel-attempts.cjs run
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/collection.php stop
+    ./bin/runner node tests/verify-parallel-attempts.cjs verify
+)
+
 cleanup() {
     local result=$?
     trap - EXIT
@@ -219,6 +240,7 @@ fi
         php -d pcov.directory=/tmp -d pcov.exclude= /application/docker/php/e2e/php-report.test.php
     ./bin/application-compose exec -T phpfpm php /var/www/html/app/code/Application/Blog/Test/Configuration/merge.test.php
     run_xml_proofs "$theme" "$platform" "$mode"
+    if [[ "$runner" == playwright ]]; then prove_parallel_attempts; fi
     run_ui_component_proofs
     ./bin/runner node --test tests/verify-routing-native.cjs
     # Rendering fixtures need to execute through both HTML cache boundaries.

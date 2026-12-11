@@ -23,6 +23,7 @@ if [[ ! -f "$stage/composer.json" ]]; then
         "$package=$version" "$stage" --no-install --no-interaction
 fi
 cd "$stage"
+bash /application/docker/php/configure-composer-advisories.sh
 # Composer caches successful archives even when another HTTP transfer fails.
 # Give rate limits without a Retry-After header time to clear.
 for attempt in 1 2 3; do
