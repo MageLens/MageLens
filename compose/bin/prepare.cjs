@@ -100,7 +100,7 @@ function prepare({plain = false, runtimeOnly = false, updateReadme = false, them
     for (const directory of ['cypress/screenshots', 'cypress/videos']) fs.rmSync(directory, {recursive: true, force: true});
     fs.mkdirSync('coverage/raw/templates', {recursive: true});
     const run = {id: randomBytes(16).toString('hex'), runner: process.env.MAGELENS_RUNNER || 'cypress',
-        mode: {magelens: process.env.MAGELENS_MODE || null, magento: process.env.MAGENTO_MODE || null}, startedAt: new Date().toISOString(), roots: project.roots,
+        mode: {magelens: process.env.MAGELENS_MODE || null, magento: process.env.MAGENTO_MODE || null}, records: process.env.MAGELENS_RECORDS || null, startedAt: new Date().toISOString(), roots: project.roots,
         sources: Object.fromEntries(Object.entries(inputs).filter(([file]) => scoped(file)))};
     for (const collector of ['php', 'xml-ui']) {
         const directory = `coverage/raw/${collector}/${run.id}`;

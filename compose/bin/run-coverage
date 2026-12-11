@@ -124,6 +124,9 @@ case "$mode:$magento_mode" in
     fast:*) fail 'Magento is not in production mode. Run ./bin/deploy-production, or reinstall with --debug for Debug mode.' ;;
     *) fail 'Magento is not in developer mode. Run ./bin/deploy-production for Fast mode, or reinstall with your saved flags and --debug.' ;;
 esac
+# Fast mode stores PHP records compressed; MAGELENS_RECORDS overrides it to compare both in one mode.
+records=${MAGELENS_RECORDS:-$([[ "$mode" == fast ]] && echo compressed || echo raw)}
+[[ "$records" == raw || "$records" == compressed ]] || fail 'MAGELENS_RECORDS must be raw or compressed.'
 # A suite left running by an interrupted run would add its records to this run's coverage.
 if [[ -f .runtime/runner-suite ]]; then
     runner_exec bash bin/runner-suite check || fail 'Coverage did not start. See the message above.'
@@ -265,7 +268,7 @@ fi
 measure_event start preparation
 say 'Preparing fresh coverage'
 php_exec php /application/docker/php/theme-scope.php > .runtime/active-themes.json
-runner_exec -e MAGELENS_RUNNER="$runner" -e MAGELENS_MODE="$mode" -e MAGENTO_MODE="$magento_mode" node bin/prepare.cjs --theme-roots .runtime/active-themes.json ${readme_options[@]+"${readme_options[@]}"}
+runner_exec -e MAGELENS_RUNNER="$runner" -e MAGELENS_MODE="$mode" -e MAGENTO_MODE="$magento_mode" -e MAGELENS_RECORDS="$records" node bin/prepare.cjs --theme-roots .runtime/active-themes.json ${readme_options[@]+"${readme_options[@]}"}
 measure_event prepared
 if (( refresh_assets )); then
     php_exec bash /application/docker/php/refresh-assets.sh

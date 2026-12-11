@@ -70,6 +70,7 @@ if (realpath($_SERVER['SCRIPT_FILENAME']) === __FILE__) {
             throw new RuntimeException('Persistent PCOV manifest does not match the authoritative source inventory. Remove .runtime/pcov/*.pcov and rerun.');
         }
     }
+    $state['records'] = json_decode(file_get_contents('/coverage/run.json'), true, flags: JSON_THROW_ON_ERROR)['records'] ?? null;
     file_put_contents('/coverage/collector.json', json_encode($state, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
     echo $state['manifest'] ? "Reusing immutable PCOV manifest $manifest\n" : "Full discovery: this run will publish $manifest\n";
 }

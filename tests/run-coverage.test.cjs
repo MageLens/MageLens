@@ -536,6 +536,25 @@ if (runner === 'playwright') {
     }
 }
 
+for (const [mode, records, expected] of [['fast', undefined, 'compressed'], ['debug', undefined, 'raw'], ['fast', 'raw', 'raw'], ['debug', 'compressed', 'compressed']]) {
+    test(`${runner}: ${mode} mode ${records ? `with MAGELENS_RECORDS=${records} ` : ''}stores ${expected} PHP records`, t => {
+        workflow.env = {TEST_MODE: mode, TEST_MAGENTO_MODE: mode === 'fast' ? 'production' : 'developer', ...(records && {MAGELENS_RECORDS: records})};
+        t.after(() => { delete workflow.env; });
+        const result = workflow(t, [], '', false, runner);
+        assert.equal(result.status, 0, result.stderr);
+        assert.match(result.calls, new RegExp(`-e MAGELENS_RECORDS=${expected} .*node bin/prepare\\.cjs`));
+    });
+}
+
+test(`${runner}: an unknown PHP record storage fails before coverage`, t => {
+    workflow.env = {MAGELENS_RECORDS: 'zip'};
+    t.after(() => { delete workflow.env; });
+    const result = workflow(t, [], '', false, runner);
+    assert.equal(result.status, 1);
+    assert.equal(result.stderr.trim(), 'MAGELENS_RECORDS must be raw or compressed.');
+    assert.doesNotMatch(result.calls, /prepare\.cjs|collection\.php start/);
+});
+
 test(`${runner}: refreshes run only when requested`, t => {
     const result = workflow(t, ['--start', '--refresh-assets', '--refresh-cache', '--restart-php'], '', false, runner);
     assert.equal(result.status, 0, result.stderr);

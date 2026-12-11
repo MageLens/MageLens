@@ -88,6 +88,27 @@ function startCoverageCollection(): void
     }
 }
 
+function coverageRecordCompress(string $raw): string
+{
+    $compressed = $raw . '.gz';
+    $temporary = $compressed . '.tmp';
+    $source = @fopen($raw, 'rb');
+    $target = $source === false ? false : @gzopen($temporary, 'wb6');
+    $written = $target !== false;
+    while ($written && !feof($source)) {
+        $chunk = fread($source, 1048576);
+        $written = $chunk !== false && ($chunk === '' || gzwrite($target, $chunk) === strlen($chunk));
+    }
+    // zlib may report a full disk only when the stream is closed.
+    if ($target !== false) $written = gzclose($target) && $written;
+    if ($source !== false) fclose($source);
+    if (!$written || !chmod($temporary, 0644) || !rename($temporary, $compressed) || !unlink($raw)) {
+        if ($target !== false && is_file($temporary)) unlink($temporary);
+        throw new RuntimeException('Cannot compress the PHP coverage record');
+    }
+    return $compressed;
+}
+
 if (realpath($_SERVER['SCRIPT_FILENAME']) === __FILE__) {
     match ($argv[1] ?? '') {
         'start' => startCoverageCollection(),

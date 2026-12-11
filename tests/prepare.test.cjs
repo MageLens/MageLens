@@ -72,6 +72,7 @@ test('repeated runs reuse browser files while resetting all execution artifacts'
     prepare({themeRoots: []});
     const first = read('coverage/run.json');
     assert.deepEqual(first.mode, {magelens: null, magento: null}, 'Modes that preparation was not given are not guessed');
+    assert.equal(first.records, null, 'PHP record storage that preparation was not given is not guessed');
     fs.writeFileSync('coverage/old-record.json', '{}');
     write('.nyc_output/playwright-old.json', '{}');
     const javascriptOutput = fs.statSync('.nyc_output', {bigint: true}).ino;
@@ -273,4 +274,13 @@ test('the run records the MageLens and Magento modes it was prepared for', t => 
     Object.assign(process.env, {MAGELENS_MODE: 'fast', MAGENTO_MODE: 'production'});
     prepare({themeRoots: []});
     assert.deepEqual(read('coverage/run.json').mode, {magelens: 'fast', magento: 'production'});
+});
+
+test('the run records the PHP record storage it was prepared for', t => {
+    fixture(t);
+    const saved = process.env.MAGELENS_RECORDS;
+    t.after(() => { saved === undefined ? delete process.env.MAGELENS_RECORDS : process.env.MAGELENS_RECORDS = saved; });
+    process.env.MAGELENS_RECORDS = 'compressed';
+    prepare({themeRoots: []});
+    assert.equal(read('coverage/run.json').records, 'compressed');
 });

@@ -62,4 +62,22 @@ $failure = coverageCollectionFailureSummary(['/coverage/layout.xml-error', '/cov
 check(str_contains($failure, '2 failed request records') && str_contains($failure, 'Layout evidence exceeded 32768')
     && str_contains($failure, 'Cannot attribute native XML family effect') && !str_contains($failure, 'Other collector failures'),
     'XML collection failures must be diagnosable');
-echo "PASS: reporting waits for active requests; closing is idempotent; new runs use fresh tokens.\n";
+// Fast mode stores each PHP record compressed; a failed compression keeps the raw record and publishes nothing.
+mkdir('/coverage/compress');
+$bytes = random_bytes(65536);
+file_put_contents('/coverage/compress/r.pcov', $bytes);
+check(coverageRecordCompress('/coverage/compress/r.pcov') === '/coverage/compress/r.pcov.gz', 'Compression must return the compressed record');
+check(!file_exists('/coverage/compress/r.pcov') && !file_exists('/coverage/compress/r.pcov.gz.tmp'), 'Compression must leave only the compressed record');
+check(file_get_contents('compress.zlib:///coverage/compress/r.pcov.gz') === $bytes, 'Compressed record must restore the original bytes');
+check((fileperms('/coverage/compress/r.pcov.gz') & 0777) === 0644, 'Compressed record must be readable by the reporting container');
+file_put_contents('/coverage/compress/f.pcov', $bytes);
+mkdir('/coverage/compress/f.pcov.gz.tmp');
+try {
+    coverageRecordCompress('/coverage/compress/f.pcov');
+    check(false, 'Compression into an unwritable temporary file must fail');
+} catch (RuntimeException $error) {
+    check($error->getMessage() === 'Cannot compress the PHP coverage record', 'Compression failure must be reported');
+}
+check(file_get_contents('/coverage/compress/f.pcov') === $bytes && !file_exists('/coverage/compress/f.pcov.gz')
+    && is_dir('/coverage/compress/f.pcov.gz.tmp'), 'Failed compression must keep the raw record and publish nothing');
+echo "PASS:reporting waits for active requests; closing is idempotent; new runs use fresh tokens.\n";
