@@ -105,7 +105,7 @@ check(coverageRecords('/coverage/records', 'compressed') === [
 ], 'Compressed records, including CLI child records, must be listed by name');
 $refused = static function (string $storage) {
     try {
-        coverageRecords('/coverage/records', $storage === 'raw' ? null : $storage);
+        coverageRecords('/coverage/records', $storage);
     } catch (RuntimeException $error) {
         return $error->getMessage();
     }

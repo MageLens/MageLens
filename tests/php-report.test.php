@@ -179,7 +179,7 @@ PHTML;
     unlink("$root/compressed/full.pcov.gz");
     $exported('hits', "$root/raw.manifest");
     $merged = static fn(string $storage): array => pcov_manifest_merge("$root/raw.manifest",
-        array_values(coverageRecords("$root/$storage", $storage === 'raw' ? null : $storage)));
+        array_values(coverageRecords("$root/$storage", $storage)));
     $rawMerge = $merged('raw');
     check($rawMerge['coverage_complete'] && $rawMerge['coverage'] === $merged('compressed')['coverage'], 'Compressed records merge differently');
     echo "PASS: real PCOV hits, PHP-only lines, original source HTML, mixed lines, unvisited files and changed-source rejection.\n";
