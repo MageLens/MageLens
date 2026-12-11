@@ -227,6 +227,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo sysctl -w vm.max_map_count=262144
+          mkcert -install
           ddev config global --instrumentation-opt-in=false
           DDEV_E2E_DIR=$(mktemp -d) bash tests/ddev/e2e.sh
 

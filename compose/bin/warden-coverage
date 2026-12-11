@@ -152,9 +152,9 @@ restore() {
             [[ $(image_id "$id") == "$(cat "$session/$service.image")" ]] || return 1
         done
         if [[ -s "$session/url" ]]; then url=$(cat "$session/url") || return 1
-        else url=$(php_exec php < "$ROOT/docker/warden/preflight.php") || return 1
+        else url=$(php_exec php < "$ROOT/docker/php/store-preflight.php") || return 1
         fi
-        php_exec bash -s -- "$url" < "$ROOT/docker/warden/storefront-ready.sh" || return 1
+        php_exec bash -s -- "$url" Warden < "$ROOT/docker/php/storefront-ready.sh" || return 1
     fi
     ids=$(runner_ids -aq) || return 1
     if [[ -n "$ids" ]]; then

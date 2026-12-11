@@ -78,7 +78,7 @@ function recoveryFixture(t) {
     fs.writeFileSync(path.join(project, '.env'), 'WARDEN_ENV_NAME=shop\nWARDEN_ENV_TYPE=magento2\n');
     for (const file of ['dependencies.yaml', 'bin/common', 'bin/dependencies', 'bin/coverage-cleanup',
         'bin/warden-coverage', 'docker/warden/adapter.sh', 'docker/warden/magelens-warden-compose',
-        'docker/warden/storefront-ready.sh']) {
+        'docker/php/storefront-ready.sh', 'docker/php/store-preflight.php']) {
         const target = path.join(workspace, file);
         fs.mkdirSync(path.dirname(target), {recursive: true});
         fs.copyFileSync(path.resolve(__dirname, '../compose', file), target);
@@ -122,6 +122,9 @@ if (command === 'compose') {
             process.stdout.write(result.stdout);
             process.stderr.write(result.stderr);
             process.exit(result.status ?? 1);
+        } else if (options.length === 3 && options[2] === 'php') {
+            if (fs.readFileSync(0, 'utf8') !== fs.readFileSync(__dirname + '/workspace/docker/php/store-preflight.php', 'utf8')) process.exit(2);
+            console.log('https://app.shop.test/');
         } else if (options[2] === 'timeout') {
             if (databaseProbes() <= unavailable) process.exit(1);
         } else if (options.includes('/application/docker/php/collection.php')) {
@@ -169,6 +172,16 @@ test('Warden recovery waits through a Traefik 404 and requires a successful stor
     assert.equal(calls().filter(call => call.includes('curl')).length, 2);
     assert.equal(fs.existsSync(session), false);
     assert.equal(fs.existsSync(lease), false);
+});
+
+test('Warden recovers the storefront URL from Magento for sessions predating the saved URL', t => {
+    const {session, run, attached, calls} = recoveryFixture(t);
+    attached();
+    fs.unlinkSync(path.join(session, 'url'));
+    const recovered = run();
+    assert.equal(recovered.status, 0, recovered.stderr);
+    assert.deepEqual(calls().filter(call => call[0] === 'curl').map(call => call.at(-1)), ['https://app.shop.test/']);
+    assert.equal(fs.existsSync(session), false);
 });
 
 test('Warden recovery follows same-origin storefront redirects to a successful response', t => {

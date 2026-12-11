@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Elastic-2.0
 # License: see LICENSE in the repository root.
 
-# Run inside the restored PHP container so Docker and Warden startup time
+# Run inside the restored PHP container so service startup time
 # does not count against the storefront's readiness deadline.
 set -euo pipefail
 
@@ -18,9 +18,9 @@ storefront_authority() {
 
 url=$1
 authority=$(storefront_authority "$url")
-deadline=$((SECONDS + 30))
+deadline=$((SECONDS + ${3:-30}))
 status=000
-# Container health can pass before Traefik has picked up the new nginx address.
+# Container health can pass before the router has picked up the new web container.
 while (( SECONDS < deadline )); do
     target=$url
     for (( redirects=0; redirects<=5 && SECONDS<deadline; redirects++ )); do
@@ -40,5 +40,5 @@ while (( SECONDS < deadline )); do
     done
     if (( SECONDS < deadline )); then sleep 1; fi
 done
-printf 'The restored Warden storefront did not become ready (HTTP %s).\n' "$status" >&2
+printf 'The restored %s storefront did not become ready (HTTP %s).\n' "$2" "$status" >&2
 exit 1

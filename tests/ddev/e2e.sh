@@ -28,7 +28,9 @@ ddev config --project-type=magento2 --php-version=8.4 --docroot=pub --project-na
 ddev add-on get ddev/ddev-opensearch --version 2.2.2
 ddev start -y
 version=$(awk -F'"' '/^MAGEOS_VERSION:/ {print $2}' "$root/compose/dependencies.yaml")
-ddev composer create-project --no-interaction --no-progress --prefer-dist --repository=https://repo.mage-os.org/ "mage-os/project-community-edition:$version" .
+ddev composer create-project --no-install --no-interaction --no-progress --prefer-dist --repository=https://repo.mage-os.org/ "mage-os/project-community-edition:$version" .
+ddev exec bash -s < "$root/compose/docker/php/configure-composer-advisories.sh"
+ddev composer install --no-interaction --no-progress --prefer-dist
 module=app/code/Vitalii/TodoList
 mkdir -p "$module/Test/Playwright"
 cp -R "$root/tests/fixtures/todo/module/." "$module/"
