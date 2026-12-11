@@ -33,7 +33,7 @@ if (trim((string) @file_get_contents('/coverage/.active-run')) !== $run) {
     throw new RuntimeException('This CLI command requires the active coverage run');
 }
 $id = bin2hex(random_bytes(16));
-$entry = $tool === 'magerun' ? 'bin/n98-magerun2.phar' : 'bin/magento';
+$entry = $tool === 'magerun' ? (getenv('MAGELENS_MAGERUN_PHAR') ?: 'bin/n98-magerun2.phar') : 'bin/magento';
 putenv('MAGELENS_CLI_COVERAGE=' . $run . ':' . $id . ':' . $tool);
 // A separate variable keeps collectors in images built before attempt IDs working.
 putenv('MAGELENS_CLI_COVERAGE_ATTEMPT' . ($attempt === null ? '' : '=' . $attempt));

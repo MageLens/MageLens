@@ -10,7 +10,7 @@ License: see LICENSE in the repository root.
 
 # MageLens: Magento 2 and Mage-OS full stack coverage with Docker
 
-**See which PHP, JavaScript and templates your tests execute, and which Magento XML declarations take effect.** MageLens sets up a local Magento Open Source or Mage-OS environment in Docker and collects full stack coverage from end-to-end and functional tests with Cypress or Playwright.
+**See which PHP, JavaScript and templates your tests execute, and which Magento XML declarations take effect.** MageLens collects full stack coverage from end-to-end and functional tests on Magento Open Source and Mage-OS. Create a local store with Docker Compose or connect to an existing Warden or DDEV store.
 
 **[Website](https://magelens.dev/)** · [Real-world Magento E2E coverage guide](https://magelens.dev/guides/parallel-magento-e2e-coverage/)
 
@@ -33,19 +33,33 @@ Use the same browser-based flows for **functional testing** by mocking external 
 
 ## Quick start
 
+| Your setup | Start here |
+| --- | --- |
+| Create a local store with Docker Compose (Mark Shust) | [Docker Compose](#docker-compose) |
+| Keep your existing Warden store | [Warden](#warden) |
+| Keep your existing DDEV store | [DDEV](#ddev) |
+
+### Docker Compose
+
 On Linux, Windows with WSL2, or macOS with Apple Silicon, run this inside the empty directory you want to use for MageLens. It downloads the latest stable release:
 
 ```bash
 bash -c "$(wget -qO- https://raw.githubusercontent.com/MageLens/MageLens/main/bootstrap.sh)" --
 ```
 
-To install a specific release, prefix the command with `MAGELENS_VERSION=v1.8.2`, replacing the tag as needed. Append installer options after `--`, for example `--mageos --hyva --playwright`.
+To try a prerelease or install a specific stable version, replace `vX.Y.Z` with its tag from [GitHub Releases](https://github.com/MageLens/MageLens/releases) and run this in a separate empty directory.
+
+```bash
+MAGELENS_VERSION=vX.Y.Z bash -c "$(wget -qO- https://raw.githubusercontent.com/MageLens/MageLens/main/bootstrap.sh)" --
+```
+
+Append installer options after `--`, for example `--mageos --hyva --playwright`.
 
 If you have already cloned or downloaded MageLens, run `./install.sh` from its project directory. When upgrading an existing installation, repeat its platform, theme and runner flags to install the PHP extension required for XML coverage.
 
 New installations use PHP 8.5 by default. Add `--php 8.4` to select PHP 8.4. Reinstalling keeps the saved PHP series. For older profiles, MageLens checks the installed container and saved build inputs, with PHP 8.4 as the fallback. Use `--php 8.5` to switch an existing installation. PHP 8.6 is planned.
 
-Installation pulls compatible, digest-pinned Cypress or Playwright and PHP/PCOV images from GHCR when the checkout matches a published release. PHP applies a small local UID/GID layer. Use `./install.sh --build-from-source` (with your platform, theme and runner flags) to build everything locally. Unpublished or modified image inputs and unsupported architectures fall back to source builds; registry or provenance failures stop installation. Linux amd64 and arm64 images are published, including native images for Apple Silicon. GHCR retains prebuilt images for at least three years (1,096 days) after a MageLens release is published. The latest release, the five most recently published releases and pinned releases keep their images beyond that window. Checkouts without published images or with modified inputs build from source. Application packages, credentials and databases remain local. Custom npm dependencies are installed when the project lock differs from the bundled dependencies.
+Installation pulls compatible, digest-pinned Cypress or Playwright and PHP/PCOV images from GHCR when the checkout matches a published release. PHP applies a small local UID/GID layer. Use `./install.sh --build-from-source` (with your platform, theme and runner flags) to build everything locally. Unpublished or modified image inputs and unsupported architectures fall back to source builds; registry or provenance failures stop installation. Linux amd64 and arm64 images are published, including native images for Apple Silicon. GHCR retains prebuilt images for at least three years (1,096 days) after a MageLens release is published. The Latest stable release, the five most recent stable releases, pinned releases, and published prereleases keep their images beyond that window. Checkouts without published images or with modified inputs build from source. Application packages, credentials and databases remain local. Custom npm dependencies are installed when the project lock differs from the bundled dependencies.
 
 The command above installs Magento Open Source with Luma and Cypress. Add `--mageos` to install Mage-OS instead. On Linux and Apple Silicon macOS, both platforms are tested with every storefront and browser runner combination:
 
@@ -104,8 +118,33 @@ Fresh installations create the Admin account `application` / `ApplicationOnly123
 
 Open the live runner before starting `./bin/run-coverage` to watch either runner's browser through noVNC. The viewer is read-only. Use your selected domain in these URLs if you changed it during setup.
 
+### Use an existing store
+
+Warden and DDEV run Playwright against an already installed local Magento or Mage-OS store. Download the source archive of a [MageLens release](https://github.com/MageLens/MageLens/releases) that includes the adapter and extract it outside the store. Run the adapter from the archive’s `compose/` directory. It prepares the coverage tools on the first run. CI exercises Warden 0.16.1 and DDEV 1.25.6 on Linux with PHP 8.4, Luma, and Playwright.
+
+Use a bind-mounted development store with a working HTTPS storefront. Set Magento to developer mode and disable the `full_page` and `block_html` caches, static file signing, and asset merging, minification, and bundling. Add your Playwright specs to `playwright/e2e/` in MageLens or `Test/Playwright/` in a store module. Import the [MageLens Playwright fixture](docs/coverage.md#use-your-project) so the browser run collects coverage.
+
+Both adapters temporarily restart the store’s services for coverage and restore them when the run finishes. Open `coverage/index.html` in the MageLens directory. If a run is interrupted and restoration is incomplete, repeat the same adapter command with `--restore` after it stops.
+
+### Warden
+
+Start the local store with [Warden](https://docs.warden.dev/installing.html). Set `WARDEN_VARNISH=0` and stop any running Varnish service for this store. Have `flock` available and run as the same numeric user as Warden PHP. From MageLens’s `compose/` directory, pass the absolute path to the folder containing the store’s Warden `.env`.
+
+```bash
+./bin/warden-coverage /absolute/path/to/warden-store
+```
+
+### DDEV
+
+Start the local store with `ddev start`. Use a bind-mounted project with Mutagen disabled and no existing Mutagen session or sync volume. Have `flock` or Perl available and run as the same user as DDEV. From MageLens’s `compose/` directory, pass the absolute path to the Magento root containing `.ddev/config.yaml`. [DDEV installation](https://docs.ddev.com/en/stable/users/install/ddev-installation/)
+
+```bash
+./bin/ddev-coverage /absolute/path/to/ddev-store
+```
+
 ## Requirements
 
+These requirements apply when MageLens creates the store with Docker Compose.
 - Docker Engine/Desktop with Compose **2.24.4+**, running Linux containers; Git, Bash, wget, and tar.
 - See the [wiki roadmap](https://github.com/MageLens/MageLens/wiki/Roadmap) for official host support and the configurations tested in CI.
 - Allocate at least **6 GB RAM** to Docker (8 GB recommended) and roughly **15 GB free disk** for the first build.

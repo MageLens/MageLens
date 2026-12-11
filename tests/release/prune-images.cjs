@@ -186,18 +186,20 @@ function prune(execute = executeApi, options = {}) {
         return semverCompare(versionFromTag(b.tag_name), versionFromTag(a.tag_name));
     });
 
-    const latestTag = publishedReleases.length ? api.get(`${releasesEndpoint}/latest`).tag_name : null;
-    assert.ok(!publishedReleases.length || publishedReleases.some(release => release.tag_name === latestTag), 'Latest release missing from release inventory');
+    const stableReleases = publishedReleases.filter(release => !release.prerelease);
+    const latestTag = stableReleases.length ? api.get(`${releasesEndpoint}/latest`).tag_name : null;
+    assert.ok(!stableReleases.length || stableReleases.some(release => release.tag_name === latestTag), 'Latest stable release missing from release inventory');
+    const newestStable = new Set(stableReleases.slice(0, MINIMUM_RELEASES_RETAINED));
     const protectedReleases = new Set();
-    publishedReleases.forEach((release, index) => {
+    publishedReleases.forEach(release => {
         const version = versionFromTag(release.tag_name);
         const ageMs = release.published_at ? now - new Date(release.published_at).getTime() : 0;
         const isLatest = release.tag_name === latestTag;
         const isRecent = ageMs <= RETENTION_WINDOW_MS;
-        const isWithinTopFive = index < MINIMUM_RELEASES_RETAINED;
+        const isWithinTopFive = newestStable.has(release);
         const isPinned = pinnedSet.has(version) || pinnedSet.has(release.tag_name);
 
-        if (isLatest || isRecent || isWithinTopFive || isPinned) {
+        if (release.prerelease || isLatest || isRecent || isWithinTopFive || isPinned) {
             protectedReleases.add(release);
         }
     });
