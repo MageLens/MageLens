@@ -151,6 +151,37 @@ PHTML;
     } catch (RuntimeException $error) {
         check(str_contains($error->getMessage(), 'missing or changed'), $error->getMessage());
     }
+    // Fast mode stores records compressed: they must load, bootstrap a manifest and merge exactly as raw records.
+    require_once '/opt/pcov-tools/pcov_manifest_tools.php';
+    require_once dirname(getenv('MAGELENS_REPORT_DATA') ?: (require __DIR__ . '/project-root.php') . '/docker/php/report-data.php') . '/collection.php';
+    $environment = str_repeat('e', 64);
+    $exported = static function (string $name, ?string $manifest) use ($root, $scope, $mixed, $environment): void {
+        pcov\start();
+        ob_start();
+        include $mixed;
+        ob_end_clean();
+        pcov\stop();
+        check(pcov\export("$root/raw/$name.pcov", $manifest, $environment, pcov\inclusive, array_keys($scope)) !== false, "PCOV did not export $name");
+        copy("$root/raw/$name.pcov", "$root/compressed/$name.pcov");
+        coverageRecordCompress("$root/compressed/$name.pcov");
+    };
+    mkdir("$root/raw");
+    mkdir("$root/compressed");
+    $exported('full', null);
+    $rawRecords = coverageRecords("$root/raw", null);
+    $compressedRecords = coverageRecords("$root/compressed", 'compressed');
+    check(pcov_record_load($rawRecords['full']) === pcov_record_load($compressedRecords['full']), 'Compressed record loads differently');
+    pcov_manifest_bootstrap("$root/raw.manifest", $environment, array_values($rawRecords));
+    pcov_manifest_bootstrap("$root/compressed.manifest", $environment, array_values($compressedRecords));
+    check(pcov_record_load("$root/raw.manifest")['records'] === pcov_record_load("$root/compressed.manifest")['records'],
+        'Compressed records bootstrap a different manifest');
+    unlink("$root/raw/full.pcov");
+    unlink("$root/compressed/full.pcov.gz");
+    $exported('hits', "$root/raw.manifest");
+    $merged = static fn(string $storage): array => pcov_manifest_merge("$root/raw.manifest",
+        array_values(coverageRecords("$root/$storage", $storage === 'raw' ? null : $storage)));
+    $rawMerge = $merged('raw');
+    check($rawMerge['coverage_complete'] && $rawMerge['coverage'] === $merged('compressed')['coverage'], 'Compressed records merge differently');
     echo "PASS: real PCOV hits, PHP-only lines, original source HTML, mixed lines, unvisited files and changed-source rejection.\n";
 } finally {
     $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
