@@ -10,7 +10,7 @@ License: see LICENSE in the repository root.
 
 # MageLens: Magento 2 and Mage-OS full stack coverage with Docker
 
-**See which PHP, JavaScript and templates your tests execute, and which Magento XML declarations take effect.** MageLens sets up a local Magento Open Source or Mage-OS environment in Docker and collects full stack coverage from end-to-end and functional tests with Cypress or Playwright.
+**See which PHP, JavaScript and templates your tests execute, and which Magento XML declarations take effect.** MageLens collects full stack coverage from end-to-end and functional tests on Magento Open Source and Mage-OS. Create a local store with Docker Compose or connect to an existing Warden or DDEV store.
 
 **[Website](https://magelens.dev/)** · [Real-world Magento E2E coverage guide](https://magelens.dev/guides/parallel-magento-e2e-coverage/)
 
@@ -31,27 +31,15 @@ The project observed **low coverage overhead and near-native performance** while
 
 Use the same browser-based flows for **functional testing** by mocking external integrations such as ERP, shipping and tax services. This keeps tests independent of those services and helps provide faster pull request feedback. For release testing, run end-to-end scenarios against the integrations you need to validate.
 
-## Repository layout
-
-The installable project lives in [`compose/`](compose/). For a fresh contributor checkout, run `cd compose` before `./install.sh`, `./bin/run-coverage` and other application commands. Bootstrap installations already place those files at the installed project root. If you installed from Git before the move, follow the migration below first.
-
-Maintenance instructions and CI qualification stay at the repository root: see [AGENTS.md](AGENTS.md) and [tests/README.md](tests/README.md). For application development, use [compose/AGENTS.md](compose/AGENTS.md).
-
-### Upgrade an installed Git checkout
-
-Back up the database and local files, including ignored files. Finish any install or coverage run. Before updating Git, run `./bin/application-compose down` from the old checkout root. Use plain `down` to retain the named database and Composer volumes.
-
-After updating Git, run the following from the repository root, before installing or running maintainer checks. The copy requires rsync and enough disk space for a second copy of the local application.
-
-```bash
-./migrate-checkout.sh && cd compose && ./bin/start && ./bin/magento --version
-```
-
-If you already updated Git with containers present, the helper prints their IDs and owning directories. For the IDs belonging to this checkout, run `docker stop <ids>` and then `docker rm <ids>`, without volume flags. Rerun the helper. If another checkout owns the project, resolve that ownership before continuing.
-
-The helper copies the Magento source, environment, runtime profile, generated commands, browser tests and coverage output. It pins the original Compose project name so the recreated services mount the existing database. If a destination file differs, reconcile the listed paths and rerun. The originals stay at the repository root. Review custom files outside the copied directories, links to external paths and absolute host paths in local overrides. Confirm your existing storefront data, domain and test suite from `compose/` before removing old copies.
-
 ## Quick start
+
+| Your setup | Start here |
+| --- | --- |
+| Create a local store with Docker Compose (Mark Shust) | [Docker Compose](#docker-compose) |
+| Keep your existing Warden store | [Warden](#warden) |
+| Keep your existing DDEV store | [DDEV](#ddev) |
+
+### Docker Compose
 
 On Linux, Windows with WSL2, or macOS with Apple Silicon, run this inside the empty directory you want to use for MageLens. It downloads the latest stable release:
 
@@ -59,13 +47,19 @@ On Linux, Windows with WSL2, or macOS with Apple Silicon, run this inside the em
 bash -c "$(wget -qO- https://raw.githubusercontent.com/MageLens/MageLens/main/bootstrap.sh)" --
 ```
 
-To install a specific release, prefix the command with `MAGELENS_VERSION=v1.8.2`, replacing the tag as needed. Append installer options after `--`, for example `--mageos --hyva --playwright`.
+To try a prerelease or install a specific stable version, replace `vX.Y.Z` with its tag from [GitHub Releases](https://github.com/MageLens/MageLens/releases) and run this in a separate empty directory.
+
+```bash
+MAGELENS_VERSION=vX.Y.Z bash -c "$(wget -qO- https://raw.githubusercontent.com/MageLens/MageLens/main/bootstrap.sh)" --
+```
+
+Append installer options after `--`, for example `--mageos --hyva --playwright`.
 
 If you have already cloned or downloaded MageLens, run `./install.sh` from its project directory. When upgrading an existing installation, repeat its platform, theme and runner flags to install the PHP extension required for XML coverage.
 
 New installations use PHP 8.5 by default. Add `--php 8.4` to select PHP 8.4. Reinstalling keeps the saved PHP series. For older profiles, MageLens checks the installed container and saved build inputs, with PHP 8.4 as the fallback. Use `--php 8.5` to switch an existing installation. PHP 8.6 is planned.
 
-Installation pulls compatible, digest-pinned Cypress or Playwright and PHP/PCOV images from GHCR when the checkout matches a published release. PHP applies a small local UID/GID layer. Use `./install.sh --build-from-source` (with your platform, theme and runner flags) to build everything locally. Unpublished or modified image inputs and unsupported architectures fall back to source builds; registry or provenance failures stop installation. Linux amd64 and arm64 images are published, including native images for Apple Silicon. GHCR retains prebuilt images for at least three years (1,096 days) after a MageLens release is published. The latest release, the five most recently published releases and pinned releases keep their images beyond that window. Checkouts without published images or with modified inputs build from source. Application packages, credentials and databases remain local. Custom npm dependencies are installed when the project lock differs from the bundled dependencies.
+Installation pulls compatible, digest-pinned Cypress or Playwright and PHP/PCOV images from GHCR when the checkout matches a published release. PHP applies a small local UID/GID layer. Use `./install.sh --build-from-source` (with your platform, theme and runner flags) to build everything locally. Unpublished or modified image inputs and unsupported architectures fall back to source builds; registry or provenance failures stop installation. Linux amd64 and arm64 images are published, including native images for Apple Silicon. GHCR retains prebuilt images for at least three years (1,096 days) after a MageLens release is published. The Latest stable release, the five most recent stable releases, pinned releases, and published prereleases keep their images beyond that window. Checkouts without published images or with modified inputs build from source. Application packages, credentials and databases remain local. Custom npm dependencies are installed when the project lock differs from the bundled dependencies.
 
 The command above installs Magento Open Source with Luma and Cypress. Add `--mageos` to install Mage-OS instead. On Linux and Apple Silicon macOS, both platforms are tested with every storefront and browser runner combination:
 
@@ -124,8 +118,33 @@ Fresh installations create the Admin account `application` / `ApplicationOnly123
 
 Open the live runner before starting `./bin/run-coverage` to watch either runner's browser through noVNC. The viewer is read-only. Use your selected domain in these URLs if you changed it during setup.
 
+### Use an existing store
+
+Warden and DDEV run Playwright against an already installed local Magento or Mage-OS store. Download the source archive of a [MageLens release](https://github.com/MageLens/MageLens/releases) that includes the adapter and extract it outside the store. Run the adapter from the archive’s `compose/` directory. It prepares the coverage tools on the first run.
+
+Use a bind-mounted development store with a working HTTPS storefront. Set Magento to developer mode and disable the `full_page` and `block_html` caches, static file signing, and asset merging, minification, and bundling. Add your Playwright specs to `playwright/e2e/` in MageLens or `Test/Playwright/` in a store module. Import the [MageLens Playwright fixture](compose/docs/coverage.md#use-your-project) so the browser run collects coverage.
+
+Both adapters temporarily restart the store’s services for coverage and restore them when the run finishes. Open `coverage/index.html` in the MageLens directory. If a run is interrupted and restoration is incomplete, repeat the same adapter command with `--restore` after it stops.
+
+### Warden
+
+Start the local store with [Warden](https://docs.warden.dev/installing.html). Keep Varnish disabled (`WARDEN_VARNISH=0`) and have `flock` available. From MageLens’s `compose/` directory, pass the absolute path to the folder containing the store’s Warden `.env`.
+
+```bash
+./bin/warden-coverage /absolute/path/to/warden-store
+```
+
+### DDEV
+
+Start the local store with `ddev start`, using bind mounts with Mutagen disabled. From MageLens’s `compose/` directory, pass the absolute path to the Magento root containing `.ddev/config.yaml`. See [DDEV installation](https://docs.ddev.com/en/stable/users/install/ddev-installation/) to set up DDEV.
+
+```bash
+./bin/ddev-coverage /absolute/path/to/ddev-store
+```
+
 ## Requirements
 
+These requirements apply when MageLens creates the store with Docker Compose.
 - Docker Engine/Desktop with Compose **2.24.4+**, running Linux containers; Git, Bash, wget, and tar.
 - See the [wiki roadmap](https://github.com/MageLens/MageLens/wiki/Roadmap) for official host support and the configurations tested in CI.
 - Allocate at least **6 GB RAM** to Docker (8 GB recommended) and roughly **15 GB free disk** for the first build.
@@ -216,6 +235,26 @@ Select Playwright during installation with `./install.sh --playwright`, then use
 For installations created by MageLens, changing `MAGENTO_VERSION` updates Magento Open Source; changing `MAGEOS_VERSION` updates Mage-OS when installed with `--mageos`. Updates preserve client modules, configuration, media, and the database. Installation stops if an update conflicts with local edits. Back up the database before upgrading; application setup can change its schema. Downgrades and switching platforms require a separate checkout and database.
 
 For a copied project, manage Magento dependencies through its own `composer.json` and `composer.lock`. Review the [Cypress compatibility patches](compose/patches/cypress/README.md) when changing Magento versions.
+
+## Repository layout
+
+The installable project lives in [`compose/`](compose/). For a fresh contributor checkout, run `cd compose` before `./install.sh`, `./bin/run-coverage` and other application commands. Bootstrap installations already place those files at the installed project root. If you installed from Git before the move, follow the migration below first.
+
+Maintenance instructions and CI qualification stay at the repository root: see [AGENTS.md](AGENTS.md) and [tests/README.md](tests/README.md). For application development, use [compose/AGENTS.md](compose/AGENTS.md).
+
+### Upgrade an installed Git checkout
+
+Back up the database and local files, including ignored files. Finish any install or coverage run. Before updating Git, run `./bin/application-compose down` from the old checkout root. Use plain `down` to retain the named database and Composer volumes.
+
+After updating Git, run the following from the repository root, before installing or running maintainer checks. The copy requires rsync and enough disk space for a second copy of the local application.
+
+```bash
+./migrate-checkout.sh && cd compose && ./bin/start && ./bin/magento --version
+```
+
+If you already updated Git with containers present, the helper prints their IDs and owning directories. For the IDs belonging to this checkout, run `docker stop <ids>` and then `docker rm <ids>`, without volume flags. Rerun the helper. If another checkout owns the project, resolve that ownership before continuing.
+
+The helper copies the Magento source, environment, runtime profile, generated commands, browser tests and coverage output. It pins the original Compose project name so the recreated services mount the existing database. If a destination file differs, reconcile the listed paths and rerun. The originals stay at the repository root. Review custom files outside the copied directories, links to external paths and absolute host paths in local overrides. Confirm your existing storefront data, domain and test suite from `compose/` before removing old copies.
 
 ## Work with the source
 

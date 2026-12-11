@@ -20,7 +20,7 @@ function manifest(directory, root = projectFile(), env = process.env) {
         assert.equal(entry.inputs, inputs(root, kind), 'Stale image inputs');
         return [kind, {inputs: entry.inputs, digest: entry.digest}];
     }))]));
-    return validateManifest({schema: 1, phpVariants: true, expirationProtocol, platform: 'linux/amd64', images: entries['linux/amd64'], version: read(path.join(root, 'package.json')).version, platforms: entries});
+    return validateManifest({schema: 1, phpVariants: true, expirationProtocol, releaseCommit: env.RELEASE_SHA, platform: 'linux/amd64', images: entries['linux/amd64'], version: read(path.join(root, 'package.json')).version, platforms: entries});
 }
 module.exports = {manifest};
 if (require.main === module) {
@@ -28,6 +28,6 @@ if (require.main === module) {
     if (action === 'record') {
         const [kind, fingerprint, digest, file] = args;
         write(file, {kind, platform: process.env.MAGELENS_IMAGE_PLATFORM, inputs: fingerprint, digest, sha: process.env.RELEASE_SHA, run: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT});
-    } else if (action === 'manifest') write(args[1], manifest(args[0]));
+    } else if (action === 'manifest') write(args[1], manifest(args[0], args[2]));
     else throw new Error('Unknown image manifest command');
 }

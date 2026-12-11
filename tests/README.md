@@ -59,11 +59,29 @@ Uploads run even after failures. Only explicitly selected counters and structure
 
 Every job runs one installation, with at most four Mage-OS and two Magento jobs in parallel on separate standard hosted VMs. The acceptance harness has a 130-minute limit. The Windows job has a 180-minute timeout including up to 25 minutes for WSL2 setup. Other E2E jobs have a 150-minute timeout. These limits leave time for cleanup and uploads. CI stores installations under `MAGELENS_TEST_TMPDIR` on disk, avoiding Ubuntu 26’s RAM-backed `/tmp`. Disposable hosted Linux jobs remove unused Android/.NET/GHC/CodeQL SDK directories. Before installation, both the host and its Linux Docker engine must provide at least 25 GiB free disk and 6 GiB RAM; a sparse VM disk cannot hide an exhausted Windows host drive. Docker resources are never globally pruned. No local RAM or disk is consumed by installations. Cleanup addresses only the registered test project and volumes. Canceled/force-terminated jobs cannot qualify, and GitHub disposes of the hosted VM.
 
-After an authorized release PR is merged, run **Actions → Publish release → Run workflow** on `main`, supplying the successful PR CI run ID and the full merged commit SHA. The publisher checks the exact run attempt's qualification and requires identical Git trees for the tested candidate and released commit, then builds both PHP variants and both browser runner images for Linux amd64 and arm64 and runs PHP report checks, browser recovery checks and the eleven Cypress regressions against those final images. It publishes them directly to GHCR, attaches the digest-pinned `images.json` manifest and publishes changelog notes; it does not repeat the application E2E matrix. These final image checks supplement the full PR qualification of the identical source tree. Cleanup follows the [release image retention policy](../README.md#quick-start) and removes unreferenced images from failed releases after 14 days. For a release eligible for expiration, cleanup marks the manifest expired and waits at least 14 more days before removing unshared images. The three GHCR packages must allow anonymous pulls and grant this repository admin access for version cleanup. On first publication GHCR creates private packages: set all three packages to Public in their settings and rerun the publisher. Until the first image release succeeds, cleanup retains only the newest candidate per package for that setup. A visibility or cleanup failure fails the publisher. Publish while the qualification artifact is still available.
+## Publish and promote a release
 
-```bash
-gh workflow run release.yml --ref main -f ci-run=RUN_ID -f release-sha=MERGED_COMMIT_SHA
-```
+1. After an authorized release PR is merged to `main`, run **Publish prerelease** on `main` with the successful PR CI run ID and the full merged commit SHA. Start while the exact PR qualification artifact is still available.
+
+   ```bash
+   gh workflow run release.yml --ref main -f ci-run=RUN_ID -f release-sha=MERGED_COMMIT_SHA
+   ```
+
+   The publisher requires identical Git trees for the tested and merged commits. It builds and tests both PHP variants and both browser runner images for Linux amd64 and arm64. It pushes them to GHCR and publishes the final `vX.Y.Z` tag as a prerelease with `images.json` attached. The [Latest stable release](https://github.com/MageLens/MageLens/releases/latest) stays in place. The three GHCR packages must allow anonymous pulls and grant the repository admin access for cleanup. If GHCR first creates them as private, set them to **Public** in package settings and rerun publication.
+
+2. In an empty directory, [install the published prerelease](../README.md#docker-compose) with `MAGELENS_VERSION=vX.Y.Z`. Confirm it uses the published tooling images, run coverage with the profiles you are releasing, and open the results. Install without the pin in another empty directory to confirm it still selects the previous stable release. Record the tag commit and the SHA-256 checksum of the downloadable `images.json`, which lists the digests for both architectures.
+
+3. Run **Promote release to stable** on `main` with that exact tag.
+
+   ```bash
+   gh workflow run promote-release.yml --ref main -f tag=vX.Y.Z
+   ```
+
+   Promotion reads the GitHub release asset and verifies the commit and both sets of GHCR images. It can run after Actions artifacts expire. It marks the existing release stable and Latest, preserving its tag, commit, asset, and image digests. Check that the tag commit and manifest checksum match the values you recorded and that an unpinned install now selects the promoted version. A repeat promotion of the same stable release leaves release metadata untouched.
+
+If a published candidate fails verification, leave the current stable release in place. Fix the issue, bump the version, and qualify and publish a new candidate. Rerunning publication for the same published tag preserves its files. If the run failed before publication, rerun the entire publisher for the same qualified commit so it builds a complete image set in one attempt.
+
+[Image retention](../README.md#docker-compose) protects published prereleases independently of the five newest stable releases. Cleanup removes unreferenced images from failed builds after 14 days. For an eligible stable release, cleanup marks its manifest expired and waits at least 14 more days before removing unshared images.
 
 ## Hosted runner feasibility and cost
 

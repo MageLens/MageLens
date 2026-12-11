@@ -9,8 +9,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {execFileSync, spawnSync} = require('node:child_process');
-const {packages: kinds, kinds: variants, inputs, platforms, resolve, repository, repositoryUrl, manifestFilename, expirationProtocol} = require(projectFile('bin/image-inputs.cjs'));
+const {packages: kinds, kinds: variants, imageRegistry, packageFor, inputs, platforms, resolve, repository, repositoryUrl, manifestFilename, expirationProtocol} = require(projectFile('bin/image-inputs.cjs'));
 const {manifest} = require('./release/images.cjs');
+const {promote, publicationStatus} = require('./release/promotion.cjs');
 const {obsoleteVersions, prune, RETIREMENT_GRACE_PERIOD_MS} = require('./release/prune-images.cjs');
 const {
     digest, root, now, oldImage, dayMs, releasesEndpoint, packagesEndpoint,
@@ -115,7 +116,7 @@ test('release manifest accepts only both PHP variants and both runner images on 
         fs.mkdirSync(path.join(directory, platform.split('/')[1]));
         for (const kind of variants) fs.writeFileSync(path.join(directory, platform.split('/')[1], `${kind}.json`), JSON.stringify({kind, platform, ...images[kind], sha: 'candidate', run: '123', attempt: '2'}));
     }
-    assert.deepEqual(manifest(directory, root, env), {schema: 1, phpVariants: true, expirationProtocol, platform: 'linux/amd64', images, version: published.version,
+    assert.deepEqual(manifest(directory, root, env), {schema: 1, phpVariants: true, expirationProtocol, releaseCommit: env.RELEASE_SHA, platform: 'linux/amd64', images, version: published.version,
         platforms: Object.fromEntries(platforms.map(platform => [platform, images]))});
     const arm = path.join(directory, 'arm64/php-8.5.json');
     const original = fs.readFileSync(arm);
@@ -600,3 +601,126 @@ test('previously retired manifests without the new contract do not reactivate af
     assertDeletions(api.calls, [999]);
     assert.ok(!api.calls.some(args => args.includes('POST') || args.includes('PATCH')));
 });
+
+test('retention protects old prereleases and the five most recent stable releases', () => {
+    const fixture = retentionFixture({ageDays: i => 1200 + i * 10});
+    fixture.releases[0].prerelease = true;
+    const api = mockApi({...fixture, latestTag: fixture.releases[1].tag_name});
+    prune(api.execute, {now});
+    assertDeletions(api.calls, [999]);
+    assert.ok(!api.calls.some(args => args.includes('POST')));
+});
+
+test('retention also works before the first stable release', () => {
+    const fixture = retentionFixture({count: 1, ageDays: () => 1200});
+    fixture.releases[0].prerelease = true;
+    const api = mockApi(fixture);
+    prune(api.execute, {now});
+    assertDeletions(api.calls, [999]);
+    assert.ok(!api.calls.some(args => args.at(-1).endsWith('/latest')));
+});
+
+function prereleaseFixture() {
+    const sha = 'a'.repeat(40);
+    const entries = Object.fromEntries(platforms.map((platform, index) => [platform, Object.fromEntries(
+        variants.map((kind, kindIndex) => [kind, {inputs: inputs(root, kind), digest: digest(String(index * 4 + kindIndex + 1))}])
+    )]));
+    const manifest = {
+        ...published, phpVariants: true, releaseCommit: sha, platforms: entries,
+        images: entries['linux/amd64']
+    };
+    const tag = `v${manifest.version}`;
+    const state = {
+        commit: sha, latest: 'v1.10.0', manifest,
+        release: {id: 42, tag_name: tag, draft: false, prerelease: true, assets: [{id: 17, name: manifestFilename}]}
+    };
+    const calls = [];
+    const images = new Map();
+    for (const [platform, variants] of Object.entries(entries)) {
+        const [Os, Architecture] = platform.split('/');
+        for (const [kind, {digest, inputs}] of Object.entries(variants)) {
+            images.set(`${imageRegistry}/${packageFor(kind)}@${digest}`, {
+                Digest: digest, Os, Architecture, Labels: {'org.magelens.inputs': inputs}
+            });
+        }
+    }
+    const missing = () => { throw Object.assign(new Error('Missing GitHub resource'), {stderr: 'gh: Not Found (HTTP 404)'}); };
+    const get = args => {
+        calls.push(args);
+        switch (args.at(-1)) {
+            case `${releasesEndpoint}/tags/${tag}`:
+                return !state.release || state.release.draft ? missing() : structuredClone(state.release);
+            case `${releasesEndpoint}?per_page=100`:
+                return [state.release ? [structuredClone(state.release)] : []];
+            case `repos/${repository}/git/ref/tags/${tag}`:
+                return state.commit ? {object: {type: 'commit', sha: state.commit}} : missing();
+            case `${releasesEndpoint}/assets/17`:
+                return structuredClone(state.manifest);
+            case `${releasesEndpoint}/42`:
+                assert.deepEqual(args.slice(0, -1), ['--method', 'PATCH', '-F', 'prerelease=false', '-f', 'make_latest=true']);
+                state.release.prerelease = false;
+                state.latest = tag;
+                return structuredClone(state.release);
+            default:
+                throw new Error(`Unexpected GitHub request: ${args.join(' ')}`);
+        }
+    };
+    const probed = [];
+    const probe = reference => {
+        probed.push(reference);
+        if (!images.has(reference)) throw new Error(`Missing registry image ${reference}`);
+        return images.get(reference);
+    };
+    return {get, probe, tag, sha, state, calls, probed, images};
+}
+
+test('published prereleases and stable releases prevent the publisher from overwriting the tag', () => {
+    const {get, tag, sha, state, calls} = prereleaseFixture();
+    assert.equal(publicationStatus(tag, sha, get), 'published');
+    state.release.prerelease = false;
+    assert.equal(publicationStatus(tag, sha, get), 'published');
+    assert.throws(() => publicationStatus(tag, 'b'.repeat(40), get), /different commit/);
+    state.release.draft = true;
+    assert.equal(publicationStatus(tag, sha, get), 'draft');
+    state.release = null;
+    assert.equal(publicationStatus(tag, sha, get), 'tagged');
+    state.commit = null;
+    assert.equal(publicationStatus(tag, sha, get), 'new');
+    assert.deepEqual(mutations(calls), []);
+});
+
+test('promotion uses the published manifest and updates only the release state, once', () => {
+    const {get, probe, tag, sha, state, calls, probed, images} = prereleaseFixture();
+    const manifest = structuredClone(state.manifest);
+    const assets = structuredClone(state.release.assets);
+    assert.equal(promote(tag, get, probe), true);
+    assert.deepEqual(probed, [...images.keys()]);
+    assert.equal(state.latest, tag);
+    assert.equal(state.commit, sha);
+    assert.deepEqual(state.manifest, manifest);
+    assert.deepEqual(state.release.assets, assets);
+    assert.equal(mutations(calls).length, 1);
+
+    state.latest = 'v9.0.0';
+    assert.equal(promote(tag, get, probe), false);
+    assert.deepEqual(probed, [...images.keys()]);
+    assert.equal(state.latest, 'v9.0.0');
+    assert.equal(mutations(calls).length, 1);
+});
+
+for (const [failure, arrange, message] of [
+    ['missing manifest', ({state}) => { state.release.assets = []; }, /Expected one images.json/],
+    ['moved tag', ({state}) => { state.commit = 'b'.repeat(40); }, /does not match the qualified commit/],
+    ['incomplete image set', ({state}) => { delete state.manifest.platforms['linux/arm64']; }, /Invalid image manifest platforms/],
+    ['missing arm64 digest', ({images}) => { images.delete([...images.keys()].at(-1)); }, /Missing registry image/],
+    ['wrong architecture', ({images}) => { images.get([...images.keys()].at(-1)).Architecture = 'amd64'; }, /Wrong image platform/]
+]) {
+    test(`promotion preserves Latest on a ${failure}`, () => {
+        const fixture = prereleaseFixture();
+        arrange(fixture);
+        assert.throws(() => promote(fixture.tag, fixture.get, fixture.probe), message);
+        assert.equal(fixture.state.latest, 'v1.10.0');
+        assert.equal(fixture.state.release.prerelease, true);
+        assert.deepEqual(mutations(fixture.calls), []);
+    });
+}
