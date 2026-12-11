@@ -91,7 +91,13 @@ function prepare({plain = false, runtimeOnly = false, updateReadme = false, them
 
     fs.mkdirSync('coverage', {recursive: true});
     for (const name of fs.readdirSync('coverage')) fs.rmSync(`coverage/${name}`, {recursive: true, force: true});
-    for (const directory of ['.nyc_output', 'cypress/screenshots', 'cypress/videos']) fs.rmSync(directory, {recursive: true, force: true});
+    // Warden bind-mounts the JavaScript output directory into the runner.
+    if (fs.lstatSync('.nyc_output', {throwIfNoEntry: false})?.isDirectory()) {
+        for (const name of fs.readdirSync('.nyc_output')) fs.rmSync(path.join('.nyc_output', name), {recursive: true, force: true});
+    } else {
+        fs.rmSync('.nyc_output', {force: true});
+    }
+    for (const directory of ['cypress/screenshots', 'cypress/videos']) fs.rmSync(directory, {recursive: true, force: true});
     fs.mkdirSync('coverage/raw/templates', {recursive: true});
     const run = {id: randomBytes(16).toString('hex'), runner: process.env.MAGELENS_RUNNER || 'cypress', startedAt: new Date().toISOString(), roots: project.roots,
         sources: Object.fromEntries(Object.entries(inputs).filter(([file]) => scoped(file)))};

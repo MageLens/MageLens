@@ -165,6 +165,8 @@ checkXml($maskedThemes['default']['design'] === $themeData['default']['design']
 $fields[1]['supported'] = false;
 $shared = ['run' => 'test', 'observers' => ['global' => ['event' => ['hash' => 'observer-hash']]]];
 $path = $headings[0]['path'];
+$shared['modularOrigins'] = ["default/$path" => 'default-id'];
+$shared['configProviders'] = 'configuration-provider-digest';
 [$report, $collector] = xmlManifestPayloads($shared, [
     'files' => [['declarations' => $headings], ['declarations' => $fields]],
     'origins' => ["default/$path" => 'default-id', "stores/reading/$path" => 'store-id'],
@@ -182,12 +184,11 @@ checkXml(Xml::configurationAffects($collector['paths'], 'admin/system_admin_desi
     'The Mage-OS Admin theme source is guarded without an inventoried declaration, including ancestor writes');
 checkXml($collector['fields'][$fields[0]['path']] === [$fields[0]['id']] && !isset($collector['fields'][$fields[1]['path']]),
     'Collector includes supported fields only');
-checkXml($collector['originScopes'] === ['default' => [$path => 'default-id'], 'stores/reading' => [$path => 'store-id']]
-    && $collector['valueHashes'] === ['default' => [$path => 'default-hash'], 'stores/reading' => [$path => 'store-hash']],
-    'Collector indexes matching origin IDs and hashes by scope and path');
+checkXml($collector['modularOrigins'] === $shared['modularOrigins'] && $collector['configProviders'] === $shared['configProviders'],
+    'The collector indexes XML declarations by their declaring scope and configuration source digest');
 // Finalization permits new scopes while protecting XML evidence for run-start scopes (#139).
 $start = ['id' => 'start', 'run' => 'test', 'scopes' => ['default' => ['' => ''], 'stores' => ['1' => 'default'], 'websites' => ['1' => 'base']],
-    'scopeCodes' => ['stores' => ['default' => true]], 'origins' => ["default/$path" => 'default-id', "stores/default/$path" => 'default-id'],
+    'storeWebsites' => ['1' => '1'], 'scopeCodes' => ['stores' => ['default' => true]], 'origins' => ["default/$path" => 'default-id', "stores/default/$path" => 'default-id'],
     'valueHashes' => ["default/$path" => 'default-hash', "stores/default/$path" => 'default-hash'],
     'files' => [['declarations' => [['family' => 'config', 'id' => 'config-id', 'effective' => false],
         ['family' => 'system', 'id' => 'system-id', 'effective' => true]]]],
@@ -195,6 +196,7 @@ $start = ['id' => 'start', 'run' => 'test', 'scopes' => ['default' => ['' => '']
         'scopes' => ['store' => ['1' => 'store-row'], 'store_website' => ['1' => 'website-row']],
         'values' => ['websites/1' => 'existing-override']]];
 $added = array_replace_recursive($start, ['id' => 'now', 'scopes' => ['stores' => ['2' => 'added'], 'websites' => ['2' => 'new_website']],
+    'storeWebsites' => ['2' => '2'],
     'scopeCodes' => ['stores' => ['added' => true]], 'origins' => ["stores/added/$path" => 'default-id', "stores/2/$path" => 'default-id', "websites/2/$path" => 'default-id'],
     'valueHashes' => ["stores/added/$path" => 'added-hash', "stores/2/$path" => 'added-hash', "websites/2/$path" => 'new-website-hash'],
     'configuration' => ['scopes' => ['store' => ['2' => 'added-row'], 'store_website' => ['2' => 'added-website']],

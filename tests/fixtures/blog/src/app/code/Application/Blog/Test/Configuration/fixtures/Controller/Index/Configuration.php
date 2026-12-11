@@ -70,6 +70,13 @@ class Configuration implements \Magento\Framework\App\Action\HttpGetActionInterf
                 $result['multiline'] = $this->config->getValue($path . 'multiline');
                 break;
             case 'missing-read': $result['missing'] = $this->config->getValue($path . 'missing'); break;
+            case 'theme-write':
+                // Writes a theme selection for a store ID that does not exist: the shop is
+                // unchanged, but the collector must still treat it as a failure (#139).
+                \Magento\Framework\App\ObjectManager::getInstance()->get(\Magento\Framework\App\Config\Storage\WriterInterface::class)
+                    ->save('design/theme/theme_id', '0', 'stores', 999999);
+                $result['theme'] = 'written';
+                break;
             case 'subtree-read': $result['data'] = $this->config->getValue('application_blog/subtree'); break;
             case 'database-override': $result['overridden'] = $this->config->getValue($path . 'overridden', ...$scope); break;
             case 'default-read': case 'website-read': case 'website-inherits-default':

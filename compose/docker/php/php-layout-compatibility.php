@@ -10,6 +10,12 @@ declare(strict_types=1);
 use Magento\Framework\View\Page\Config\Structure;
 use function OpenTelemetry\Instrumentation\hook;
 
+// Configuration cache entries can be written by warm-up and ordinary CLI requests.
+if (is_file('/application/docker/php/xml-config-cache.php')) {
+    require_once '/application/docker/php/xml-config-cache.php';
+    \MageLens\XmlCoverage\ConfigCache::register();
+}
+
 if (PHP_VERSION_ID < 80500) return;
 
 // Magento's layout schema permits these names to be omitted. PHP 8.4

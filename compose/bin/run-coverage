@@ -4,7 +4,13 @@
 # License: see LICENSE in the repository root.
 
 source "$(dirname "$0")/common"
-source "$ROOT/bin/environment"
+source "$ROOT/bin/coverage-cleanup"
+if [[ ${MAGELENS_WARDEN_ACTIVE:-} == 1 ]]; then
+    source "$ROOT/docker/warden/adapter.sh"
+    export MAGELENS_RUNNER=playwright
+else
+    source "$ROOT/bin/environment"
+fi
 start_services=0
 refresh_cache=0
 refresh_assets=0
@@ -52,11 +58,17 @@ done
 (( measure )) && report_options+=(--measure)
 [[ "$runner" == "${MAGELENS_RUNNER:-cypress}" ]] || fail 'This runner is not installed. Rerun ./install.sh with the required runner selection.'
 preflight
-[[ -f .runtime/installed ]] || fail 'Run ./install.sh first.'
-installed_runtime=$(cat .runtime/installed)
-[[ "$installed_runtime" == 6 ]] \
-    || fail 'Rerun ./install.sh with your saved platform, theme and runner flags to install the current browser runner and PHP coverage hooks.'
-lock_workflow
+if [[ ${MAGELENS_WARDEN_ACTIVE:-} != 1 ]]; then
+    [[ -f .runtime/installed ]] || fail 'Run ./install.sh first.'
+    installed_runtime=$(cat .runtime/installed)
+    [[ "$installed_runtime" == 6 ]] \
+        || fail 'Rerun ./install.sh with your saved platform, theme and runner flags to install the current browser runner and PHP coverage hooks.'
+fi
+if [[ ${MAGELENS_WARDEN_ACTIVE:-} == 1 ]]; then
+    [[ .runtime/workflow.lock -ef .runtime/warden-session/workflow ]] || fail 'Start Warden coverage through bin/warden-coverage.'
+else
+    lock_workflow
+fi
 # Discover specs before checking fixtures, starting coverage or replacing the previous report.
 discovery=(runner_exec)
 if (( start_services )); then discovery=(dc run --rm --no-deps -T runner); fi
@@ -76,12 +88,13 @@ fi
 if (( demo_selected )); then
     demo_variant=Cypress
     [[ "$runner" != playwright ]] || demo_variant=Playwright
-    [[ -f "src/app/code/Magefan/Blog/Test/$demo_variant/fixtures.cjs" ]] ||
+    [[ -f "${MAGELENS_WARDEN_SOURCE:-src}/app/code/Magefan/Blog/Test/$demo_variant/fixtures.cjs" ]] ||
         fail 'Rerun ./install.sh --demo with your saved platform, theme and runner flags to upgrade the demo fixtures.'
     [[ -s .runtime/demo-fixtures.json ]] ||
         fail 'Prepare the sample data using docs/coverage.md before running demo coverage.'
 fi
 report_link=src/pub/media/coverage
+[[ ${MAGELENS_WARDEN_ACTIVE:-} != 1 ]] || report_link=''
 report_target=../../../coverage/.site
 if [[ -L "$report_link" ]]; then
     case "$(readlink "$report_link")" in
@@ -107,12 +120,6 @@ if [[ "$runner" == playwright ]]; then
         || fail 'Playwright coverage requires template coverage 1.2 or newer. Update dependencies.yaml and rerun ./install.sh --playwright.'
 fi
 php_exec php /application/docker/php/collection.php stop || fail 'Cannot prepare PHP collection. If services are stopped, use --start.'
-cleanup_hooks() {
-    if [[ -f .runtime/hooks-active ]]; then
-        php_exec php /application/docker/php/project-hooks.php cleanup || return 1
-        rm -f .runtime/hooks-active
-    fi
-}
 report_ready=0
 suite_started=0
 report_url=''
@@ -162,6 +169,11 @@ wait_measuring() {
     measure_pid=''
 }
 publish_report() {
+    if [[ -z "$report_link" ]]; then
+        report_url="$ROOT/coverage/index.html"
+        [[ -s "$report_url" ]]
+        return
+    fi
     report_url=$(php_exec php /application/docker/php/report-url.php) || return 1
     [[ "$report_url" == http://* || "$report_url" == https://* ]] || return 1
     runner_exec node bin/public-report.cjs || return 1
@@ -183,13 +195,11 @@ cleanup() {
     trap '' INT TERM
     # docker exec does not pass the interrupt on: stop a suite that still runs in the runner,
     # also when the run ended before the suite wrote its record.
-    if [[ -f .runtime/runner-suite ]] || (( suite_started && exit_code )); then
-        runner_exec bash bin/runner-suite stop || result=1
+    if (( suite_started && exit_code )); then
+        cleanup_coverage --stop-suite || result=1
+    else
+        cleanup_coverage || result=1
     fi
-    if [[ -f coverage/.active-run ]]; then
-        php_exec php /application/docker/php/collection.php stop || result=1
-    fi
-    cleanup_hooks || result=1
     trap 'exit 130' INT
     trap - TERM
     # A failed cleanup fails the run, so the run stage ends only after it.
@@ -200,7 +210,9 @@ cleanup() {
     if (( result == 0 && report_ready )); then
         publish_report || { printf 'Cannot publish the coverage report through pub/media. Local reports remain in coverage/.\n' >&2; result=1; }
     fi
-    rmdir "$ROOT/.runtime/workflow.lock" || result=1
+    if [[ ${MAGELENS_WARDEN_ACTIVE:-} != 1 ]]; then
+        rmdir "$ROOT/.runtime/workflow.lock" || result=1
+    fi
     local published=0
     if (( result == 0 && report_ready )); then
         printf '\nOpen the combined coverage report: %s\n' "$report_url"
@@ -228,9 +240,11 @@ trap cleanup EXIT
 trap 'exit 130' INT
 cleanup_hooks
 # Older running containers need the new report mount and static location.
-web_exec sh -c 'test -d /var/www/coverage && grep -q "location ^~ /media/coverage/" /etc/nginx/conf.d/default.conf' \
-    || fail 'Rerun ./install.sh with your saved platform, theme and runner flags to enable report publication.'
-mkdir -p src/pub/media
+if [[ -n "$report_link" ]]; then
+    web_exec sh -c 'test -d /var/www/coverage && grep -q "location ^~ /media/coverage/" /etc/nginx/conf.d/default.conf' \
+        || fail 'Rerun ./install.sh with your saved platform, theme and runner flags to enable report publication.'
+    mkdir -p src/pub/media
+fi
 if (( refresh_cache && !refresh_assets )); then
     php_exec php bin/magento cache:clean
 fi

@@ -6,12 +6,13 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/xml-data.php';
+require_once __DIR__ . '/xml-config-cache.php';
 require_once __DIR__ . '/xml-family-evidence.php';
 require_once __DIR__ . '/xml-layout-manifest.php';
 require_once __DIR__ . '/xml-observer-manifest.php';
 require_once __DIR__ . '/xml-plugin-manifest.php';
 require_once __DIR__ . '/xml-preference-manifest.php';
-use MageLens\XmlCoverage\{Xml, FamilyEvidence, LayoutManifest, ObserverManifest, PluginManifest, PreferenceManifest};
+use MageLens\XmlCoverage\{Xml, ConfigCache, FamilyEvidence, LayoutManifest, ObserverManifest, PluginManifest, PreferenceManifest};
 
 // The database and deployment state the manifest is prepared from, in parts so
 // that `check` can accept what tests may change during collection.
@@ -93,7 +94,7 @@ function xmlManifestUnchanged(array $start, array $now): bool
 
 function xmlManifestWithoutAddedScopes(array $manifest, array $addedScopeKeys): array
 {
-    unset($manifest['id'], $manifest['configuration'], $manifest['scopes'], $manifest['scopeCodes']);
+    unset($manifest['id'], $manifest['configuration'], $manifest['scopes'], $manifest['scopeCodes'], $manifest['storeWebsites']);
     $keep = static function (string $key) use ($addedScopeKeys): bool {
         [$type, $code] = explode('/', $key, 3);
         return !isset($addedScopeKeys[$type . '/' . strtolower($code)]);
@@ -177,6 +178,10 @@ function prepareXmlManifests($om, array $run): array
     $property->setValue($reader, $resolver);
     $symbolic = $reader->read()['data'];
     $providers = $resolver->providers;
+    $configProviders = ConfigCache::providerDigest($providers);
+    $modularOrigins = array_filter(Xml::leaves($symbolic), static fn($id, $key) => !Xml::transformedThemePath($key)
+        && is_string($id) && isset($ids[$id]), ARRAY_FILTER_USE_BOTH);
+    ksort($modularOrigins);
     // Follow the installed aggregate's ordered source list. Every non-modular
     // provider masks XML ownership, including custom/equal-valued overrides.
     $aggregate = $om->get('systemConfigSourceAggregated');
@@ -211,7 +216,6 @@ function prepareXmlManifests($om, array $run): array
     foreach ($origins as $key => $id) {
         $valueHashes[$key] = hash('sha256', json_encode($freshLeaves[$key] ?? null, JSON_THROW_ON_ERROR));
     }
-
     $fields = []; $activeSystem = [];
     foreach (['global', 'adminhtml'] as $scope) foreach ($originalResolver->get('system.xml', $scope) as $file => $source) {
         $providers[$file] = hash('sha256', $source);
@@ -263,7 +267,11 @@ function prepareXmlManifests($om, array $run): array
     }
     ksort($themes);
     foreach ($stores->getWebsites(true) as $website) $scopes['websites'][(string) $website->getId()] = $website->getCode();
-    foreach ($stores->getStores(true) as $store) $scopes['stores'][(string) $store->getId()] = $store->getCode();
+    $storeWebsites = [];
+    foreach ($stores->getStores(true) as $store) {
+        $scopes['stores'][(string) $store->getId()] = $store->getCode();
+        $storeWebsites[(string) $store->getId()] = (string) $store->getWebsiteId();
+    }
     $scopeCodes = [];
     foreach (['websites', 'stores'] as $type) $scopeCodes[$type] = array_fill_keys(array_keys($fresh[$type] ?? []), true);
     [$preferences, $snapshots] = PreferenceManifest::prepare($om, $files, $areas);
@@ -290,7 +298,10 @@ function prepareXmlManifests($om, array $run): array
             'layoutSources' => LayoutManifest::targets($files),
             'scopes' => $scopes,
             'scopeCodes' => $scopeCodes,
+            'storeWebsites' => $storeWebsites,
             'fieldHashes' => $fieldHashes,
+            'configProviders' => $configProviders,
+            'modularOrigins' => $modularOrigins,
             'familyTargets' => $familyTargets,
             'familyContracts' => $familyContracts,
         ],
@@ -312,31 +323,12 @@ function xmlManifestPayloads(array $shared, array $report): array
     $manifest = $shared + $report;
     $id = hash('sha256', json_encode($manifest, JSON_THROW_ON_ERROR));
     $manifest['id'] = $id;
-    $collector = $shared + [
-        'id' => $id,
-        'paths' => Xml::configurationPaths($report['files']),
-        'fields' => [],
-        'originScopes' => [],
-        'valueHashes' => [],
-    ];
-
+    $collector = $shared + ['id' => $id, 'paths' => Xml::configurationPaths($report['files']), 'fields' => []];
     foreach ($report['files'] as $file) {
         foreach ($file['declarations'] as $item) {
-            if ($item['supported'] && $item['family'] === 'system') {
-                $collector['fields'][$item['path']] = [$item['id']];
-            }
+            if ($item['supported'] && $item['family'] === 'system') $collector['fields'][$item['path']] = [$item['id']];
         }
     }
-    foreach ($report['origins'] as $key => $originId) {
-        [$scope, $leaf] = explode('/', $key, 2);
-        if ($scope !== 'default') {
-            [$code, $leaf] = explode('/', $leaf, 2);
-            $scope .= '/' . $code;
-        }
-        $collector['originScopes'][$scope][$leaf] = $originId;
-        $collector['valueHashes'][$scope][$leaf] = $report['valueHashes'][$key];
-    }
-
     return [$manifest, $collector];
 }
 
