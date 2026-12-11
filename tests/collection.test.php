@@ -80,6 +80,17 @@ try {
 }
 check(file_get_contents('/coverage/compress/f.pcov') === $bytes && !file_exists('/coverage/compress/f.pcov.gz')
     && is_dir('/coverage/compress/f.pcov.gz.tmp'), 'Failed compression must keep the raw record and publish nothing');
+// A small record reaches the disk only when zlib flushes on close, where a full disk would go unnoticed.
+file_put_contents('/coverage/compress/d.pcov', 'small record');
+symlink('/dev/full', '/coverage/compress/d.pcov.gz.tmp');
+try {
+    coverageRecordCompress('/coverage/compress/d.pcov');
+    check(false, 'Compression onto a full disk must fail');
+} catch (RuntimeException $error) {
+    check($error->getMessage() === 'Cannot compress the PHP coverage record', 'Full disk must be reported');
+}
+check(file_get_contents('/coverage/compress/d.pcov') === 'small record' && !file_exists('/coverage/compress/d.pcov.gz'),
+    'Compression onto a full disk must keep the raw record and publish nothing');
 // Reports read each record through the path its run's storage implies and refuse records of the other kind.
 mkdir('/coverage/records');
 touch('/coverage/records/b.123.pcov.gz');
@@ -103,4 +114,4 @@ check($refused('compressed') === 'PHP records do not match the run storage: comp
 mkdir('/coverage/raw-records');
 touch('/coverage/raw-records/a.pcov');
 check(coverageRecords('/coverage/raw-records', null) === ['a' => '/coverage/raw-records/a.pcov'], 'Raw records must be listed by name');
-echo "PASS:reporting waits for active requests; closing is idempotent; new runs use fresh tokens.\n";
+echo "PASS: reporting waits for active requests; closing is idempotent; new runs use fresh tokens.\n";

@@ -92,18 +92,12 @@ function coverageRecordCompress(string $raw): string
 {
     $compressed = $raw . '.gz';
     $temporary = $compressed . '.tmp';
-    $source = @fopen($raw, 'rb');
-    $target = $source === false ? false : @gzopen($temporary, 'wb6');
-    $written = $target !== false;
-    while ($written && !feof($source)) {
-        $chunk = fread($source, 1048576);
-        $written = $chunk !== false && ($chunk === '' || gzwrite($target, $chunk) === strlen($chunk));
-    }
-    // zlib may report a full disk only when the stream is closed.
-    if ($target !== false) $written = gzclose($target) && $written;
-    if ($source !== false) fclose($source);
+    $data = @file_get_contents($raw);
+    $data = $data === false ? false : gzencode($data, 6);
+    // A plain write reports a full disk; gzclose on a gzopen stream always returns true and would hide it.
+    $written = $data !== false && @file_put_contents($temporary, $data) === strlen($data);
     if (!$written || !chmod($temporary, 0644) || !rename($temporary, $compressed) || !unlink($raw)) {
-        if ($target !== false && is_file($temporary)) unlink($temporary);
+        if (is_file($temporary)) unlink($temporary);
         throw new RuntimeException('Cannot compress the PHP coverage record');
     }
     return $compressed;
