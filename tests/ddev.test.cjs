@@ -59,13 +59,15 @@ test('ddev-coverage rejects a relative project path and unknown options before t
 function launcherFixture(t) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ddev-coverage-'));
     t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
-    const workspace = path.join(dir, 'workspace');
+    const workspace = path.join(dir, 'workspace[1]');
     const project = path.join(dir, 'shop');
     const runtime = path.join(workspace, '.runtime');
     const session = path.join(runtime, 'ddev-session');
     const workflow = path.join(runtime, 'workflow.lock');
     const lease = path.join(project, '.magelens-coverage.lock');
     const overlay = path.join(project, '.ddev/docker-compose.magelens.yaml');
+    const projectOverride = path.join(project, '.ddev/docker-compose.override.yaml');
+    const overrideContents = 'services:\n  web:\n    build:\n      args:\n        MAGELENS_TEST_OVERRIDE: preserve\n';
     const trace = path.join(dir, 'trace');
     const original = 'sha256:' + 'a'.repeat(64);
     for (const file of ['dependencies.yaml', 'bin/common', 'bin/dependencies', 'bin/coverage-cleanup',
@@ -81,12 +83,14 @@ function launcherFixture(t) {
     fs.mkdirSync(path.join(project, '.ddev/web-build'), {recursive: true});
     fs.mkdirSync(path.join(project, 'app/etc'), {recursive: true});
     fs.writeFileSync(path.join(project, '.ddev/config.yaml'), 'name: shop\n');
+    fs.writeFileSync(projectOverride, overrideContents);
     fs.writeFileSync(path.join(project, 'app/etc/env.php'), '<?php return [];\n');
     const stub = (name, body) => fs.writeFileSync(path.join(dir, name), '#!/bin/bash\nset -eu\n' + body, {mode: 0o755});
     stub('docker', `
 [[ $1 != info ]] || exit 0
 case "$1 $2" in
     'compose version') echo 2.24.4 ;;
+    'compose -f') cat "$WORKSPACE/rendered" ;;
     'volume ls') [[ \${MUTAGEN:-} != volume ]] || echo shop_project_mutagen ;;
     'image tag')
         if [[ $4 == stock:shop ]]; then echo "$3" > "$WORKSPACE/stock-tag"
@@ -96,7 +100,9 @@ case "$1 $2" in
     'image rm') [[ $3 == magelens-ddev-original:* ]] && rm "$WORKSPACE/pin" ;;
     'image inspect')
         case "$*" in
-            *'{{.Id}}'*) [[ \${IMAGE_ERROR:-} != image ]] && echo "$5" ;;
+            *'{{.Id}}'*)
+                if [[ $5 == stock:shop && -f "$WORKSPACE/stock-tag" ]]; then cat "$WORKSPACE/stock-tag"
+                else [[ \${IMAGE_ERROR:-} != image ]] && echo "$5"; fi ;;
             *org.magelens.inputs*) echo fingerprint ;;
         esac ;;
     'inspect --format')
@@ -106,6 +112,7 @@ case "$1 $2" in
             if [[ -s "$WORKSPACE/running-image" ]]; then cat "$WORKSPACE/running-image"; else echo "$ORIGINAL"; fi
         fi ;;
     'run --rm')
+        if [[ $3 == -i ]]; then shift 6; exec "$NODE_BIN" "$@"; fi
         if [[ "$*" == *bin/image-inputs.cjs* ]]; then echo fingerprint; else echo '{}'; fi ;;
     'ps -aq') ;;
     *) exit 2 ;;
@@ -133,11 +140,29 @@ elif [[ $1 == exec && $3 == web ]]; then
 elif [[ $1 == exec && $3 == runner ]]; then
     if [[ "$4" == *bin/project.cjs* ]]; then
         if [[ /dev/fd/9 -ef "$WORKSPACE/.runtime" ]]; then echo 'coverage inherited the launcher lock' >&2; exit 1; fi
+        if [[ \${PAUSE_COVERAGE:-} == 1 ]]; then
+            touch "$WORKSPACE/coverage-entered"
+            read -r _ < "$WORKSPACE/coverage-resume"
+        fi
         echo 'entered coverage discovery' >&2
         exit 1
     fi
 elif [[ $1 == utility && $2 == compose-config ]]; then
-    [[ ! -e .ddev/docker-compose.magelens.yaml ]]
+    if [[ -L .ddev/docker-compose.override.yaml ]]; then
+        grep -Fxq '    build: !reset null' .ddev/docker-compose.override.yaml
+        grep -Fxq "    image: 'stock:shop'" .ddev/docker-compose.override.yaml
+        grep -Fxq '    pull_policy: never' .ddev/docker-compose.override.yaml
+        originals=(.ddev/*.magelens-original.yaml)
+        [[ \${#originals[@]} == 1 ]]
+        grep -Fq 'MAGELENS_TEST_OVERRIDE: preserve' "\${originals[0]}"
+        if [[ \${BAD_RENDER:-} == 1 ]]; then
+            echo '{"services":{"web":{"image":"stock:shop","pull_policy":"never","build":{"args":{"MAGELENS_TEST_OVERRIDE":"preserve"}}}}}' > "$WORKSPACE/rendered"
+        else
+            echo '{"services":{"web":{"image":"stock:shop","pull_policy":"never"}}}' > "$WORKSPACE/rendered"
+        fi
+    else
+        grep -Fq 'MAGELENS_TEST_OVERRIDE: preserve' .ddev/docker-compose.override.yaml
+    fi
 elif [[ $1 == restart || $1 == start ]]; then
     if [[ $1 == restart ]]; then
         [[ -s "$WORKSPACE/pin" ]] || { echo 'Original web image was not pinned before restart' >&2; exit 1; }
@@ -146,16 +171,15 @@ elif [[ $1 == restart || $1 == start ]]; then
     if [[ -f .ddev/web-build/Dockerfile.magelens ]]; then
         echo 'start instrumented web' >> "$TRACE"
         if [[ \${KILL_BUILD:-} == 1 ]]; then
-            kill -KILL "$(cat "$WORKSPACE/.runtime/ddev-session/pid")"
+            read -r launcher _ < "$WORKSPACE/.runtime/ddev-session/pid"
+            kill -KILL "$launcher"
             exit 1
         fi
         [[ \${BROKEN_BUILD:-} != 1 ]]
     else
         echo 'start stock web' >> "$TRACE"
         if [[ $1 == start ]]; then
-            grep -Fxq "    image: 'stock:shop'" .ddev/docker-compose.magelens.yaml
-            grep -Fxq '    build: !reset null' .ddev/docker-compose.magelens.yaml
-            grep -Fxq '    pull_policy: never' .ddev/docker-compose.magelens.yaml
+            [[ -L .ddev/docker-compose.override.yaml ]]
             [[ "$(cat "$WORKSPACE/pin")" == "$ORIGINAL" && "$(cat "$WORKSPACE/stock-tag")" == "$ORIGINAL" ]]
             echo "\${RESTORED_IMAGE:-$ORIGINAL}" > "$WORKSPACE/running-image"
         fi
@@ -169,13 +193,14 @@ fi
     // Advance the clock only in scripts sourced by the fixture's bash processes.
     fs.writeFileSync(path.join(dir, 'bash-env'), 'sleep() { SECONDS=$((SECONDS + 10)); }\n');
     const env = {...process.env, PATH: dir + ':' + process.env.PATH, TRACE: trace, WORKSPACE: workspace,
-        ORIGINAL: original, STOREFRONT_STATUS: '200', BASH_ENV: path.join(dir, 'bash-env')};
+        ORIGINAL: original, STOREFRONT_STATUS: '200', BASH_ENV: path.join(dir, 'bash-env'), NODE_BIN: process.execPath};
     const run = (args = [], overrides = {}) => {
         fs.writeFileSync(trace, '');
         return spawnSync(path.join(workspace, 'bin/ddev-coverage'), [project, ...args],
             {env: {...env, ...overrides}, encoding: 'utf8', timeout: 10000});
     };
-    return {workspace, project, runtime, session, workflow, lease, overlay, original, env, run, calls: () => fs.readFileSync(trace, 'utf8')};
+    return {workspace, project, runtime, session, workflow, lease, overlay, projectOverride, overrideContents, original, env, run,
+        calls: () => fs.readFileSync(trace, 'utf8')};
 }
 
 test('DDEV refuses a busy workspace and Mutagen stores before changing the project', t => {
@@ -239,6 +264,76 @@ test('DDEV restores a killed web build without restarting it and retains reserva
     const result = run(['--restore'], {BROKEN_BUILD: '1'});
     assert.equal(result.status, 0, result.stderr);
     for (const entry of [session, workflow, lease]) assert.equal(fs.existsSync(entry), false, entry);
+});
+
+test('DDEV checks the final web build before stopping and restores the user override', t => {
+    const {session, overlay, projectOverride, overrideContents, run, calls} = launcherFixture(t);
+    assert.equal(run([], {KILL_BUILD: '1'}).signal, 'SIGKILL');
+    const refused = run(['--restore'], {BAD_RENDER: '1'});
+    assert.equal(refused.status, 1, refused.stderr);
+    assert.match(refused.stderr, /original web image with its build disabled/);
+    assert.doesNotMatch(calls(), /^stop\b|start stock web/m);
+    assert.ok(fs.existsSync(overlay));
+    assert.ok(fs.existsSync(session));
+    assert.equal(fs.readFileSync(projectOverride, 'utf8'), overrideContents);
+    assert.equal(fs.lstatSync(projectOverride).isSymbolicLink(), false);
+    const restored = run(['--restore']);
+    assert.equal(restored.status, 0, restored.stderr);
+    assert.match(calls(), /utility compose-config[\s\S]*stop[\s\S]*utility compose-config[\s\S]*start stock web/);
+    assert.equal(fs.readFileSync(projectOverride, 'utf8'), overrideContents);
+    assert.equal(fs.lstatSync(projectOverride).isSymbolicLink(), false);
+    assert.equal(fs.existsSync(session), false);
+});
+
+test('DDEV recovers the user override after an interrupted restore', t => {
+    const {session, projectOverride, overrideContents, run} = launcherFixture(t);
+    assert.equal(run([], {KILL_BUILD: '1'}).signal, 'SIGKILL');
+    const backup = path.join(path.dirname(projectOverride), 'docker-compose.override.z.magelens-original.yaml');
+    const pin = path.join(session, 'pinned-web.yaml');
+    fs.writeFileSync(pin, '');
+    fs.writeFileSync(path.join(session, 'restore-paths'), projectOverride + '\0' + backup + '\0');
+    fs.renameSync(projectOverride, backup);
+    fs.symlinkSync(pin, projectOverride);
+    const restored = run(['--restore']);
+    assert.equal(restored.status, 0, restored.stderr);
+    assert.equal(fs.readFileSync(projectOverride, 'utf8'), overrideContents);
+    assert.equal(fs.lstatSync(projectOverride).isSymbolicLink(), false);
+    assert.equal(fs.existsSync(backup), false);
+});
+
+test('DDEV refuses recovery after only the launcher dies in a checkout with brackets', async t => {
+    const {workspace, project, session, lease, overlay, env, run, calls} = launcherFixture(t);
+    const fifo = path.join(workspace, 'coverage-resume');
+    assert.equal(spawnSync('mkfifo', [fifo]).status, 0);
+    const launcher = spawn(path.join(workspace, 'bin/ddev-coverage'), [project],
+        {env: {...env, PAUSE_COVERAGE: '1'}, stdio: 'ignore'});
+    const finished = once(launcher, 'exit');
+    try {
+        const deadline = Date.now() + 10000;
+        while (!fs.existsSync(path.join(workspace, 'coverage-entered'))) {
+            assert.ok(launcher.exitCode === null && Date.now() < deadline, 'coverage did not reach discovery');
+            await delay(20);
+        }
+        launcher.kill('SIGKILL');
+        assert.deepEqual(await finished, [null, 'SIGKILL']);
+        const active = run(['--restore']);
+        assert.equal(active.status, 1, active.stderr);
+        assert.match(active.stderr, /Coverage is still running/);
+        assert.doesNotMatch(calls(), /^stop\b/m);
+        for (const entry of [session, lease, overlay]) assert.ok(fs.existsSync(entry), entry);
+    } finally {
+        if (fs.existsSync(path.join(workspace, 'coverage-entered'))) fs.writeFileSync(fifo, 'resume\n');
+        else launcher.kill();
+    }
+    const deadline = Date.now() + 10000;
+    for (;;) {
+        const recovered = run(['--restore']);
+        if (recovered.status === 0) break;
+        assert.match(recovered.stderr, /Coverage is still running/);
+        assert.ok(Date.now() < deadline, recovered.stderr);
+        await delay(20);
+    }
+    assert.equal(fs.existsSync(session), false);
 });
 
 test('DDEV serializes competing restores and attaches until teardown releases the session', async t => {

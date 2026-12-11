@@ -80,24 +80,81 @@ remove_coverage_services() {
         done < "$session/created-directories"
     fi
 }
-start_original_web() {
-    local original=$1 ref=$1
-    # DDEV builds and retags the project web image on every start. Put its
-    # original tag back, then disable the build for this one native start.
+clear_restore_override() {
+    local slot backup
+    [[ -f "$session/restore-paths" ]] || return 0
+    { IFS= read -r -d '' slot && IFS= read -r -d '' backup; } < "$session/restore-paths" || return 1
+    if [[ -L "$slot" && "$slot" -ef "$session/pinned-web.yaml" ]]; then rm -- "$slot" || return 1; fi
+    if [[ -n "$backup" && ( -e "$backup" || -L "$backup" ) ]]; then
+        [[ ! -e "$slot" && ! -L "$slot" ]] || return 1
+        mv -n -- "$backup" "$slot" || return 1
+        [[ ! -e "$backup" && ! -L "$backup" ]] || return 1
+    fi
+    rm -- "$session/restore-paths"
+}
+prepare_restore_override() (
+    local original=$1 ref=$1 config=$MAGELENS_DDEV_PROJECT/.ddev slot backup='' last
+    local LC_ALL=C
+    shopt -s nullglob
+    set -- "$config"/docker-compose.*.y*ml
+    last=${!#}
+    case "$last" in "$config"/docker-compose.override.y*ml) last=$config/docker-compose.override.z ;; esac
+    set -- "$config"/docker-compose.override.y*ml
+    case $# in
+        0) slot=$config/docker-compose.override.yaml ;;
+        1)
+            # DDEV moves a single override last. Keep the project's override
+            # after all its other files and reserve the last slot for the pin.
+            slot=$1
+            backup=$last.magelens-original.yaml
+            [[ -f "$slot" && ! -e "$backup" && ! -L "$backup" ]] || return 1 ;;
+        *) slot=$last.magelens-restore.yaml ;;
+    esac
     if [[ -s "$session/web.ref" ]]; then
         ref=$(cat "$session/web.ref") || return 1
         if [[ $(docker image inspect --format '{{.Id}}' "$ref" 2>/dev/null) != "$original" ]]; then
             docker image tag "$original" "$ref" || return 1
         fi
     fi
-    printf "services:\n  web:\n    image: '%s'\n    build: !reset null\n    pull_policy: never\n" "$ref" > "$session/restore.yaml" || return 1
-    mv -- "$session/restore.yaml" "$MAGELENS_DDEV_PROJECT/.ddev/docker-compose.magelens.yaml" || return 1
+    printf "services:\n  web:\n    image: '%s'\n    build: !reset null\n    pull_policy: never\n" "$ref" > "$session/pinned-web.yaml" || return 1
+    printf '%s\0%s\0' "$slot" "$backup" > "$session/restore-paths.next" &&
+        mv -- "$session/restore-paths.next" "$session/restore-paths" || return 1
+    if [[ -n "$backup" ]]; then
+        mv -n -- "$slot" "$backup" && [[ -e "$backup" || -L "$backup" ]] || return 1
+    fi
+    [[ ! -e "$slot" && ! -L "$slot" ]] || return 1
+    ln -s "$session/pinned-web.yaml" "$slot"
+)
+verify_restore_override() {
+    local original=$1 ref=$1
+    if [[ -s "$session/web.ref" ]]; then ref=$(cat "$session/web.ref") || return 1; fi
+    ddev_project utility compose-config >/dev/null &&
+        docker compose -f "$MAGELENS_DDEV_PROJECT/.ddev/.ddev-docker-compose-full.yaml" config --format json |
+        docker run --rm -i --entrypoint node "$PLAYWRIGHT_RUNNER_IMAGE" -e '
+            const web = JSON.parse(require("node:fs").readFileSync(0, "utf8")).services?.web;
+            if (!web || web.image !== process.argv[1] || web.build != null || web.pull_policy !== "never") process.exit(1);
+        ' "$ref" &&
+        [[ $(docker image inspect --format '{{.Id}}' "$ref") == "$original" ]] || {
+            echo 'DDEV did not render the original web image with its build disabled.' >&2
+            return 1
+        }
+}
+start_original_web() {
+    local name=$1 original=$2
+    verify_restore_override "$original" || return 1
+    if [[ ! -f "$session/overlay-removed" ]]; then
+        remove_coverage_services "$name" && touch "$session/overlay-removed" || return 1
+        verify_restore_override "$original" || return 1
+    fi
     ddev_project start -y >&2
 }
 restore_project() {
     local name original restored url
     name=$(cat "$session/name") && original=$(cat "$session/web.image") && url=$(cat "$session/url") || return 1
     [[ "$original" =~ ^sha256:[a-f0-9]{64}$ ]] || return 1
+    clear_restore_override || return 1
+    # Older interrupted sessions may still have the restore file in the coverage slot.
+    if [[ -f "$session/overlay-removed" ]]; then rm -f -- "$MAGELENS_DDEV_PROJECT/.ddev/docker-compose.magelens.yaml" || return 1; fi
     if [[ -e "$session/application" && ! -e "$session/coverage-cleaned" &&
           ( -f coverage/.active-run || -f .runtime/hooks-active ) ]]; then
         # Only pending collection or fixture cleanup needs the instrumented web image.
@@ -105,14 +162,12 @@ restore_project() {
         stop_coverage_suite "$@" && stop_coverage_collection && cleanup_hooks || return 1
         touch "$session/coverage-cleaned" || return 1
     fi
-    if [[ ! -f "$session/overlay-removed" ]]; then
-        remove_coverage_services "$name" || return 1
-        touch "$session/overlay-removed" || return 1
-    fi
-    start_original_web "$original" || return 1
-    rm -- "$MAGELENS_DDEV_PROJECT/.ddev/docker-compose.magelens.yaml" || return 1
+    local status=0
+    prepare_restore_override "$original" && start_original_web "$name" "$original" || status=1
+    clear_restore_override || return 1
     # Refresh the rendered configuration used by subsequent native DDEV commands.
     ddev_project utility compose-config >/dev/null || return 1
+    (( status == 0 )) || return 1
     restored=$(web_image_id "$name") || { echo 'Could not inspect the restored DDEV web image.' >&2; return 1; }
     [[ "$restored" == "$original" ]] || { echo 'DDEV did not restore the original web image.' >&2; return 1; }
     php_exec bash -s -- "$url" DDEV 60 < "$ROOT/docker/php/storefront-ready.sh"
@@ -125,6 +180,25 @@ restore() {
         rm -- "$session/attaching" || return 1
     fi
     release_session
+}
+process_identity() {
+    local pid=$1 stat state start
+    if [[ -r /proc/sys/kernel/random/boot_id ]]; then
+        { stat=$(< "/proc/$pid/stat"); } 2>/dev/null || return 1
+        set -- ${stat##*) }
+        [[ ${1:-} != Z && -n ${20:-} ]] || return 1
+        printf '%s:%s\n' "$(< /proc/sys/kernel/random/boot_id)" "${20}"
+    else
+        read -r state start <<< "$(LC_ALL=C ps -p "$pid" -o stat= -o lstart=)" || return 1
+        [[ "$state" != Z* && -n "$start" ]] || return 1
+        printf '%s\n' "$start"
+    fi
+}
+recorded_process_active() {
+    local pid start current
+    [[ -s "$1" ]] && read -r pid start < "$1" && [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+    current=$(process_identity "$pid") || return 1
+    [[ -z "$start" || "$start" == "$current" ]]
 }
 # Lock a stable inode before looking up the session. This spans creation, all
 # DDEV commands, teardown and release, even when the session directory is removed.
@@ -149,17 +223,22 @@ if [[ ${1:-} == --restore ]]; then
         [[ ! -e "$session/name" && ! -e "$session/attaching" && ! -e "$session/application" ]] ||
             fail 'The session has project state but incomplete ownership records. The session was retained.'
     fi
-    # An older launcher can still be active without holding this directory lock.
-    if { [[ -s "$session/pid" ]] && kill -0 "$(cat "$session/pid")" 2>/dev/null; } ||
-        pgrep -f " $ROOT/bin/run-coverage( |\$)" >/dev/null; then
+    if recorded_process_active "$session/pid" || recorded_process_active "$session/coverage.pid"; then
         fail 'Coverage is still running.'
+    fi
+    if [[ -s "$session/pid" ]] && read -r legacy_pid legacy_start < "$session/pid" && [[ -z "$legacy_start" ]]; then
+        # Older launchers did not publish the child's identity.
+        while IFS= read -r command; do
+            [[ " $command " != *" $ROOT/bin/run-coverage "* ]] || fail 'Coverage is still running.'
+        done < <(ps -ax -o command=)
     fi
     restore --stop-suite || fail 'Restore failed. The session was retained.'
     exit
 fi
 mkdir "$session" || fail 'Another session exists. After interruption use --restore.'
 trap release_session EXIT
-printf '%s\n' "$$" > "$session/pid"
+launcher_start=$(process_identity "$$")
+printf '%s %s\n' "$$" "$launcher_start" > "$session/pid"
 printf '%s\n' "$MAGELENS_DDEV_PROJECT" > "$session/project"
 mkdir "$session/workflow.lock" "$session/.magelens-coverage.lock"
 printf '%s\n' "$ROOT" > "$session/.magelens-coverage.lock/workspace"
@@ -246,6 +325,16 @@ require_no_mutagen
 [[ $(php_exec php -r 'echo phpversion("pcov");') == "$PCOV_VERSION" ]] || fail 'The DDEV web image does not load the MageLens PCOV build.'
 touch "$session/application"
 export MAGELENS_STORE_ADAPTER=ddev MAGELENS_STORE_SOURCE="$source_dir"
-# Only the launcher owns the session. A surviving coverage subprocess must
-# leave recovery available after the launcher exits.
-"$ROOT/bin/run-coverage" "$@" 9<&-
+# The child inherits the lock until its identity is published, even if the
+# launcher is killed between spawning the child and starting coverage.
+export -f process_identity
+bash -c '
+    set -euo pipefail
+    session=$1
+    shift
+    started=$(process_identity "$$")
+    printf "%s %s\n" "$$" "$started" > "$session/coverage.pid.next"
+    mv -- "$session/coverage.pid.next" "$session/coverage.pid"
+    exec 9<&-
+    exec "$@"
+' bash "$session" "$ROOT/bin/run-coverage" "$@"

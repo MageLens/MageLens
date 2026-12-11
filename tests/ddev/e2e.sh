@@ -26,6 +26,13 @@ cleanup() {
 trap cleanup EXIT
 ddev config --project-type=magento2 --php-version=8.4 --docroot=pub --project-name="$name" --disable-settings-management
 ddev add-on get ddev/ddev-opensearch --version 2.2.2
+cat > .ddev/docker-compose.override.yaml <<'YAML'
+services:
+  web:
+    build:
+      args:
+        MAGELENS_TEST_OVERRIDE: "preserve"
+YAML
 ddev start -y
 version=$(awk -F'"' '/^MAGEOS_VERSION:/ {print $2}' "$root/compose/dependencies.yaml")
 ddev composer create-project --no-install --no-interaction --no-progress --prefer-dist --repository=https://repo.mage-os.org/ "mage-os/project-community-edition:$version" .
@@ -60,7 +67,7 @@ snapshot() {
     local runtime=(\( -path ./var -o -path ./generated -o -path ./pub/static -o -path ./pub/media -o -path ./.ddev \) -prune -o)
     find . "${runtime[@]}" -print | sort
     find . "${runtime[@]}" -type f -print0 | sort -z | xargs -0 sha256sum
-    sha256sum .ddev/config.yaml
+    sha256sum .ddev/config.yaml .ddev/docker-compose.override.yaml
     find .ddev -name '*magelens*' | sort
     for directory in var/view_preprocessed pub/static; do
         if [[ -d $directory ]]; then echo "$directory present"; else echo "$directory absent"; fi
@@ -76,13 +83,23 @@ kill_tree() {
 }
 check_store
 snapshot > "$evidence/before"
-# A run killed while coverage is collected is recovered with --restore.
+# Losing the launcher leaves its coverage child alive and recovery must refuse.
 session="$root/compose/.runtime/ddev-session"
 "$root/compose/bin/ddev-coverage" "$project" &
 pid=$!
 until [[ -e "$root/compose/coverage/.active-run" ]]; do kill -0 "$pid"; sleep 1; done
-kill_tree "$pid"
+read -r coverage_pid _ < "$session/coverage.pid"
+kill -STOP "$coverage_pid"
+kill -9 "$pid"
 wait "$pid" || true
+if "$root/compose/bin/ddev-coverage" "$project" --restore > "$evidence/active.log" 2>&1; then
+    kill_tree "$coverage_pid"
+    echo 'Restore unexpectedly accepted a live coverage process.' >&2
+    exit 1
+fi
+kill_tree "$coverage_pid"
+grep -Fq 'Coverage is still running.' "$evidence/active.log"
+[[ -f "$root/compose/coverage/.active-run" && -e "$session" ]]
 "$root/compose/bin/ddev-coverage" "$project" --restore
 [[ ! -e "$root/compose/coverage/.active-run" && ! -e "$root/compose/.runtime/workflow.lock" && ! -e "$session" ]]
 snapshot > "$evidence/after-restore"
