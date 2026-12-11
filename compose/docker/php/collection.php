@@ -109,6 +109,22 @@ function coverageRecordCompress(string $raw): string
     return $compressed;
 }
 
+/** @return array<string, string> record name => path for pcov_record_load */
+function coverageRecords(string $directory, ?string $storage): array
+{
+    $compressed = $storage === 'compressed';
+    if (glob("$directory/*" . ($compressed ? '.pcov' : '.pcov.gz'))) {
+        throw new RuntimeException('PHP records do not match the run storage: ' . ($storage ?? 'raw'));
+    }
+    $suffix = $compressed ? '.pcov.gz' : '.pcov';
+    $records = [];
+    foreach (glob("$directory/*$suffix") as $path) {
+        $records[basename($path, $suffix)] = ($compressed ? 'compress.zlib://' : '') . $path;
+    }
+    ksort($records, SORT_STRING);
+    return $records;
+}
+
 if (realpath($_SERVER['SCRIPT_FILENAME']) === __FILE__) {
     match ($argv[1] ?? '') {
         'start' => startCoverageCollection(),

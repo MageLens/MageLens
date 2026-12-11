@@ -92,6 +92,9 @@ register_shutdown_function(static function () use ($initialPid, $record, $token,
         if (!chmod($record . '.pcov', 0644)) {
             throw new RuntimeException('Cannot make the request record readable by the reporting container');
         }
+        if (($state['records'] ?? null) === 'compressed') {
+            coverageRecordCompress($record . '.pcov');
+        }
         $origin = $commandId === null ? [
             'uri' => $_SERVER['REQUEST_URI'],
             'method' => $_SERVER['REQUEST_METHOD'],

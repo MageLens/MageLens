@@ -80,4 +80,27 @@ try {
 }
 check(file_get_contents('/coverage/compress/f.pcov') === $bytes && !file_exists('/coverage/compress/f.pcov.gz')
     && is_dir('/coverage/compress/f.pcov.gz.tmp'), 'Failed compression must keep the raw record and publish nothing');
+// Reports read each record through the path its run's storage implies and refuse records of the other kind.
+mkdir('/coverage/records');
+touch('/coverage/records/b.123.pcov.gz');
+touch('/coverage/records/a.pcov.gz');
+touch('/coverage/records/c.pcov.gz.tmp');
+check(coverageRecords('/coverage/records', 'compressed') === [
+    'a' => 'compress.zlib:///coverage/records/a.pcov.gz',
+    'b.123' => 'compress.zlib:///coverage/records/b.123.pcov.gz',
+], 'Compressed records, including CLI child records, must be listed by name');
+$refused = static function (string $storage) {
+    try {
+        coverageRecords('/coverage/records', $storage === 'raw' ? null : $storage);
+    } catch (RuntimeException $error) {
+        return $error->getMessage();
+    }
+    return null;
+};
+check($refused('raw') === 'PHP records do not match the run storage: raw', 'A raw run must refuse compressed records');
+touch('/coverage/records/d.pcov');
+check($refused('compressed') === 'PHP records do not match the run storage: compressed', 'A compressed run must refuse raw records');
+mkdir('/coverage/raw-records');
+touch('/coverage/raw-records/a.pcov');
+check(coverageRecords('/coverage/raw-records', null) === ['a' => '/coverage/raw-records/a.pcov'], 'Raw records must be listed by name');
 echo "PASS:reporting waits for active requests; closing is idempotent; new runs use fresh tokens.\n";
