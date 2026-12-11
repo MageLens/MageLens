@@ -30,6 +30,7 @@
 !/bin/combined-report/
 !/bin/common
 !/bin/coverage-cleanup
+!/bin/host-process
 !/bin/compose-project
 !/bin/dependencies
 !/bin/deploy-production

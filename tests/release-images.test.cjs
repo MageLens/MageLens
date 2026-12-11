@@ -28,6 +28,74 @@ function assertDeletions(calls, ids, packages = kinds) {
     const expected = packages.flatMap(kind => ids.map(id => `${packagesEndpoint}/${kind}/versions/${id}`)).sort();
     assert.deepEqual(actual, expected);
 }
+
+test('the shared Warden and DDEV runner resolves the release before using cached images', t => {
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-adapter-runner-'));
+    t.after(() => fs.rmSync(workspace, {recursive: true, force: true}));
+    const bin = path.join(workspace, 'bin');
+    const trace = path.join(workspace, 'trace');
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, 'docker'), `#!${process.execPath}
+const args = process.argv.slice(2);
+const log = (...fields) => require('node:fs').appendFileSync(process.env.TRACE, fields.join(' ') + '\\n');
+const [command, subcommand] = args;
+const image = args.at(-1);
+if (command === 'version') console.log('linux/arm64');
+else if (command === 'run' && args.includes('inputs')) console.log('fingerprint');
+else if (command === 'run' && args.includes('-e')) {
+    log('resolve', image);
+    if (process.env.LOOKUP_FAILED) {
+        console.error('manifest lookup failed');
+        process.exit(1);
+    }
+    console.log(process.env.PUBLISHED);
+} else if (command === 'image' && subcommand === 'inspect') {
+    if (args.includes('--format')) {
+        log('verify', image);
+        console.log(process.env.IMAGE_LABEL);
+    } else {
+        log('inspect', image);
+        process.exit(image === process.env.CACHED ? 0 : 1);
+    }
+} else if (command === 'pull') log('pull', image);
+else process.exit(2);
+`, {mode: 0o755});
+    fs.writeFileSync(path.join(bin, 'build-browser-image'),
+        '#!/bin/sh\nprintf "build %s %s\\n" "$@" >> "$TRACE"\n', {mode: 0o755});
+    const publishedImage = `${imageRegistry}/runner-playwright@${digest('a')}`;
+    const localImage = 'magelens-warden-runner:fingerprint';
+    const run = (published, cached, options = {}) => {
+        fs.writeFileSync(trace, '');
+        const result = spawnSync('bash', ['-euc',
+            'fail() { printf "%s\\n" "$*" >&2; exit 1; }; source "$1"; printf "%s\\n" "$runner_image"', 'bash',
+            projectFile('docker/warden/runner-image')], {encoding: 'utf8', env: {
+            ...process.env, PATH: bin + path.delimiter + process.env.PATH, TRACE: trace, ROOT: workspace,
+            LOCAL_UID: '1000', LOCAL_GID: '1000', PLAYWRIGHT_RUNNER_IMAGE: 'tooling',
+            PUBLISHED: published, CACHED: cached, LOOKUP_FAILED: '', IMAGE_LABEL: 'fingerprint', ...options
+        }});
+        return {...result, calls: fs.readFileSync(trace, 'utf8').trim().split('\n')};
+    };
+    for (const [published, cached, image, action] of [
+        [publishedImage, localImage, publishedImage, `pull ${publishedImage}`],
+        [publishedImage, publishedImage, publishedImage, null],
+        ['', localImage, localImage, null],
+        ['', '', localImage, `build playwright ${localImage}`]
+    ]) {
+        const result = run(published, cached);
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.stdout.trim(), image);
+        assert.deepEqual(result.calls, ['resolve linux/arm64', `inspect ${image}`,
+            ...(action ? [action] : []), `verify ${image}`]);
+    }
+    const failed = run(publishedImage, localImage, {LOOKUP_FAILED: '1'});
+    assert.equal(failed.status, 1, failed.stderr);
+    assert.match(failed.stderr, /manifest lookup failed/);
+    assert.deepEqual(failed.calls, ['resolve linux/arm64']);
+    const wrongLabel = run(publishedImage, publishedImage, {IMAGE_LABEL: 'wrong'});
+    assert.equal(wrongLabel.status, 1, wrongLabel.stderr);
+    assert.match(wrongLabel.stderr, /fingerprint differs/);
+});
+
 test('retention keeps the published digest even when a newer failed candidate exists', () => {
     assert.deepEqual(obsoleteVersions([oldImage(1, digest('0')), oldImage(2, digest('a')), oldImage(3, digest('b'))], digest('a'), digest('a'), {now}), [1, 3]);
     assert.throws(() => obsoleteVersions([{id: 1, name: digest('b')}], digest('a')), /Published image missing/);

@@ -5,6 +5,7 @@
 
 source "$(dirname "$0")/common"
 source "$ROOT/bin/coverage-cleanup"
+source "$ROOT/bin/host-process"
 usage='Usage: bin/warden-coverage /absolute/warden/project [--include-machine-report | --restore]'
 [[ ${1:-} != --help ]] || { echo "$usage"; exit 0; }
 [[ $# -ge 1 && $# -le 2 && $1 == /* ]] || fail "$usage"
@@ -15,7 +16,7 @@ shift
 source "$ROOT/docker/warden/adapter.sh"
 preflight
 command -v warden >/dev/null || fail 'Install Warden and start the selected project first.'
-command -v flock >/dev/null || fail 'Warden coverage requires flock from util-linux.'
+command -v flock >/dev/null || fail 'Warden coverage requires flock.'
 [[ ! -e .runtime/installed && ! -e .runtime/install-profile ]] || fail 'Use a separate MageLens checkout for Warden coverage.'
 session=$ROOT/.runtime/warden-session
 lease=$MAGELENS_WARDEN_PROJECT/.magelens-coverage.lock
@@ -46,7 +47,7 @@ release_reservations() {
 }
 reclaim_incomplete_reservations() {
     # No service can be changed until the project, lease and workflow are recorded.
-    [[ ! -e "$session/application" && ! -e "$session/workflow" && ! -e "$session/compose.json" ]] || return 1
+    [[ ! -e "$session/application" && ! -e "$session/workflow" && ! -e "$session/workflow.lock" && ! -e "$session/compose.json" ]] || return 1
     [[ ! -s "$session/project" || $(cat "$session/project") -ef "$MAGELENS_WARDEN_PROJECT" ]] || return 1
     [[ ! -s "$lease/workspace" ]] || owns_lease || return 1
     release_reservations --incomplete
@@ -61,26 +62,13 @@ running_dependencies() {
         --filter 'label=com.docker.compose.oneoff=False' --format '{{.Label "com.docker.compose.service"}}' |
         awk 'NF && $0 != "php-fpm" && $0 != "nginx" && $0 != "runner"'
 }
-process_start() {
-    local stat
-    { stat=$(< "/proc/$1/stat"); } 2>/dev/null || return 1
-    set -- ${stat##*) }
-    [[ ${1:-} != Z && -n ${20:-} ]] || return 1
-    printf '%s:%s\n' "$(< /proc/sys/kernel/random/boot_id)" "${20}"
-}
-process_active() {
-    local pid start current
-    [[ -s "$1" ]] && read -r pid start < "$1" && [[ "$pid" =~ ^[0-9]+$ ]] || return 1
-    current=$(process_start "$pid") || return 1
-    [[ -z "$start" || "$start" == "$current" ]]
-}
 stop_orphaned_coverage() {
     local pid start deadline=$((SECONDS + 90))
-    process_active "$session/coverage.pid" || return 0
+    recorded_process_active "$session/coverage.pid" || return 0
     read -r pid start < "$session/coverage.pid"
-    [[ $(process_start "$pid") == "$start" ]] || return 0
-    kill -TERM "$pid" 2>/dev/null || ! process_active "$session/coverage.pid" || return 1
-    while process_active "$session/coverage.pid"; do
+    [[ $(process_identity "$pid") == "$start" ]] || return 0
+    kill -TERM "$pid" 2>/dev/null || ! recorded_process_active "$session/coverage.pid" || return 1
+    while recorded_process_active "$session/coverage.pid"; do
         if (( SECONDS >= deadline )); then
             printf 'The interrupted host coverage process is still running.\n' >&2
             return 1
@@ -120,7 +108,7 @@ restore() {
     MAGELENS_WARDEN_OVERLAY=''
     if [[ -e "$session/application" ]]; then
         if [[ ${1:-} == --interrupted && -s "$session/dependencies" ]]; then
-            mapfile -t dependencies < "$session/dependencies"
+            while IFS= read -r service; do dependencies+=("$service"); done < "$session/dependencies"
             warden_env start -- "${dependencies[@]}" || return 1
         fi
         if [[ ! -e "$session/coverage-cleaned" ]]; then
@@ -160,7 +148,7 @@ restore() {
     if [[ -n "$ids" ]]; then
         while IFS= read -r id; do docker rm -f "$id" >/dev/null || return 1; done <<< "$ids"
     fi
-    if [[ -L "$workflow_lock" && "$workflow_lock" -ef "$session/workflow" ]]; then
+    if [[ -L "$workflow_lock" && ( "$workflow_lock" -ef "$session/workflow.lock" || "$workflow_lock" -ef "$session/workflow" ) ]]; then
         rm -- "$workflow_lock" || return 1
     elif [[ ${legacy_workflow:-0} == 1 ]]; then
         rmdir -- "$workflow_lock" || return 1
@@ -174,7 +162,7 @@ if [[ ${1:-} == --restore ]]; then
     [[ -d "$session" && ! -L "$session" && ! -L "$lease" ]] || fail 'No matching session in this workspace.'
     exec 9<>"$session/recovery.lock"
     flock -n 9 || fail 'Another Warden coverage process is using this session.'
-    if process_active "$session/pid"; then fail 'Coverage is still running.'; fi
+    if recorded_process_active "$session/pid"; then fail 'Coverage is still running.'; fi
     if [[ -f "$session/restored" && $(cat "$session/project") -ef "$MAGELENS_WARDEN_PROJECT" ]]; then
         release_reservations --incomplete || fail 'Could not release the restored session.'
         exit
@@ -183,14 +171,10 @@ if [[ ${1:-} == --restore ]]; then
         { reclaim_incomplete_reservations && exit; fail 'No matching session in this workspace.'; }
     MAGELENS_WARDEN_NAME=$(cat "$session/name")
     stop_orphaned_coverage || fail 'Restore failed. The session was retained.'
-    if [[ -d "$workflow_lock" && ! -L "$workflow_lock" && ! -d "$session/workflow" && -f "$session/application" ]]; then
+    if [[ -d "$workflow_lock" && ! -L "$workflow_lock" && ! -d "$session/workflow" &&
+          ! -d "$session/workflow.lock" && -f "$session/application" ]]; then
         # Older Warden sessions used the shared empty directory lock and did not record the child PID.
-        for cmdline in /proc/[0-9]*/cmdline; do
-            if { read -r -d '' command && read -r -d '' script; } 2>/dev/null < "$cmdline" &&
-                [[ "$script" == "$ROOT/bin/run-coverage" ]]; then
-                fail 'Coverage is still running.'
-            fi
-        done
+        if legacy_coverage_active; then fail 'Coverage is still running.'; fi
         legacy_workflow=1
     fi
     restore --interrupted || fail 'Restore failed. The session was retained.'
@@ -228,7 +212,7 @@ mkdir "$session"
 printf '%s\n' "$MAGELENS_WARDEN_PROJECT" > "$session/project"
 printf '%s\n' "$MAGELENS_WARDEN_NAME" > "$session/name"
 printf '%s\n' "$url" > "$session/url"
-launcher_start=$(process_start "$$")
+launcher_start=$(process_identity "$$")
 printf '%s %s\n' "$$" "$launcher_start" > "$session/pid"
 image_id "$php_id" > "$session/php-fpm.image"
 image_id "$web_id" > "$session/nginx.image"
@@ -248,8 +232,9 @@ trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 exec 7<&- 8<&-
-mkdir "$session/workflow"
-ln -sT -- "$session/workflow" "$workflow_lock" || fail 'Another install or coverage workflow owns this workspace.'
+mkdir "$session/workflow.lock"
+# Link into the parent directory so an existing workflow lock is never followed.
+ln -s "$session/workflow.lock" "$ROOT/.runtime/" || fail 'Another install or coverage workflow owns this workspace.'
 [[ ! -L .nyc_output ]] || fail 'The Warden JavaScript coverage directory .nyc_output must not be a symlink.'
 mkdir -p .runtime/pcov coverage .nyc_output
 mkdir -p "$session/assets/pub/static" "$session/assets/var/view_preprocessed"
@@ -282,14 +267,18 @@ touch "$session/application"
 apply_services application
 warden_require_healthy 120 php-fpm nginx runner
 export MAGELENS_STORE_ADAPTER=warden MAGELENS_STORE_SOURCE="$source_dir"
-(
-    # Register the host process before it can start a suite, even if the launcher is killed.
+# Register the host process before it can start a suite, even if the launcher is killed.
+export -f process_identity fail
+bash -c '
+    set -euo pipefail
+    session=$1 expected_launcher=$2
+    shift 2
     exec 9<>"$session/recovery.lock"
-    flock -n 9 || fail 'Another process is restoring this Warden session.'
-    [[ $(cat "$session/pid") == "$$ $launcher_start" ]] || fail 'The Warden session changed before coverage started.'
-    coverage_pid=$BASHPID
-    coverage_start=$(process_start "$coverage_pid")
-    printf '%s %s\n' "$coverage_pid" "$coverage_start" > "$session/coverage.pid"
+    flock -n 9 || fail "Another process is restoring this Warden session."
+    [[ $(cat "$session/pid") == "$expected_launcher" ]] || fail "The Warden session changed before coverage started."
+    started=$(process_identity "$$")
+    printf "%s %s\n" "$$" "$started" > "$session/coverage.pid.next"
+    mv -- "$session/coverage.pid.next" "$session/coverage.pid"
     exec 9>&-
-    exec "$ROOT/bin/run-coverage" "$@"
-)
+    exec "$@"
+' bash "$session" "$$ $launcher_start" "$ROOT/bin/run-coverage" "$@"

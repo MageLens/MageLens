@@ -5,6 +5,7 @@
 
 source "$(dirname "$0")/common"
 source "$ROOT/bin/coverage-cleanup"
+source "$ROOT/bin/host-process"
 usage='Usage: bin/ddev-coverage /absolute/ddev/project [--include-machine-report | --restore]'
 [[ ${1:-} != --help ]] || { echo "$usage"; exit 0; }
 [[ $# -ge 1 && $# -le 2 && $1 == /* ]] || fail "$usage"
@@ -181,25 +182,6 @@ restore() {
     fi
     release_session
 }
-process_identity() {
-    local pid=$1 stat state start
-    if [[ -r /proc/sys/kernel/random/boot_id ]]; then
-        { stat=$(< "/proc/$pid/stat"); } 2>/dev/null || return 1
-        set -- ${stat##*) }
-        [[ ${1:-} != Z && -n ${20:-} ]] || return 1
-        printf '%s:%s\n' "$(< /proc/sys/kernel/random/boot_id)" "${20}"
-    else
-        read -r state start <<< "$(LC_ALL=C ps -p "$pid" -o stat= -o lstart=)" || return 1
-        [[ "$state" != Z* && -n "$start" ]] || return 1
-        printf '%s\n' "$start"
-    fi
-}
-recorded_process_active() {
-    local pid start current
-    [[ -s "$1" ]] && read -r pid start < "$1" && [[ "$pid" =~ ^[0-9]+$ ]] || return 1
-    current=$(process_identity "$pid") || return 1
-    [[ -z "$start" || "$start" == "$current" ]]
-}
 # Lock a stable inode before looking up the session. This spans creation, all
 # DDEV commands, teardown and release, even when the session directory is removed.
 mkdir -p .runtime
@@ -228,9 +210,7 @@ if [[ ${1:-} == --restore ]]; then
     fi
     if [[ -s "$session/pid" ]] && read -r legacy_pid legacy_start < "$session/pid" && [[ -z "$legacy_start" ]]; then
         # Older launchers did not publish the child's identity.
-        while IFS= read -r command; do
-            [[ " $command " != *" $ROOT/bin/run-coverage "* ]] || fail 'Coverage is still running.'
-        done < <(ps -ax -o command=)
+        if legacy_coverage_active; then fail 'Coverage is still running.'; fi
     fi
     restore --stop-suite || fail 'Restore failed. The session was retained.'
     exit

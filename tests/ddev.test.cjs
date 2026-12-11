@@ -70,7 +70,7 @@ function launcherFixture(t) {
     const overrideContents = 'services:\n  web:\n    build:\n      args:\n        MAGELENS_TEST_OVERRIDE: preserve\n';
     const trace = path.join(dir, 'trace');
     const original = 'sha256:' + 'a'.repeat(64);
-    for (const file of ['dependencies.yaml', 'bin/common', 'bin/dependencies', 'bin/coverage-cleanup',
+    for (const file of ['dependencies.yaml', 'bin/common', 'bin/dependencies', 'bin/coverage-cleanup', 'bin/host-process',
         'bin/ddev-coverage', 'bin/run-coverage', 'docker/warden/runner-image', 'docker/ddev/adapter.sh',
         'docker/ddev/Dockerfile', 'docker/php/storefront-ready.sh', 'docker/php/store-preflight.php',
         ...['composer.json', 'composer.lock', 'coverage.ini', 'collect.php', 'php-layout-compatibility.php',
@@ -91,6 +91,7 @@ function launcherFixture(t) {
 case "$1 $2" in
     'compose version') echo 2.24.4 ;;
     'compose -f') cat "$WORKSPACE/rendered" ;;
+    'version --format') echo linux/amd64 ;;
     'volume ls') [[ \${MUTAGEN:-} != volume ]] || echo shop_project_mutagen ;;
     'image tag')
         if [[ $4 == stock:shop ]]; then echo "$3" > "$WORKSPACE/stock-tag"
@@ -113,7 +114,12 @@ case "$1 $2" in
         fi ;;
     'run --rm')
         if [[ $3 == -i ]]; then shift 6; exec "$NODE_BIN" "$@"; fi
-        if [[ "$*" == *bin/image-inputs.cjs* ]]; then echo fingerprint; else echo '{}'; fi ;;
+        case "$*" in
+            *'bin/image-inputs.cjs inputs'*) echo fingerprint ;;
+            *'MAGELENS_IMAGE_PLATFORM'*) echo 'ghcr.io/magelens/runner-playwright@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' ;;
+            *'docker/ddev/overlay.cjs '*" ghcr.io/magelens/runner-playwright@"*) echo '{}' ;;
+            *) exit 2 ;;
+        esac ;;
     'ps -aq') ;;
     *) exit 2 ;;
 esac

@@ -76,8 +76,9 @@ function recoveryFixture(t) {
     fs.mkdirSync(lease, {recursive: true});
     fs.mkdirSync(path.join(workspace, 'coverage'));
     fs.writeFileSync(path.join(project, '.env'), 'WARDEN_ENV_NAME=shop\nWARDEN_ENV_TYPE=magento2\n');
-    for (const file of ['dependencies.yaml', 'bin/common', 'bin/dependencies', 'bin/coverage-cleanup',
-        'bin/warden-coverage', 'docker/warden/adapter.sh', 'docker/warden/magelens-warden-compose',
+    for (const file of ['dependencies.yaml', 'bin/common', 'bin/dependencies', 'bin/coverage-cleanup', 'bin/host-process',
+        'bin/warden-coverage', 'bin/run-coverage', 'docker/warden/adapter.sh',
+        'docker/warden/magelens-warden-compose', 'docker/warden/runner-image',
         'docker/php/storefront-ready.sh', 'docker/php/store-preflight.php']) {
         const target = path.join(workspace, file);
         fs.mkdirSync(path.dirname(target), {recursive: true});
@@ -89,7 +90,10 @@ function recoveryFixture(t) {
     fs.writeFileSync(path.join(dir, 'warden'), `#!/bin/bash
 [[ $1 == env ]] || exit 2
 shift
-exec "$DOCKER_COMPOSE_COMMAND" --project-directory "$MAGELENS_WARDEN_PROJECT" -p shop -f stock.yml "$@"
+if [[ -n "$DOCKER_COMPOSE_COMMAND" ]]; then
+    exec "$DOCKER_COMPOSE_COMMAND" --project-directory "$MAGELENS_WARDEN_PROJECT" -p shop -f stock.yml "$@"
+fi
+exec docker compose --project-directory "$MAGELENS_WARDEN_PROJECT" -p shop -f stock.yml "$@"
 `, {mode: 0o755});
     fs.writeFileSync(path.join(dir, 'curl'), `#!${process.execPath}
 const fs = require('node:fs');
@@ -109,14 +113,32 @@ fs.appendFileSync(trace, JSON.stringify(args) + '\\n');
 const calls = () => fs.readFileSync(trace, 'utf8').trim().split('\\n').map(JSON.parse);
 const databaseProbes = () => calls().filter(call => call.includes('timeout')).length;
 const unavailable = Number(process.env.DB_UNAVAILABLE_PROBES);
+const attach = process.env.WARDEN_TEST_ATTACH === '1';
+const workspace = __dirname + '/workspace';
+const project = process.env.MAGELENS_WARDEN_PROJECT;
+const published = 'ghcr.io/magelens/runner-playwright@sha256:' + 'c'.repeat(64);
 if (command === 'compose') {
     if (subcommand === 'version') { console.log('2.24.4'); process.exit(); }
     let offset = 5;
     while (args[offset] === '-f') offset += 2;
     const [action, ...options] = args.slice(offset);
-    if (action === 'ps') console.log((options.at(-1) === 'php-fpm' ? '1' : '2').repeat(12));
+    if (action === 'ps') {
+        console.log(options.includes('--format') ? 'running healthy' : (options.at(-1) === 'php-fpm' ? '1' : '2').repeat(12));
+    } else if (action === 'config' && attach) console.log('php-fpm\\nnginx');
     else if (action === 'exec') {
-        if (options[1] === 'runner') process.exit(1); // The runner is stopped.
+        if (options[1] === 'runner') {
+            if (attach && options.includes('bin/prepare.cjs')) process.exit();
+            if (attach && options.includes('bin/project.cjs')) {
+                const session = workspace + '/.runtime/warden-session';
+                for (const record of ['pid', 'coverage.pid']) {
+                    const [, pid, start] = /^(\\d+) (.+)$/.exec(fs.readFileSync(session + '/' + record, 'utf8').trim());
+                    const result = spawnSync('ps', ['-p', pid, '-o', 'lstart='], {encoding: 'utf8', env: {...process.env, LC_ALL: 'C'}});
+                    if (result.status !== 0 || result.stdout.trim() !== start) process.exit(2);
+                }
+                console.error('entered Warden coverage discovery');
+            }
+            process.exit(1);
+        }
         if (options[2] === 'bash' && options[3] === '-s') {
             const result = spawnSync('bash', options.slice(3), {input: fs.readFileSync(0), encoding: 'utf8'});
             process.stdout.write(result.stdout);
@@ -125,6 +147,12 @@ if (command === 'compose') {
         } else if (options.length === 3 && options[2] === 'php') {
             if (fs.readFileSync(0, 'utf8') !== fs.readFileSync(__dirname + '/workspace/docker/php/store-preflight.php', 'utf8')) process.exit(2);
             console.log('https://app.shop.test/');
+        } else if (attach && options[2] === 'id') {
+            console.log(process.getuid());
+        } else if (attach && options[2] === 'php' && options[3] === '-r') {
+            console.log('app.shop.test');
+        } else if (attach && options[2] === 'getent') {
+            console.log('172.20.0.5 STREAM app.shop.test');
         } else if (options[2] === 'timeout') {
             if (databaseProbes() <= unavailable) process.exit(1);
         } else if (options.includes('/application/docker/php/collection.php')) {
@@ -134,9 +162,20 @@ if (command === 'compose') {
         } else process.exit(2);
     } else if (!['up', 'start'].includes(action)) process.exit(2);
 } else if (command === 'inspect') {
-    console.log('sha256:' + (args.at(-1) === '1'.repeat(12) ? 'a' : 'b').repeat(64));
-} else if (command === 'ps' && subcommand === '-aq') console.log('3'.repeat(12));
-else if (!['info', 'network', 'image', 'ps', 'rm'].includes(command)) process.exit(2);
+    const format = args[2];
+    if (format.includes('project.working_dir') || format.includes('/var/www/html')) console.log(project);
+    else if (format.includes('com.docker.compose.project')) console.log('shop');
+    else if (format.includes('.IPAddress')) console.log('172.20.0.5');
+    else console.log('sha256:' + (args.at(-1) === '1'.repeat(12) ? 'a' : 'b').repeat(64));
+} else if (command === 'version' && attach) console.log('linux/arm64');
+else if (command === 'run' && attach) {
+    if (args.includes('inputs')) console.log('fingerprint');
+    else if (args.includes('-e')) console.log(published);
+    else if (args.includes('docker/warden/overlay.cjs') && args.includes(published)) console.log('{}');
+    else process.exit(2);
+} else if (command === 'image' && args[3]?.includes('org.magelens.inputs')) console.log('fingerprint');
+else if (command === 'ps' && subcommand === '-aq' && !attach) console.log('3'.repeat(12));
+else if (!['info', 'network', 'image', 'ps', 'rm', 'tag', 'build'].includes(command)) process.exit(2);
 `, {mode: 0o755});
     const env = {...process.env, BASH_ENV: startup, PATH: dir + ':' + process.env.PATH, TRACE: trace};
     const run = (responses = ['200'], databaseUnavailableProbes = 0) => {
@@ -154,9 +193,57 @@ else if (!['info', 'network', 'image', 'ps', 'rm'].includes(command)) process.ex
         fs.mkdirSync(path.join(session, 'workflow'));
         fs.symlinkSync(path.join(session, 'workflow'), path.join(runtime, 'workflow.lock'));
     };
-    return {workspace, project, runtime, session, lease, command, env, run, attached,
+    return {workspace, project, runtime, session, lease, command, env, run, attached, startup,
         calls: () => fs.readFileSync(trace, 'utf8').trim().split('\n').map(JSON.parse)};
 }
+
+test('Warden quick start registers both host processes through ps and enters coverage discovery', t => {
+    const {project, runtime, session, lease, command, env, startup, calls} = recoveryFixture(t);
+    fs.rmdirSync(session);
+    fs.rmdirSync(lease);
+    fs.mkdirSync(path.join(project, 'app/etc'), {recursive: true});
+    fs.writeFileSync(path.join(project, 'app/etc/env.php'), '<?php return [];\n');
+    fs.appendFileSync(startup, 'OSTYPE=darwin\n');
+    const result = spawnSync(command, [project], {encoding: 'utf8', timeout: 10000, env: {...env,
+        WARDEN_TEST_ATTACH: '1', HTTP_RESPONSES: '["200"]'}});
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /entered Warden coverage discovery/);
+    assert.doesNotMatch(result.stderr, /Restore incomplete/);
+    assert.ok(calls().some(call => call.includes('docker/warden/overlay.cjs')));
+    for (const entry of [session, lease, path.join(runtime, 'workflow.lock')]) assert.equal(fs.existsSync(entry), false);
+});
+
+test('Warden recovery uses ps to distinguish active sessions from stale PIDs without Linux procfs', t => {
+    const {runtime, session, lease, run, attached, startup, calls} = recoveryFixture(t);
+    attached();
+    fs.appendFileSync(startup, 'OSTYPE=darwin\n');
+    const oldWorkflow = path.join(session, 'workflow');
+    const workflow = path.join(session, 'workflow.lock');
+    fs.renameSync(oldWorkflow, workflow);
+    fs.unlinkSync(path.join(runtime, 'workflow.lock'));
+    fs.symlinkSync(workflow, path.join(runtime, 'workflow.lock'));
+
+    const launcher = path.join(session, 'pid');
+    const coverage = path.join(session, 'coverage.pid');
+    const identity = spawnSync('ps', ['-p', String(process.pid), '-o', 'lstart='],
+        {env: {...process.env, LC_ALL: 'C'}, encoding: 'utf8'});
+    assert.equal(identity.status, 0, identity.stderr);
+    fs.writeFileSync(launcher, `${process.pid} ${identity.stdout.trim()}\n`);
+
+    const active = run();
+    assert.equal(active.status, 1, active.stderr);
+    assert.match(active.stderr, /Coverage is still running/);
+    assert.ok(fs.existsSync(lease));
+    assert.ok(!calls().some(call => call.includes('up')));
+
+    fs.writeFileSync(launcher, `${process.pid} Mon Jan  1 00:00:00 2001\n`);
+    fs.copyFileSync(launcher, coverage);
+    const restored = run();
+    assert.equal(restored.status, 0, restored.stderr);
+    assert.equal(fs.existsSync(path.join(runtime, 'workflow.lock')), false);
+    assert.equal(fs.existsSync(session), false);
+    assert.equal(fs.existsSync(lease), false);
+});
 
 test('Warden recovery waits through a Traefik 404 and requires a successful storefront response', t => {
     const {session, runtime, lease, run, attached, calls} = recoveryFixture(t);
