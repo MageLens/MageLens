@@ -63,6 +63,17 @@ test('required matrix runs each mode once, with seven Linux cases and Mage-OS/Lu
     const release = fs.readFileSync(path.join(__dirname, '../.github/workflows/release.yml'), 'utf8');
     assert.match(release, /\.expectedCases == 8 and \.completedCases == 8 and \.expectedAcceptanceTests == 64/);
 });
+test('Warden and DDEV run with the full CI label and are required by the gate', () => {
+    const workflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/ci.yml'), 'utf8');
+    const jobs = workflow.split(/^  (?=[\w-]+:$)/m);
+    const gate = jobs.find(job => job.startsWith('gate:'));
+    const needs = gate.match(/^    needs: \[(.+)\]$/m)[1].split(', ');
+    for (const name of ['warden', 'ddev']) {
+        const job = jobs.find(section => section.startsWith(name + ':'));
+        assert.match(job, /^    if: github\.event\.label\.name == 'run-ci'$/m);
+        assert.ok(needs.includes(name), name + ' must pass for qualification');
+    }
+});
 test('artifact projection removes credentials, source, private packages and arbitrary test errors', t => {
     const {directory} = fixture(t);
     const safe = sanitizedCoverage(directory);

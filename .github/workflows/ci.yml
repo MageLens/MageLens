@@ -166,7 +166,7 @@ jobs:
       - name: Build and validate both PHP variants and both browser runner images without publishing
         run: bash tests/release/build-images.sh test
   warden:
-    if: github.event.label.name == 'run-ci' || github.event.label.name == 'run-warden-e2e'
+    if: github.event.label.name == 'run-ci'
     name: Warden · Mage-OS · Luma · Playwright
     runs-on: ubuntu-latest
     timeout-minutes: 75
@@ -200,7 +200,7 @@ jobs:
             bash "$fixture/tests/warden/e2e.sh"
 
   ddev:
-    if: github.event.label.name == 'run-ci' || github.event.label.name == 'run-ddev-e2e'
+    if: github.event.label.name == 'run-ci'
     name: DDEV · Mage-OS · Luma · Playwright
     runs-on: ubuntu-latest
     timeout-minutes: 75
