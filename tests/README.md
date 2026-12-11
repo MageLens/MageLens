@@ -25,6 +25,8 @@ Run maintainer checks from the repository root. The installable project is in `c
 | `ubuntu-latest` | Mage-OS | Luma | Playwright | 1 |
 | `windows-latest` | Mage-OS | Luma | Cypress | 1 |
 
+The same `run-ci` run also tests coverage on existing Warden and DDEV stores. Both jobs must pass for the required CI gate.
+
 The disposable cases use the installed Magento backend theme for Admin journeys. Mage-OS selects it through its Admin theme setting. Storefront coverage follows each case’s Luma or Hyvä CSP selection.
 
 Magento Open Source/Luma/Playwright and Mage-OS/Hyvä CSP/Cypress use PHP 8.5. The other six cases use PHP 8.4.
@@ -69,15 +71,22 @@ Every job runs one installation, with at most four Mage-OS and two Magento jobs 
 
    The publisher requires identical Git trees for the tested and merged commits. It builds and tests both PHP variants and both browser runner images for Linux amd64 and arm64. It pushes them to GHCR and publishes the final `vX.Y.Z` tag as a prerelease with `images.json` attached. The [Latest stable release](https://github.com/MageLens/MageLens/releases/latest) stays in place. The three GHCR packages must allow anonymous pulls and grant the repository admin access for cleanup. If GHCR first creates them as private, set them to **Public** in package settings and rerun publication.
 
-2. In an empty directory, [install the published prerelease](../README.md#docker-compose) with `MAGELENS_VERSION=vX.Y.Z`. Confirm it uses the published tooling images, run coverage with the profiles you are releasing, and open the results. Install without the pin in another empty directory to confirm it still selects the previous stable release. Record the tag commit and the SHA-256 checksum of the downloadable `images.json`, which lists the digests for both architectures.
-
-3. Run **Promote release to stable** on `main` with that exact tag.
+2. Record the tag commit and download the prerelease’s `images.json` before verifying the installation. Save its SHA-256 checksum.
 
    ```bash
-   gh workflow run promote-release.yml --ref main -f tag=vX.Y.Z
+   gh release download vX.Y.Z --repo MageLens/MageLens --pattern images.json
+   sha256sum images.json
    ```
 
-   Promotion reads the GitHub release asset and verifies the commit and both sets of GHCR images. It can run after Actions artifacts expire. It marks the existing release stable and Latest, preserving its tag, commit, asset, and image digests. Check that the tag commit and manifest checksum match the values you recorded and that an unpinned install now selects the promoted version. A repeat promotion of the same stable release leaves release metadata untouched.
+   On macOS, use `shasum -a 256 images.json`. In a separate empty directory, [install the published prerelease](../README.md#docker-compose) with `MAGELENS_VERSION=vX.Y.Z`. Confirm it uses the pinned images from the manifest, run coverage with the profiles you are releasing, and open the results. Install without the pin in another empty directory to confirm it still selects the previous stable release.
+
+3. Run **Promote release to stable** on `main` with that exact tag and the 64-character checksum you recorded when verifying it.
+
+   ```bash
+   gh workflow run promote-release.yml --ref main -f tag=vX.Y.Z -f manifest-sha256=VERIFIED_SHA256
+   ```
+
+   Promotion checks the downloaded manifest against your recorded checksum before checking the commit and both sets of GHCR images. It can run after Actions artifacts expire. It marks the existing release stable and Latest, preserving its tag, commit, asset, and image digests. Check that the tag commit and manifest checksum match the values you recorded and that an unpinned install now selects the promoted version. A repeat promotion of the same stable release leaves release metadata untouched.
 
 If a published candidate fails verification, leave the current stable release in place. Fix the issue, bump the version, and qualify and publish a new candidate. Rerunning publication for the same published tag preserves its files. If the run failed before publication, rerun the entire publisher for the same qualified commit so it builds a complete image set in one attempt.
 

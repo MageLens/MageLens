@@ -67,7 +67,7 @@ test('unknown runners are rejected before modifying the installation', () => {
 function profileWorkspace(t, profile) {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-platform-'));
     t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
-    for (const file of ['bin/common', 'bin/compose-project', 'bin/dependencies', 'bin/environment', 'bin/install', 'bin/run-coverage', 'bin/application-compose', 'install.sh', 'dependencies.yaml']) {
+    for (const file of ['bin/common', 'bin/compose-project', 'bin/dependencies', 'bin/environment', 'bin/install', 'bin/run-coverage', 'bin/coverage-cleanup', 'bin/application-compose', 'install.sh', 'dependencies.yaml']) {
         fs.mkdirSync(path.dirname(path.join(directory, file)), {recursive: true});
         fs.copyFileSync(projectFile(file), path.join(directory, file));
     }

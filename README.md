@@ -120,7 +120,7 @@ Open the live runner before starting `./bin/run-coverage` to watch either runner
 
 ### Use an existing store
 
-Warden and DDEV run Playwright against an already installed local Magento or Mage-OS store. Download the source archive of a [MageLens release](https://github.com/MageLens/MageLens/releases) that includes the adapter and extract it outside the store. Run the adapter from the archive’s `compose/` directory. It prepares the coverage tools on the first run.
+Warden and DDEV run Playwright against an already installed local Magento or Mage-OS store. Download the source archive of a [MageLens release](https://github.com/MageLens/MageLens/releases) that includes the adapter and extract it outside the store. Run the adapter from the archive’s `compose/` directory. It prepares the coverage tools on the first run. CI exercises Warden 0.16.1 and DDEV 1.25.6 on Linux with PHP 8.4, Luma, and Playwright.
 
 Use a bind-mounted development store with a working HTTPS storefront. Set Magento to developer mode and disable the `full_page` and `block_html` caches, static file signing, and asset merging, minification, and bundling. Add your Playwright specs to `playwright/e2e/` in MageLens or `Test/Playwright/` in a store module. Import the [MageLens Playwright fixture](compose/docs/coverage.md#use-your-project) so the browser run collects coverage.
 
@@ -128,7 +128,7 @@ Both adapters temporarily restart the store’s services for coverage and restor
 
 ### Warden
 
-Start the local store with [Warden](https://docs.warden.dev/installing.html). Keep Varnish disabled (`WARDEN_VARNISH=0`) and have `flock` available. From MageLens’s `compose/` directory, pass the absolute path to the folder containing the store’s Warden `.env`.
+Start the local store with [Warden](https://docs.warden.dev/installing.html). Set `WARDEN_VARNISH=0` and stop any running Varnish service for this store. Have `flock` available and run as the same numeric user as Warden PHP. From MageLens’s `compose/` directory, pass the absolute path to the folder containing the store’s Warden `.env`.
 
 ```bash
 ./bin/warden-coverage /absolute/path/to/warden-store
@@ -136,7 +136,7 @@ Start the local store with [Warden](https://docs.warden.dev/installing.html). Ke
 
 ### DDEV
 
-Start the local store with `ddev start`, using bind mounts with Mutagen disabled. From MageLens’s `compose/` directory, pass the absolute path to the Magento root containing `.ddev/config.yaml`. See [DDEV installation](https://docs.ddev.com/en/stable/users/install/ddev-installation/) to set up DDEV.
+Start the local store with `ddev start`. Use a bind-mounted project with Mutagen disabled and no existing Mutagen session or sync volume. Have `flock` or Perl available and run as the same user as DDEV. From MageLens’s `compose/` directory, pass the absolute path to the Magento root containing `.ddev/config.yaml`. [DDEV installation](https://docs.ddev.com/en/stable/users/install/ddev-installation/)
 
 ```bash
 ./bin/ddev-coverage /absolute/path/to/ddev-store

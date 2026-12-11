@@ -4,6 +4,7 @@
 
 const assert = require('node:assert/strict');
 const {execFileSync} = require('node:child_process');
+const {createHash} = require('node:crypto');
 const {projectFile} = require('../project-path.cjs');
 const {
     imageRegistry, kinds, manifestFilename, packageFor, platforms, releaseTagPattern, repository, validateManifest
@@ -12,7 +13,11 @@ const {
 const repo = `repos/${repository}`;
 const releases = `${repo}/releases`;
 const shaPattern = /^[0-9a-f]{40}$/;
-const api = args => JSON.parse(execFileSync('gh', ['api', ...args], {encoding: 'utf8'}));
+const manifestChecksumPattern = /^[0-9a-f]{64}$/i;
+const api = (args, raw = false) => {
+    const response = execFileSync('gh', ['api', ...args]);
+    return raw ? response : JSON.parse(response);
+};
 const inspect = image => JSON.parse(execFileSync('skopeo', ['inspect', '--no-creds', '--no-tags', `docker://${image}`], {encoding: 'utf8'}));
 
 function optional(get, args) {
@@ -48,8 +53,9 @@ function publicationStatus(tag, sha, get = api) {
     return release.draft ? 'draft' : 'published';
 }
 
-function promote(tag, get = api, probe = inspect) {
+function promote(tag, manifestChecksum, get = api, probe = inspect) {
     assert.match(tag, releaseTagPattern, 'Invalid release tag');
+    assert.match(manifestChecksum, manifestChecksumPattern, 'Provide the SHA-256 checksum recorded during prerelease verification');
     const release = get([`${releases}/tags/${tag}`]);
     assert.equal(release.tag_name, tag, 'Release tag mismatch');
     assert.equal(release.draft, false, 'Publish the prerelease before promotion');
@@ -60,7 +66,10 @@ function promote(tag, get = api, probe = inspect) {
     assert.equal(assets.length, 1, `Expected one ${manifestFilename} release asset`);
     const [asset] = assets;
     assert.ok(Number.isSafeInteger(asset.id) && asset.id > 0, 'Invalid release asset ID');
-    const manifest = validateManifest(get(['-H', 'Accept: application/octet-stream', `${releases}/assets/${asset.id}`]));
+    const bytes = get(['-H', 'Accept: application/octet-stream', `${releases}/assets/${asset.id}`], true);
+    const checksum = createHash('sha256').update(bytes).digest('hex');
+    assert.equal(checksum, manifestChecksum.toLowerCase(), 'images.json checksum differs from the verified prerelease');
+    const manifest = validateManifest(JSON.parse(bytes));
     assert.equal(`v${manifest.version}`, tag, 'Release manifest version mismatch');
     assert.ok(manifest.phpVariants === true && manifest.platforms && !manifest.expired, 'Expected a complete native image manifest');
     assert.match(manifest.releaseCommit, shaPattern, 'Release manifest lacks the qualified commit');
@@ -84,7 +93,8 @@ function promote(tag, get = api, probe = inspect) {
     const current = get([`${releases}/tags/${tag}`]);
     assert.equal(current.id, release.id, 'Release changed during verification');
     assert.ok(current.prerelease && !current.draft, 'Release state changed during verification');
-    assert.deepEqual(current.assets.filter(item => item.name === manifestFilename), assets, 'Release manifest changed during verification');
+    const currentAssetIds = current.assets.filter(item => item.name === manifestFilename).map(item => item.id);
+    assert.deepEqual(currentAssetIds, [asset.id], 'Release manifest changed during verification');
     assert.equal(tagCommit(tag, get), manifest.releaseCommit, 'Release tag changed during verification');
     assert.ok(Number.isSafeInteger(release.id) && release.id > 0, 'Invalid release ID');
     get(['--method', 'PATCH', '-F', 'prerelease=false', '-f', 'make_latest=true', `${releases}/${release.id}`]);
@@ -97,8 +107,8 @@ if (require.main === module) {
     assert.equal(process.env.GITHUB_REPOSITORY, repository);
     assert.equal(process.env.GITHUB_EVENT_NAME, 'workflow_dispatch');
     assert.equal(process.env.GITHUB_REF, 'refs/heads/main');
-    const [command, tag, sha] = process.argv.slice(2);
-    if (command === 'status') console.log(publicationStatus(tag, sha));
-    else if (command === 'promote') console.log(promote(tag) ? `Promoted ${tag} to stable.` : `${tag} is already stable.`);
+    const [command, tag, verification] = process.argv.slice(2);
+    if (command === 'status') console.log(publicationStatus(tag, verification));
+    else if (command === 'promote') console.log(promote(tag, verification) ? `Promoted ${tag} to stable.` : `${tag} is already stable.`);
     else throw new Error('Unknown release command');
 }

@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {execFileSync, spawnSync} = require('node:child_process');
+const {createHash} = require('node:crypto');
 const {packages: kinds, kinds: variants, imageRegistry, packageFor, inputs, platforms, resolve, repository, repositoryUrl, manifestFilename, expirationProtocol} = require(projectFile('bin/image-inputs.cjs'));
 const {manifest} = require('./release/images.cjs');
 const {promote, publicationStatus} = require('./release/promotion.cjs');
@@ -620,6 +621,8 @@ test('retention also works before the first stable release', () => {
     assert.ok(!api.calls.some(args => args.at(-1).endsWith('/latest')));
 });
 
+const manifestChecksum = bytes => createHash('sha256').update(bytes).digest('hex');
+
 function prereleaseFixture() {
     const sha = 'a'.repeat(40);
     const entries = Object.fromEntries(platforms.map((platform, index) => [platform, Object.fromEntries(
@@ -645,7 +648,9 @@ function prereleaseFixture() {
         }
     }
     const missing = () => { throw Object.assign(new Error('Missing GitHub resource'), {stderr: 'gh: Not Found (HTTP 404)'}); };
-    const get = args => {
+    const manifestBytes = () => Buffer.from(JSON.stringify(state.manifest, null, 2) + '\n');
+    const checksum = manifestChecksum(manifestBytes());
+    const get = (args, raw = false) => {
         calls.push(args);
         switch (args.at(-1)) {
             case `${releasesEndpoint}/tags/${tag}`:
@@ -655,7 +660,9 @@ function prereleaseFixture() {
             case `repos/${repository}/git/ref/tags/${tag}`:
                 return state.commit ? {object: {type: 'commit', sha: state.commit}} : missing();
             case `${releasesEndpoint}/assets/17`:
-                return structuredClone(state.manifest);
+                assert.equal(raw, true, 'Downloads must preserve the manifest bytes');
+                state.release.assets[0].download_count = (state.release.assets[0].download_count || 0) + 1;
+                return state.manifestBytes ?? manifestBytes();
             case `${releasesEndpoint}/42`:
                 assert.deepEqual(args.slice(0, -1), ['--method', 'PATCH', '-F', 'prerelease=false', '-f', 'make_latest=true']);
                 state.release.prerelease = false;
@@ -671,7 +678,7 @@ function prereleaseFixture() {
         if (!images.has(reference)) throw new Error(`Missing registry image ${reference}`);
         return images.get(reference);
     };
-    return {get, probe, tag, sha, state, calls, probed, images};
+    return {get, probe, tag, sha, state, calls, probed, images, manifestBytes, checksum};
 }
 
 test('published prereleases and stable releases prevent the publisher from overwriting the tag', () => {
@@ -690,19 +697,18 @@ test('published prereleases and stable releases prevent the publisher from overw
 });
 
 test('promotion uses the published manifest and updates only the release state, once', () => {
-    const {get, probe, tag, sha, state, calls, probed, images} = prereleaseFixture();
-    const manifest = structuredClone(state.manifest);
-    const assets = structuredClone(state.release.assets);
-    assert.equal(promote(tag, get, probe), true);
+    const {get, probe, tag, sha, state, calls, probed, images, manifestBytes, checksum} = prereleaseFixture();
+    const assetIds = state.release.assets.map(asset => asset.id);
+    assert.equal(promote(tag, checksum, get, probe), true);
     assert.deepEqual(probed, [...images.keys()]);
     assert.equal(state.latest, tag);
     assert.equal(state.commit, sha);
-    assert.deepEqual(state.manifest, manifest);
-    assert.deepEqual(state.release.assets, assets);
+    assert.equal(manifestChecksum(manifestBytes()), checksum);
+    assert.deepEqual(state.release.assets.map(asset => asset.id), assetIds);
     assert.equal(mutations(calls).length, 1);
 
     state.latest = 'v9.0.0';
-    assert.equal(promote(tag, get, probe), false);
+    assert.equal(promote(tag, checksum, get, probe), false);
     assert.deepEqual(probed, [...images.keys()]);
     assert.equal(state.latest, 'v9.0.0');
     assert.equal(mutations(calls).length, 1);
@@ -715,12 +721,51 @@ for (const [failure, arrange, message] of [
     ['missing arm64 digest', ({images}) => { images.delete([...images.keys()].at(-1)); }, /Missing registry image/],
     ['wrong architecture', ({images}) => { images.get([...images.keys()].at(-1)).Architecture = 'amd64'; }, /Wrong image platform/]
 ]) {
-    test(`promotion preserves Latest on a ${failure}`, () => {
+    test(`promotion preserves Latest when verification finds this issue: ${failure}`, () => {
         const fixture = prereleaseFixture();
         arrange(fixture);
-        assert.throws(() => promote(fixture.tag, fixture.get, fixture.probe), message);
+        const checksum = manifestChecksum(fixture.manifestBytes());
+        assert.throws(() => promote(fixture.tag, checksum, fixture.get, fixture.probe), message);
         assert.equal(fixture.state.latest, 'v1.10.0');
         assert.equal(fixture.state.release.prerelease, true);
         assert.deepEqual(mutations(fixture.calls), []);
     });
 }
+
+test('promotion requires the recorded prerelease checksum', () => {
+    const {tag, get, probe, calls} = prereleaseFixture();
+    for (const checksum of [undefined, '', 'not-a-checksum']) {
+        assert.throws(() => promote(tag, checksum, get, probe), /checksum recorded/);
+    }
+    assert.deepEqual(calls, []);
+});
+
+test('promotion rejects a replacement ARM64 Playwright image for the same tag and commit', () => {
+    const {tag, checksum, get, probe, probed, state, images, calls} = prereleaseFixture();
+    const entry = state.manifest.platforms['linux/arm64']['runner-playwright'];
+    const ref = `${imageRegistry}/runner-playwright@${entry.digest}`;
+    entry.digest = digest('b');
+    images.set(`${imageRegistry}/runner-playwright@${entry.digest}`, {...images.get(ref), Digest: entry.digest});
+    assert.throws(() => promote(tag, checksum, get, probe), /checksum differs from the verified prerelease/);
+    assert.deepEqual(probed, []);
+    assert.deepEqual(mutations(calls), []);
+    assert.equal(state.latest, 'v1.10.0');
+});
+
+test('promotion checks the manifest bytes, including whitespace', () => {
+    const {tag, checksum, get, probe, state, calls} = prereleaseFixture();
+    state.manifestBytes = Buffer.from(JSON.stringify(state.manifest));
+    assert.throws(() => promote(tag, checksum, get, probe), /checksum differs from the verified prerelease/);
+    assert.deepEqual(mutations(calls), []);
+});
+
+test('promotion checks that the verified asset is still attached before updating Latest', () => {
+    const {tag, checksum, get, probe, state, calls} = prereleaseFixture();
+    const replaced = reference => {
+        state.release.assets[0].id = 18;
+        return probe(reference);
+    };
+    assert.throws(() => promote(tag, checksum, get, replaced), /Release manifest changed during verification/);
+    assert.deepEqual(mutations(calls), []);
+    assert.equal(state.latest, 'v1.10.0');
+});

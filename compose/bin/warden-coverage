@@ -1,0 +1,295 @@
+#!/usr/bin/env bash
+# Copyright (c)  MageLens
+# SPDX-License-Identifier: Elastic-2.0
+# License: see LICENSE in the repository root.
+
+source "$(dirname "$0")/common"
+source "$ROOT/bin/coverage-cleanup"
+usage='Usage: bin/warden-coverage /absolute/warden/project [--include-machine-report | --restore]'
+[[ ${1:-} != --help ]] || { echo "$usage"; exit 0; }
+[[ $# -ge 1 && $# -le 2 && $1 == /* ]] || fail "$usage"
+case ${2:-} in ''|--include-machine-report|--restore) ;; *) fail "$usage" ;; esac
+export MAGELENS_WARDEN_PROJECT
+MAGELENS_WARDEN_PROJECT=$(cd -P -- "$1" && pwd)
+shift
+source "$ROOT/docker/warden/adapter.sh"
+preflight
+command -v warden >/dev/null || fail 'Install Warden and start the selected project first.'
+command -v flock >/dev/null || fail 'Warden coverage requires flock from util-linux.'
+[[ ! -e .runtime/installed && ! -e .runtime/install-profile ]] || fail 'Use a separate MageLens checkout for Warden coverage.'
+session=$ROOT/.runtime/warden-session
+lease=$MAGELENS_WARDEN_PROJECT/.magelens-coverage.lock
+workflow_lock=$ROOT/.runtime/workflow.lock
+export MAGELENS_WARDEN_OVERLAY='' MAGELENS_WARDEN_NAME
+unset MAGELENS_WARDEN_APPLY MAGELENS_STORE_ADAPTER DOCKER_COMPOSE_COMMAND
+export PATH="$ROOT/docker/warden:$PATH"
+
+service_id() {
+    local id
+    id=$(warden_env ps -q "$1") && [[ "$id" =~ ^[a-f0-9]{12,64}$ ]] || fail "Expected one running $1 in the selected store."
+    printf '%s\n' "$id"
+}
+label() { docker inspect --format "{{index .Config.Labels \"$2\"}}" "$1"; }
+image_id() { docker inspect --format '{{.Image}}' "$1"; }
+apply_services() { MAGELENS_WARDEN_APPLY=$1 warden_env config --services; }
+owns_lease() { [[ -f "$lease/workspace" && $(cat "$lease/workspace") -ef "$ROOT" ]]; }
+lock_reservations() {
+    # Lock stable directory inodes while publishing or reclaiming the two reservations.
+    exec 7< "$ROOT/.runtime" 8< "$MAGELENS_WARDEN_PROJECT"
+    flock "$@" 7 && flock "$@" 8 || fail 'Another Warden coverage process is reserving or restoring this workspace or project.'
+}
+release_reservations() {
+    if owns_lease || [[ ${1:-} == --incomplete && -d "$lease" && ! -s "$lease/workspace" ]]; then
+        rm -f -- "$lease/workspace" && rmdir -- "$lease" || return 1
+    fi
+    rm -rf -- "$session"
+}
+reclaim_incomplete_reservations() {
+    # No service can be changed until the project, lease and workflow are recorded.
+    [[ ! -e "$session/application" && ! -e "$session/workflow" && ! -e "$session/compose.json" ]] || return 1
+    [[ ! -s "$session/project" || $(cat "$session/project") -ef "$MAGELENS_WARDEN_PROJECT" ]] || return 1
+    [[ ! -s "$lease/workspace" ]] || owns_lease || return 1
+    release_reservations --incomplete
+}
+runner_ids() {
+    docker ps "$1" --filter "label=com.docker.compose.project=$MAGELENS_WARDEN_NAME" \
+        --filter 'label=com.docker.compose.service=runner' --filter "label=org.magelens.warden.workspace=$ROOT"
+}
+running_dependencies() {
+    docker ps --filter "label=com.docker.compose.project=$MAGELENS_WARDEN_NAME" \
+        --filter "label=com.docker.compose.project.working_dir=$MAGELENS_WARDEN_PROJECT" \
+        --filter 'label=com.docker.compose.oneoff=False' --format '{{.Label "com.docker.compose.service"}}' |
+        awk 'NF && $0 != "php-fpm" && $0 != "nginx" && $0 != "runner"'
+}
+process_start() {
+    local stat
+    { stat=$(< "/proc/$1/stat"); } 2>/dev/null || return 1
+    set -- ${stat##*) }
+    [[ ${1:-} != Z && -n ${20:-} ]] || return 1
+    printf '%s:%s\n' "$(< /proc/sys/kernel/random/boot_id)" "${20}"
+}
+process_active() {
+    local pid start current
+    [[ -s "$1" ]] && read -r pid start < "$1" && [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+    current=$(process_start "$pid") || return 1
+    [[ -z "$start" || "$start" == "$current" ]]
+}
+stop_orphaned_coverage() {
+    local pid start deadline=$((SECONDS + 90))
+    process_active "$session/coverage.pid" || return 0
+    read -r pid start < "$session/coverage.pid"
+    [[ $(process_start "$pid") == "$start" ]] || return 0
+    kill -TERM "$pid" 2>/dev/null || ! process_active "$session/coverage.pid" || return 1
+    while process_active "$session/coverage.pid"; do
+        if (( SECONDS >= deadline )); then
+            printf 'The interrupted host coverage process is still running.\n' >&2
+            return 1
+        fi
+        sleep 1
+    done
+}
+pin_original_images() {
+    local php nginx
+    php=$(cat "$session/php-fpm.image") && nginx=$(cat "$session/nginx.image") || return 1
+    [[ "$php" =~ ^sha256:[a-f0-9]{64}$ && "$nginx" =~ ^sha256:[a-f0-9]{64}$ ]] || return 1
+    docker image inspect "$php" "$nginx" >/dev/null || return 1
+    printf '{"services":{"php-fpm":{"image":"%s"},"nginx":{"image":"%s"}}}\n' "$php" "$nginx" > "$session/restore.json"
+}
+wait_for_cleanup_database() {
+    local deadline=$((SECONDS + 90)) waiting=0
+    until php_exec timeout --kill-after=2s 5s php -r '
+        require "/var/www/html/app/bootstrap.php";
+        $objects = Magento\Framework\App\Bootstrap::create(BP, $_SERVER)->getObjectManager();
+        $connection = $objects->get(Magento\Framework\App\ResourceConnection::class)->getConnection();
+        exit((int) $connection->fetchOne("SELECT 1") === 1 ? 0 : 1);
+    ' >/dev/null 2>&1; do
+        if (( SECONDS >= deadline )); then
+            printf 'The Magento database did not become ready for fixture cleanup.\n' >&2
+            return 1
+        fi
+        if (( ! waiting )); then
+            say 'Waiting for the Magento database before fixture cleanup'
+            waiting=1
+        fi
+        sleep 1
+    done
+}
+restore() {
+    local id service url ids dependencies=()
+    owns_lease || return 1
+    MAGELENS_WARDEN_OVERLAY=''
+    if [[ -e "$session/application" ]]; then
+        if [[ ${1:-} == --interrupted && -s "$session/dependencies" ]]; then
+            mapfile -t dependencies < "$session/dependencies"
+            warden_env start -- "${dependencies[@]}" || return 1
+        fi
+        if [[ ! -e "$session/coverage-cleaned" ]]; then
+            MAGELENS_WARDEN_OVERLAY=$session/compose.json
+            ids=$(runner_ids -q) || return 1
+            if [[ -z "$ids" ]]; then
+                # The stopped or removed runner can no longer have live suite processes.
+                rm -f .runtime/runner-suite || return 1
+            elif [[ ${1:-} == --interrupted && ( -s "$session/coverage.pid" || ${legacy_workflow:-0} == 1 ) ]]; then
+                stop_coverage_suite --stop-suite || return 1
+            else
+                stop_coverage_suite || return 1
+            fi
+            if [[ -f coverage/.active-run || -f .runtime/hooks-active ]]; then
+                # Bring back the coverage mounts before invoking collection and fixture cleanup.
+                apply_services php && stop_coverage_collection || return 1
+            fi
+            if [[ -f .runtime/hooks-active ]]; then
+                wait_for_cleanup_database && cleanup_hooks || return 1
+            fi
+            touch "$session/coverage-cleaned" || return 1
+        fi
+        pin_original_images || return 1
+        MAGELENS_WARDEN_OVERLAY=$session/restore.json
+        apply_services application || return 1
+        MAGELENS_WARDEN_OVERLAY=''
+        for service in php-fpm nginx; do
+            id=$(service_id "$service") || return 1
+            [[ $(image_id "$id") == "$(cat "$session/$service.image")" ]] || return 1
+        done
+        if [[ -s "$session/url" ]]; then url=$(cat "$session/url") || return 1
+        else url=$(php_exec php < "$ROOT/docker/php/store-preflight.php") || return 1
+        fi
+        php_exec bash -s -- "$url" Warden < "$ROOT/docker/php/storefront-ready.sh" || return 1
+    fi
+    ids=$(runner_ids -aq) || return 1
+    if [[ -n "$ids" ]]; then
+        while IFS= read -r id; do docker rm -f "$id" >/dev/null || return 1; done <<< "$ids"
+    fi
+    if [[ -L "$workflow_lock" && "$workflow_lock" -ef "$session/workflow" ]]; then
+        rm -- "$workflow_lock" || return 1
+    elif [[ ${legacy_workflow:-0} == 1 ]]; then
+        rmdir -- "$workflow_lock" || return 1
+    fi
+    touch "$session/restored" && release_reservations
+}
+export DOCKER_COMPOSE_COMMAND=magelens-warden-compose
+mkdir -p .runtime
+lock_reservations -n
+if [[ ${1:-} == --restore ]]; then
+    [[ -d "$session" && ! -L "$session" && ! -L "$lease" ]] || fail 'No matching session in this workspace.'
+    exec 9<>"$session/recovery.lock"
+    flock -n 9 || fail 'Another Warden coverage process is using this session.'
+    if process_active "$session/pid"; then fail 'Coverage is still running.'; fi
+    if [[ -f "$session/restored" && $(cat "$session/project") -ef "$MAGELENS_WARDEN_PROJECT" ]]; then
+        release_reservations --incomplete || fail 'Could not release the restored session.'
+        exit
+    fi
+    [[ -s "$session/name" && -f "$session/project" && $(cat "$session/project") -ef "$MAGELENS_WARDEN_PROJECT" ]] && owns_lease ||
+        { reclaim_incomplete_reservations && exit; fail 'No matching session in this workspace.'; }
+    MAGELENS_WARDEN_NAME=$(cat "$session/name")
+    stop_orphaned_coverage || fail 'Restore failed. The session was retained.'
+    if [[ -d "$workflow_lock" && ! -L "$workflow_lock" && ! -d "$session/workflow" && -f "$session/application" ]]; then
+        # Older Warden sessions used the shared empty directory lock and did not record the child PID.
+        for cmdline in /proc/[0-9]*/cmdline; do
+            if { read -r -d '' command && read -r -d '' script; } 2>/dev/null < "$cmdline" &&
+                [[ "$script" == "$ROOT/bin/run-coverage" ]]; then
+                fail 'Coverage is still running.'
+            fi
+        done
+        legacy_workflow=1
+    fi
+    restore --interrupted || fail 'Restore failed. The session was retained.'
+    exit
+fi
+[[ ! -e "$session" && ! -L "$session" ]] || fail 'Another session exists. After interruption use --restore.'
+[[ ! -e "$lease" && ! -L "$lease" ]] || fail 'Another session owns the selected project.'
+# Discover the project using native Warden before enabling the overlay.
+unset DOCKER_COMPOSE_COMMAND
+php_id=$(service_id php-fpm)
+web_id=$(service_id nginx)
+MAGELENS_WARDEN_NAME=$(label "$php_id" com.docker.compose.project)
+[[ -n "$MAGELENS_WARDEN_NAME" && $(label "$php_id" com.docker.compose.project.working_dir) -ef "$MAGELENS_WARDEN_PROJECT" ]] || fail 'Warden selected a different working directory.'
+[[ $(label "$web_id" com.docker.compose.project) == "$MAGELENS_WARDEN_NAME" ]] || fail 'Warden services belong to different projects.'
+mount_source='{{range .Mounts}}{{if and (eq .Type "bind") (eq .Destination "/var/www/html")}}{{.Source}}{{end}}{{end}}'
+source_dir=$(docker inspect --format "$mount_source" "$php_id")
+[[ "$source_dir" == /* && -f "$source_dir/app/etc/env.php" && $(docker inspect --format "$mount_source" "$web_id") -ef "$source_dir" ]] || fail 'Use a native bind-mounted, installed Magento store shared by PHP and nginx.'
+source_dir=$(cd -P -- "$source_dir" && pwd)
+case "$ROOT/" in "$source_dir/"*) fail 'Keep the MageLens workspace outside the Magento source.' ;; esac
+services=$(warden_env config --services)
+varnish=$(docker ps -q --filter "label=com.docker.compose.project=$MAGELENS_WARDEN_NAME" --filter label=com.docker.compose.service=varnish)
+if grep -Fxq varnish <<< "$services" || [[ -n "$varnish" ]]; then
+    fail 'Warden coverage requires Varnish to be disabled. Set WARDEN_VARNISH=0 and stop any running Varnish service for this project before attaching.'
+fi
+if grep -Fxq runner <<< "$services" || [[ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$MAGELENS_WARDEN_NAME" --filter label=com.docker.compose.service=runner)" ]]; then
+    fail 'The selected project already owns a runner service.'
+fi
+[[ $(php_exec id -u) == "$LOCAL_UID" ]] || fail 'Run as the same numeric user as Warden PHP so coverage files are writable.'
+url=$(php_exec php < "$ROOT/docker/php/store-preflight.php")
+host=$(php_exec php -r 'echo parse_url($argv[1], PHP_URL_HOST);' "$url")
+address=$(docker inspect --format "{{with index .NetworkSettings.Networks \"${MAGELENS_WARDEN_NAME}_default\"}}{{.IPAddress}}{{end}}" traefik)
+resolved=$(php_exec getent ahostsv4 "$host" | awk 'NR==1 {print $1}')
+[[ -n "$address" && "$resolved" == "$address" ]] || fail 'The storefront must resolve to Traefik on the selected Warden network.'
+mkdir "$session"
+printf '%s\n' "$MAGELENS_WARDEN_PROJECT" > "$session/project"
+printf '%s\n' "$MAGELENS_WARDEN_NAME" > "$session/name"
+printf '%s\n' "$url" > "$session/url"
+launcher_start=$(process_start "$$")
+printf '%s %s\n' "$$" "$launcher_start" > "$session/pid"
+image_id "$php_id" > "$session/php-fpm.image"
+image_id "$web_id" > "$session/nginx.image"
+running_dependencies > "$session/dependencies"
+mkdir "$lease"
+printf '%s\n' "$ROOT" > "$lease/workspace"
+export DOCKER_COMPOSE_COMMAND=magelens-warden-compose
+finish() {
+    local status=$?
+    trap - EXIT
+    trap '' INT TERM
+    lock_reservations
+    restore || { echo 'Restore incomplete. Run bin/warden-coverage with the same project and --restore.' >&2; exit 1; }
+    exit "$status"
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+exec 7<&- 8<&-
+mkdir "$session/workflow"
+ln -sT -- "$session/workflow" "$workflow_lock" || fail 'Another install or coverage workflow owns this workspace.'
+[[ ! -L .nyc_output ]] || fail 'The Warden JavaScript coverage directory .nyc_output must not be a symlink.'
+mkdir -p .runtime/pcov coverage .nyc_output
+mkdir -p "$session/assets/pub/static" "$session/assets/var/view_preprocessed"
+# Magento keeps its static deployment version and web server controls beside
+# generated assets. Preserve those inputs while regenerating the assets locally.
+for control in deployed_version.txt .htaccess; do
+    if [[ -f "$source_dir/pub/static/$control" ]]; then
+        cp "$source_dir/pub/static/$control" "$session/assets/pub/static/$control"
+    fi
+done
+source "$ROOT/docker/warden/runner-image"
+base_id=$(cat "$session/php-fpm.image")
+nginx_image=$(cat "$session/nginx.image")
+base_tag="magelens-warden-base:${base_id#sha256:}"
+docker tag "$base_id" "$base_tag"
+php_image="magelens-warden-php:$MAGELENS_WARDEN_NAME"
+docker build -t "$php_image" -f docker/warden/Dockerfile --build-arg "WARDEN_PHP_IMAGE=$base_tag" --build-arg "WARDEN_RUNTIME_USER=$(docker image inspect --format '{{if .Config.User}}{{.Config.User}}{{else}}root{{end}}' "$base_id")" \
+    --build-arg PCOV_VERSION --build-arg OPENTELEMETRY_VERSION --build-arg OPENTELEMETRY_SHA256 \
+    --build-arg MAGERUN_VERSION --build-arg MAGERUN_SHA256 .
+write_overlay() {
+    runner_node docker/warden/overlay.cjs "$ROOT" "$source_dir" "$runner_image" "$php_image" "$nginx_image" "$url" "$address" "$LOCAL_UID" "$LOCAL_GID" > "$session/next.json"
+    mv "$session/next.json" "$session/compose.json"
+}
+export MAGELENS_WARDEN_OVERLAY=$session/compose.json
+write_overlay
+apply_services runner
+runner_exec node bin/prepare.cjs --plain
+WARDEN_PREPARED=1 write_overlay
+touch "$session/application"
+apply_services application
+warden_require_healthy 120 php-fpm nginx runner
+export MAGELENS_STORE_ADAPTER=warden MAGELENS_STORE_SOURCE="$source_dir"
+(
+    # Register the host process before it can start a suite, even if the launcher is killed.
+    exec 9<>"$session/recovery.lock"
+    flock -n 9 || fail 'Another process is restoring this Warden session.'
+    [[ $(cat "$session/pid") == "$$ $launcher_start" ]] || fail 'The Warden session changed before coverage started.'
+    coverage_pid=$BASHPID
+    coverage_start=$(process_start "$coverage_pid")
+    printf '%s %s\n' "$coverage_pid" "$coverage_start" > "$session/coverage.pid"
+    exec 9>&-
+    exec "$ROOT/bin/run-coverage" "$@"
+)

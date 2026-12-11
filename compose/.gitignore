@@ -19,6 +19,9 @@
 # Upstream tools are installed locally; keep only our integration scripts tracked.
 /bin/*
 !/bin/build-php-image
+!/bin/build-browser-image
+!/bin/warden-coverage
+!/bin/ddev-coverage
 !/bin/application-compose
 !/bin/application-domain
 !/bin/badges.cjs
@@ -26,6 +29,7 @@
 !/bin/cli-relay
 !/bin/combined-report/
 !/bin/common
+!/bin/coverage-cleanup
 !/bin/compose-project
 !/bin/dependencies
 !/bin/deploy-production
