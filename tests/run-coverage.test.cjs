@@ -29,7 +29,7 @@ echo cli-relay >> calls
 set -euo pipefail
 ROOT=$PWD
 MAGELENS_RUNNER=${runner}
-MAGELENS_MODE=\${TEST_MODE:-fast}
+MAGELENS_MODE=\${TEST_MODE-fast}
 preflight() { :; }
 say() { printf '%s\\n' \"$*\"; }
 fail() { echo "$*" >&2; exit 1; }
@@ -106,11 +106,14 @@ dc() {
     // The suite child outlives a script ended by TERM; stop it.
     if (fs.existsSync(child)) try { process.kill(Number(fs.readFileSync(child, 'utf8'))); } catch {}
     const calls = fs.existsSync(path.join(directory, 'calls')) ? fs.readFileSync(path.join(directory, 'calls'), 'utf8') : '';
-    assert.equal(fs.existsSync(path.join(directory, '.runtime/workflow.lock')), false);
+    // A store adapter's launcher owns its session lock and removes it after the run.
+    assert.equal(fs.existsSync(path.join(directory, '.runtime/workflow.lock')), Boolean(workflow.env?.MAGELENS_STORE_ADAPTER));
     assert.equal(fs.existsSync(path.join(directory, 'coverage/.active-run')), false);
     // The success URL is printed exactly when the report is published, including after failed tests.
     const link = path.join(directory, 'src/pub/media/coverage');
-    const published = fs.lstatSync(link, {throwIfNoEntry: false})?.isSymbolicLink() === true && fs.readlinkSync(link) === '../../../coverage/.site';
+    // Store adapters publish the local report file instead of a pub/media link.
+    const published = workflow.env?.MAGELENS_STORE_ADAPTER ? result.stdout.includes(`Open the combined coverage report: ${directory}/coverage/index.html`)
+        : fs.lstatSync(link, {throwIfNoEntry: false})?.isSymbolicLink() === true && fs.readlinkSync(link) === '../../../coverage/.site';
     assert.equal(/Open the combined coverage report:|http:\/\/custom/.test(result.stdout), published);
     if (published) assert.ok(result.status === 0 || /Tests failed in the/.test(result.stderr), result.stderr);
     return {...result, calls, directory, duration: Date.now() - started};
@@ -512,6 +515,25 @@ for (const [mode, magento, expected] of [['fast', 'production'], ['debug', 'deve
             assert.match(result.calls, new RegExp(`-e MAGELENS_MODE=${mode} -e MAGENTO_MODE=${magento} .*node bin/prepare\\.cjs`));
         }
     });
+}
+
+if (runner === 'playwright') {
+    for (const magento of ['default', 'production', 'developer']) {
+        test(`existing DDEV store in Magento ${magento} mode reaches preparation without a MageLens mode`, t => {
+            // Existing-store runs have no install profile, so bin/common leaves MAGELENS_MODE unset.
+            workflow.env = {TEST_MODE: '', TEST_MAGENTO_MODE: magento, MAGELENS_STORE_ADAPTER: 'ddev'};
+            t.after(() => { delete workflow.env; });
+            const result = workflow(t, [], '', false, runner, '6', directory => {
+                fs.mkdirSync(path.join(directory, 'docker/ddev'), {recursive: true});
+                fs.writeFileSync(path.join(directory, 'docker/ddev/adapter.sh'), 'source "$ROOT/bin/environment"\n');
+                fs.mkdirSync(path.join(directory, '.runtime/workflow.lock'));
+                fs.mkdirSync(path.join(directory, '.runtime/ddev-session'));
+                fs.symlinkSync('../workflow.lock', path.join(directory, '.runtime/ddev-session/workflow.lock'));
+            });
+            assert.equal(result.status, 0, result.stderr);
+            assert.match(result.calls, new RegExp(`-e MAGELENS_MODE= -e MAGENTO_MODE=${magento} .*node bin/prepare\\.cjs`));
+        });
+    }
 }
 
 test(`${runner}: refreshes run only when requested`, t => {

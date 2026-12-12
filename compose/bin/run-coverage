@@ -114,9 +114,12 @@ if (( restart_php )); then
 fi
 runner_exec true || fail 'Cannot access the browser runner. Check the diagnostics above; if services are stopped, use ./bin/run-coverage --start.'
 mode=${MAGELENS_MODE:-debug}
+# An existing store keeps the mode its owner chose; MageLens only records it.
+[[ -z ${MAGELENS_STORE_ADAPTER:-} ]] || mode=
 magento_mode=$(php_exec php -r '$env = include "app/etc/env.php"; echo $env["MAGE_MODE"] ?? "default";') \
     || fail 'Cannot read the Magento application mode.'
 case "$mode:$magento_mode" in
+    :*) ;;
     fast:production|debug:developer) ;;
     fast:*) fail 'Magento is not in production mode. Run ./bin/deploy-production, or reinstall with --debug for Debug mode.' ;;
     *) fail 'Magento is not in developer mode. Reinstall with your saved flags and --debug.' ;;
