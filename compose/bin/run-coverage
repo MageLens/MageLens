@@ -92,6 +92,9 @@ if (( demo_selected )); then
     [[ "$runner" != playwright ]] || demo_variant=Playwright
     [[ -f "${MAGELENS_STORE_SOURCE:-src}/app/code/Magefan/Blog/Test/$demo_variant/fixtures.cjs" ]] ||
         fail 'Rerun ./install.sh --demo with your saved platform, theme and runner flags to upgrade the demo fixtures.'
+    if [[ -s .runtime/demo-install.json ]]; then
+        say "Demo revisions: $(cat .runtime/demo-install.json)"
+    fi
     [[ -s .runtime/demo-fixtures.json ]] ||
         fail 'Prepare the sample data using docs/coverage.md before running demo coverage.'
 fi

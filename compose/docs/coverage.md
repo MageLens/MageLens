@@ -253,6 +253,8 @@ shop=$(./bin/application-compose exec -T phpfpm bash /application/docker/php/bas
 
 Run `./bin/run-coverage` after the seeder succeeds. If the local Admin username differs from `application`, pass it to the seeder with `-e MAGENTO_ADMIN_USER=<username>`.
 
+The demo installer reads the exact SampleTests, Blog and Magefan companion revisions from [`docker/demo.lock.json`](../docker/demo.lock.json) and prints them during installation and coverage. The [MageLens demo qualification instructions](https://github.com/MageLens/MageLens/blob/HEAD/tests/README.md#qualify-a-demo-combination) describe how to qualify pin updates and reproduce a run.
+
 ### Optional legacy PHP fixture hooks
 
 MageLens still supports `Test/MageLens/hooks.php` for existing integrations. This optional hook is deprecated for new browser test setup. MageLens runs its preparation actions in the application container before warm-up and coverage collection.
