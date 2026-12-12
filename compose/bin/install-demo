@@ -26,52 +26,90 @@ remove_preview_demo_hook() {
     esac
 }
 
-install_demo() {
-    # Use the last free development release and a reviewed SampleTests commit.
-    local blog_sha=82c1e1dc5421f7f65aa59c757d6f1e512cdbc439
-    local samples_sha=5e5eef2929805f3eaa52e85e58bd501d5ab00e36
-    local stage=.runtime/demo-stage module=src/app/code/Magefan/Blog engine directory
+install_demo() (
+    local pins samples_sha blog_sha blog_version
+    pins=$(dc run --rm --no-deps -T phpfpm php /application/docker/php/demo-composer.php --pins)
+    read -r samples_sha blog_sha blog_version <<< "$pins"
+    say "Installing pinned SampleTests $samples_sha and Magefan Blog $blog_version ($blog_sha)"
+    local stage module=src/app/code/Magefan/Blog engine suite spec config relative
     local marker="$module/.magelens-demo"
     if [[ -L src/app/code/Magefan || -L "$module" || -d src/vendor/magefan/module-blog ]]; then
         fail 'An existing Magefan Blog installation occupies the demo source location. Use a separate MageLens project for --demo.'
     fi
     if [[ -e "$module" ]]; then
-        [[ -f "$marker" && "$(cat "$marker")" == "$blog_sha" ]] || fail 'Magefan Blog already exists in src/app/code. Use a separate MageLens project for --demo.'
-    else
-        mkdir -p "$stage/blog" src/app/code/Magefan
-        download_with_retry wget -qO "$stage/blog.tar.gz" "https://codeload.github.com/magefan/module-blog/tar.gz/$blog_sha"
-        tar -xzf "$stage/blog.tar.gz" --strip-components=1 -C "$stage/blog"
-        [[ -f "$stage/blog/registration.php" && -f "$stage/blog/composer.json" ]] || fail 'The pinned Magefan Blog archive is incomplete.'
+        [[ ! -L "$marker" && -f "$marker" && "$(cat "$marker")" == "$blog_sha" ]] ||
+            fail 'Magefan Blog already exists or belongs to a different demo revision. Use a separate MageLens project for --demo.'
+    fi
+    stage=$(mktemp -d .runtime/demo-stage.XXXXXX)
+    trap 'rm -rf -- "$stage"' EXIT
+
+    mkdir "$stage/samples"
+    download_with_retry wget -qO "$stage/samples.tar.gz" "https://codeload.github.com/MageLens/SampleTests/tar.gz/$samples_sha" ||
+        fail "Cannot fetch pinned MageLens/SampleTests commit $samples_sha."
+    tar -xzf "$stage/samples.tar.gz" --strip-components=1 -C "$stage/samples" ||
+        fail "Cannot extract pinned MageLens/SampleTests commit $samples_sha."
+    engine=Cypress spec=blog.cy.js config=cypress.config.cjs
+    if [[ "$MAGELENS_RUNNER" == playwright ]]; then
+        engine=Playwright spec=blog.spec.js config=playwright.config.cjs
+    fi
+    suite="$stage/samples/Test/$engine"
+    [[ -f "$suite/$spec" && -f "$suite/$config" && -f "$suite/fixtures.cjs" &&
+       -f "$suite/package.json" && -f "$suite/package-lock.json" ]] ||
+        fail "The pinned $engine suite at $samples_sha is incomplete."
+    for relative in "$module/Test" "$module/Test/$engine" "$module/Test/MageLens"; do
+        [[ ! -L "$relative" ]] || fail "Cannot install the demo through symlink $relative."
+    done
+    # A reinstall restores missing files and preserves unrelated local tests.
+    # A conflicting file may be customized or from a different sample release.
+    if [[ -d "$module/Test/$engine" ]]; then
+        [[ -z "$(find "$module/Test/$engine" -type l -print -quit)" ]] ||
+            fail "Cannot install sample tests through a symlink in $module/Test/$engine."
+        while IFS= read -r -d '' relative; do
+            relative=${relative#"$suite/"}
+            if [[ -e "$module/Test/$engine/$relative" ]]; then
+                cmp -s "$suite/$relative" "$module/Test/$engine/$relative" ||
+                    fail "$module/Test/$engine/$relative differs from SampleTests $samples_sha. Use a separate project for this demo combination."
+            fi
+        done < <(find "$suite" -type f -print0)
+    fi
+
+    if [[ ! -e "$module" ]]; then
+        mkdir "$stage/blog"
+        download_with_retry wget -qO "$stage/blog.tar.gz" "https://codeload.github.com/magefan/module-blog/tar.gz/$blog_sha" ||
+            fail "Cannot fetch pinned Magefan Blog $blog_version ($blog_sha)."
+        tar -xzf "$stage/blog.tar.gz" --strip-components=1 -C "$stage/blog" ||
+            fail "Cannot extract pinned Magefan Blog $blog_version ($blog_sha)."
+        [[ -f "$stage/blog/registration.php" && -f "$stage/blog/composer.json" ]] ||
+            fail "The pinned Magefan Blog archive at $blog_sha is incomplete."
         apply_demo_blog_patch "$stage/blog"
         printf '%s\n' "$blog_sha" > "$stage/blog/.magelens-demo"
+        mkdir -p src/app/code/Magefan
         mv "$stage/blog" "$module"
+    else
+        apply_demo_blog_patch "$module"
     fi
-    apply_demo_blog_patch "$module"
 
-    engine=Cypress
-    [[ "$MAGELENS_RUNNER" != playwright ]] || engine=Playwright
-    for directory in "$module/Test" "$module/Test/$engine"; do
-        [[ ! -L "$directory" ]] || fail "Cannot install sample tests into the symlink $directory."
-    done
-    rm -rf "$stage/samples"
-    mkdir -p "$stage/samples"
-    download_with_retry wget -qO "$stage/samples.tar.gz" "https://codeload.github.com/MageLens/SampleTests/tar.gz/$samples_sha"
-    tar -xzf "$stage/samples.tar.gz" --strip-components=1 -C "$stage/samples"
-    [[ -f "$stage/samples/Test/$engine/fixtures.cjs" && -f "$stage/samples/Test/$engine/support.js" ]] || fail 'The pinned sample suite archive is incomplete.'
-    [[ ! -L "$module/Test/MageLens" ]] || fail "Cannot migrate demo fixtures through the symlink $module/Test/MageLens."
-    # Retire unmodified PHP fixture files from the demo preview.
     remove_preview_demo_hook "$module/Test/MageLens/hooks.php"
     remove_preview_demo_hook "$module/Test/MageLens/blog-fixtures.php"
-    # Restore missing files on every install and keep any files the user already has.
     mkdir -p "$module/Test"
-    cp -Rn "$stage/samples/Test/$engine" "$module/Test/"
-    rm -rf "$stage"
-}
+    cp -Rn "$suite" "$module/Test/"
+)
 
 resolve_demo_dependencies() {
-    local blog_version=2.12.4
-    if ! dc run --rm --no-deps phpfpm php /application/docker/php/demo-composer.php "$blog_version" --check; then
-        dc run --rm --no-deps phpfpm php /application/docker/php/demo-composer.php "$blog_version"
-        dc run --rm --no-deps phpfpm composer update magefan/module-blog --with-dependencies --minimal-changes --prefer-dist --no-interaction --no-progress
+    local revision='' receipt pinned
+    local packages=()
+    local composer=(dc run --rm --no-deps -T phpfpm)
+    local helper=/application/docker/php/demo-composer.php
+    if ! "${composer[@]}" php "$helper" --check; then
+        pinned=$("${composer[@]}" php "$helper" --configure)
+        read -r -a packages <<< "$pinned"
+        "${composer[@]}" composer update "${packages[@]}" --with-dependencies --minimal-changes --prefer-dist --no-interaction --no-progress ||
+            fail 'Could not install the pinned Magefan packages from docker/demo.lock.json.'
     fi
+    if git ls-files --error-unmatch docker/demo.lock.json >/dev/null 2>&1; then
+        revision=$(git rev-parse HEAD)
+    fi
+    receipt=$("${composer[@]}" php "$helper" --record "$revision")
+    printf '%s\n' "$receipt" > .runtime/demo-install.json
+    say "Demo revisions: $receipt"
 }

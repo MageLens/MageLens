@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "samples": {
+    "repository": "MageLens/SampleTests",
+    "tag": "v1.0.0",
+    "commit": "b03c4511f28de516dd84e79e2fe9f3ace8fb4dec"
+  },
+  "blog": {
+    "repository": "magefan/module-blog",
+    "version": "2.12.4",
+    "commit": "82c1e1dc5421f7f65aa59c757d6f1e512cdbc439"
+  },
+  "companions": {
+    "magefan/module-admin-user-guide": {
+      "version": "2.0.8",
+      "commit": "d49f081170d7c2d218959d019a926f98d4ea7179"
+    },
+    "magefan/module-blog-graph-ql": {
+      "version": "2.3.1",
+      "commit": "5f7d3f4558556bd80b1e3c1fd1458dc7e0fdf973"
+    },
+    "magefan/module-community": {
+      "version": "2.4.18",
+      "commit": "5c713ea2a3838d123ba44a4adea6eb98dc219fbe"
+    },
+    "magefan/module-wysiwyg-advanced": {
+      "version": "2.0.19",
+      "commit": "608c38713535ab68bb1cdbbdb2d53e24807fec16"
+    }
+  },
+  "journeys": [
+    "audits a published article with a duplicate HTML attribute",
+    "draws the animated tag cloud for a published topic",
+    "filters category articles and keeps unpublished content private",
+    "lets a reader discover another published article through its tag",
+    "lets a reader find a published article in a monthly archive",
+    "lets a reader find an article by its body text",
+    "lets a reader open a published article from the blog",
+    "lets an editor find and open a draft that storefront readers cannot access",
+    "lets an editor publish a draft and take it offline again",
+    "offers an RSS feed with links to published articles",
+    "shows no results for a search that only matches a draft"
+  ]
+}

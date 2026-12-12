@@ -5,7 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const {validateCoverage, validateJourneys} = require('./coverage.cjs');
+const {validateCoverage, validateJourneys, validateRevisions} = require('./coverage.cjs');
 
 const [directory, output, commit, attempt, matrixResult] = process.argv.slice(2);
 assert.match(commit, /^[a-f0-9]{40}$/);
@@ -20,6 +20,7 @@ for (const name of expected) {
     const result = JSON.parse(fs.readFileSync(path.join(source, 'demo-result.json'), 'utf8'));
     const summary = JSON.parse(fs.readFileSync(path.join(source, 'summary.json'), 'utf8'));
     assert.equal(result.commit, commit);
+    validateRevisions(result.revisions, commit);
     assert.equal(`${result.theme}-${result.runner}`, name);
     assert.equal(result.run, summary.run);
     validateJourneys(result.tests, matrixResult === 'failure');

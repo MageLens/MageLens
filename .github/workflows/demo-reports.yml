@@ -7,6 +7,8 @@ on:
   pull_request:
     branches: [main]
     types: [opened, reopened, synchronize, edited]
+  push:
+    branches: [demo-qualification/**]
   workflow_call:
 
 permissions:
@@ -77,10 +79,10 @@ jobs:
           shop=$(./bin/application-compose exec -T phpfpm bash /application/docker/php/base-url.sh --print)
           ./bin/application-compose exec -T app cat /etc/nginx/certs/nginx.crt |
             ./bin/application-compose exec -T -e MAGENTO_BASE_URL="$shop" -e MAGENTO_DB_HOST=db \
-              -e MAGENTO_CA_FILE=- -e SAMPLE_FIXTURES_FILE=/coverage/.demo-fixtures.json phpfpm \
+              -e MAGENTO_CA_FILE=- -e SAMPLE_HTML_VALIDATION=1 -e SAMPLE_FIXTURES_FILE=/coverage/.demo-fixtures.json phpfpm \
               node "/source/app/code/Magefan/Blog/Test/$variant/fixtures.cjs" --write
           mv coverage/.demo-fixtures.json .runtime/demo-fixtures.json
-      - name: Run both demo tests and collect coverage
+      - name: Run the demo tests and collect coverage
         id: coverage
         working-directory: compose
         run: ./bin/run-coverage
@@ -96,7 +98,7 @@ jobs:
           test "$(readlink compose/src/pub/media/coverage)" = ../../../coverage/.site
           test -s "$site/index.html"
           mkdir "$output"
-          node tests/demo/verify-report.cjs compose/coverage "$output" "$DEMO_RUNNER" "$DEMO_THEME" "$GITHUB_SHA" "$DEMO_COVERAGE_OUTCOME"
+          node tests/demo/verify-report.cjs compose/coverage "$output" "$DEMO_RUNNER" "$DEMO_THEME" "$GITHUB_SHA" "$DEMO_COVERAGE_OUTCOME" compose/.runtime/demo-install.json
           cp -a "$site/." "$output/"
       - name: Upload this combination's demo reports
         if: ${{ !cancelled() && steps.verify.outcome == 'success' }}

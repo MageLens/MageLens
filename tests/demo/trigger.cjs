@@ -9,6 +9,9 @@ function decide(eventName, event) {
     if (eventName === 'push' && event.ref === 'refs/heads/main') {
         return {run: true, reason: 'publishing from main'};
     }
+    if (eventName === 'push' && event.ref.startsWith('refs/heads/demo-qualification/')) {
+        return {run: true, reason: 'qualifying a pinned demo combination'};
+    }
     if (eventName !== 'pull_request') return {run: false, reason: `${eventName} event`};
     const base = event.pull_request.base.ref;
     if (base !== 'main') return {run: false, reason: `the pull request targets ${base}`};

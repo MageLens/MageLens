@@ -3,6 +3,8 @@
 // License: see LICENSE in the repository root.
 
 const assert = require('node:assert/strict');
+const {projectFile} = require('../project-path.cjs');
+const pins = require(projectFile('docker/demo.lock.json'));
 
 const controllerFiles = ['Post/View.php', 'Category/View.php']
     .map(file => 'app/code/Magefan/Blog/Controller/' + file);
@@ -22,13 +24,15 @@ function validateCoverage(coverage) {
 }
 
 function validateJourneys(tests, allowFailures) {
-    assert.deepEqual(tests.map(test => test.title).sort(), [
-        'filters category articles and keeps unpublished content private',
-        'lets a reader open a published article from the blog'
-    ]);
+    assert.deepEqual(tests.map(test => test.title).sort(), pins.journeys);
     assert.ok(tests.every(test => ['passed', 'failed', 'skipped', 'pending'].includes(test.status)),
         'Demo journey results must have a recognized status');
-    if (!allowFailures) assert.ok(tests.every(test => test.status === 'passed'), 'Both demo journeys must pass');
+    if (!allowFailures) assert.ok(tests.every(test => test.status === 'passed'), 'All demo journeys must pass');
 }
 
-module.exports = {controllerFiles, validateCoverage, validateJourneys};
+function validateRevisions(revisions, commit) {
+    assert.match(commit, /^[a-f0-9]{40}$/);
+    assert.deepEqual(revisions, {magelens: {repository: 'MageLens/MageLens', commit}, pins});
+}
+
+module.exports = {controllerFiles, validateCoverage, validateJourneys, validateRevisions};
