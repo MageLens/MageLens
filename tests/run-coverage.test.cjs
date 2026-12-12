@@ -531,7 +531,7 @@ if (runner === 'playwright') {
                 fs.symlinkSync('../workflow.lock', path.join(directory, '.runtime/ddev-session/workflow.lock'));
             });
             assert.equal(result.status, 0, result.stderr);
-            assert.match(result.calls, new RegExp(`-e MAGELENS_MODE= -e MAGENTO_MODE=${magento} .*node bin/prepare\\.cjs`));
+            assert.match(result.calls, new RegExp(`-e MAGELENS_MODE= -e MAGENTO_MODE=${magento} -e MAGELENS_RECORDS=raw runner node bin/prepare\\.cjs`));
         });
     }
 }
