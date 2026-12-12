@@ -11,9 +11,9 @@ demo=0
 requested_domain=''
 requested_project=''
 php_requested=0
-usage='Usage: ./install.sh [--build-from-source] [--project-name NAME] [--php 8.4|8.5] [--mageos] [--hyva] [--playwright] [--demo] [--container-only] [domain]'
+usage='Usage: ./install.sh [--build-from-source] [--project-name NAME] [--php 8.4|8.5] [--mageos] [--hyva] [--playwright] [--debug] [--demo] [--container-only] [domain]'
 previous_platform=$MAGELENS_PLATFORM
-export MAGELENS_THEME=luma MAGELENS_RUNNER=cypress MAGELENS_PLATFORM=magento
+export MAGELENS_THEME=luma MAGELENS_RUNNER=cypress MAGELENS_PLATFORM=magento MAGELENS_MODE=fast
 while (( $# )); do
     argument=$1
     case "$argument" in
@@ -37,10 +37,12 @@ while (( $# )); do
         --hyva) MAGELENS_THEME=hyva ;;
         --nocsp|-nocsp) unsupported_legacy_hyva ;;
         --playwright) MAGELENS_RUNNER=playwright ;;
+        --debug) MAGELENS_MODE=debug ;;
         --help|-h)
             printf '%s\n' "$usage"
             printf 'Default: Magento Open Source, Luma and Cypress. --mageos selects Mage-OS; --hyva selects Hyva CSP; --playwright selects Playwright. Legacy non-CSP Hyva is no longer supported.\n'
             printf 'PHP: new installations default to 8.5. Use --php 8.4 or --php 8.5 to select a version. Reinstallation keeps the saved PHP version unless you specify one.\n'
+            printf 'Mode: Fast by default, with Magento in production mode. --debug selects Debug mode, with Magento in developer mode, for changing code.\n'
             printf 'Demo: --demo installs Magefan Blog and the selected browser sample suite.\n'
             printf 'Images: pull compatible, digest-pinned release images by default; --build-from-source builds locally. Missing compatible release images fall back to source builds.\n'
             printf 'Project name: --project-name NAME > COMPOSE_PROJECT_NAME environment > saved .env > magelens. Saved for all commands; an existing installation cannot change projects. Domain and ports are independent.\n'
@@ -78,7 +80,7 @@ if [[ ! -f .env ]]; then
 fi
 save_compose_project
 rm -f .runtime/installed
-printf '%s %s %s %s\n' "$MAGELENS_THEME" "$MAGELENS_RUNNER" "$MAGELENS_PLATFORM" "$MAGELENS_PHP_SERIES" > .runtime/install-profile
+printf '%s %s %s %s %s\n' "$MAGELENS_THEME" "$MAGELENS_RUNNER" "$MAGELENS_PLATFORM" "$MAGELENS_PHP_SERIES" "$MAGELENS_MODE" > .runtime/install-profile
 # Retire the old Playwright overlay that disabled the live viewer.
 rm -f .runtime/compose.runner.yaml
 mkdir -p .runtime/template-package
@@ -173,10 +175,15 @@ fi
 runner_exec timeout --signal=TERM --kill-after=10s 120s node /opt/magelens/browser-smoke.cjs
 web_exec sh -c 'curl --fail --silent --show-error --insecure --retry 30 --retry-connrefused \
     --retry-delay 2 --max-time 5 --output /dev/null "https://localhost:$APPLICATION_HTTPS_PORT/"'
+if [[ "$MAGELENS_MODE" == fast ]]; then
+    say 'Deploying Fast mode (Magento production mode)'
+    source "$ROOT/bin/production-deploy"
+    deploy_production
+fi
 printf '6\n' > .runtime/installed
 say "MageLens is ready. Open $(php_exec bash /application/docker/php/base-url.sh --print)"
 say "Watch tests at $(php_exec bash /application/docker/php/base-url.sh --print-viewer)"
-printf 'Installed %s %s, %s with %s.\n' "$MAGELENS_PLATFORM_NAME" "$MAGELENS_PLATFORM_VERSION" "$MAGELENS_THEME" "$MAGELENS_RUNNER"
+printf 'Installed %s %s, %s with %s in %s mode.\n' "$MAGELENS_PLATFORM_NAME" "$MAGELENS_PLATFORM_VERSION" "$MAGELENS_THEME" "$MAGELENS_RUNNER" "$MAGELENS_MODE"
 spec_status=0
 runner_exec node bin/project.cjs "$MAGELENS_RUNNER" || spec_status=$?
 case "$spec_status" in

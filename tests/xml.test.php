@@ -70,6 +70,12 @@ try {
         }
     }
     checkXml($restHookChecked ?? false, 'Object Manager calls outside REST leave routing evidence untouched');
+    checkXml(RoutingRuntime::sameService('Vendor\\Api\\Probe', 'Vendor\\Api\\Probe'), 'The selected REST service class is the requested one');
+    checkXml(RoutingRuntime::sameService('Vendor\\Api\\Probe', 'Vendor\\Api\\Probe\\Interceptor'),
+        'Compiled production DI requests the generated interceptor of the selected REST service');
+    foreach (['Vendor\\Api\\Other', 'Vendor\\Api\\Other\\Interceptor', 'Vendor\\Api\\Probe\\Proxy', 'Vendor\\Api\\ProbeInterceptor'] as $other) {
+        checkXml(!RoutingRuntime::sameService('Vendor\\Api\\Probe', $other), "A different REST service class is displaced: $other");
+    }
     require_once (require __DIR__ . '/project-root.php') . '/docker/php/xml-layout-page-values.php';
     $pageValues = new \MageLens\XmlCoverage\LayoutPageValuesCoverage(static fn() => null);
     foreach ($pageValues->hooks() as [$class, $method, $before, $after]) {

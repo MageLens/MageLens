@@ -23,7 +23,8 @@ const options = warmup ? {
     }
 } : {expose: {warmup: false, coverageRun: run.id, projectFixtures}};
 const resultsFile = warmup ? 'coverage/warmup-results.json' : 'coverage/cypress-results.json';
-cypress.run({browser: 'chrome-for-testing', headed: true, ...options}).then(results => {
+// Fast mode leaves out the Runner UI; Debug keeps it for watching and debugging tests.
+cypress.run({browser: 'chrome-for-testing', headed: true, runnerUi: run.mode?.magelens !== 'fast', ...options}).then(results => {
     fs.writeFileSync(resultsFile, JSON.stringify({
         run: run.id, browser: {name: results.browserName, version: results.browserVersion},
         totalTests: results.totalTests, totalPassed: results.totalPassed,

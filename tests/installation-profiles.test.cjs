@@ -67,7 +67,7 @@ test('unknown runners are rejected before modifying the installation', () => {
 function profileWorkspace(t, profile) {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-platform-'));
     t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
-    for (const file of ['bin/common', 'bin/compose-project', 'bin/dependencies', 'bin/environment', 'bin/install', 'bin/run-coverage', 'bin/coverage-cleanup', 'bin/application-compose', 'install.sh', 'dependencies.yaml']) {
+    for (const file of ['bin/common', 'bin/compose-project', 'bin/dependencies', 'bin/environment', 'bin/install', 'bin/run-coverage', 'bin/coverage-cleanup', 'bin/application-compose', 'bin/deploy-production', 'bin/production-deploy', 'install.sh', 'dependencies.yaml']) {
         fs.mkdirSync(path.dirname(path.join(directory, file)), {recursive: true});
         fs.copyFileSync(projectFile(file), path.join(directory, file));
     }
@@ -145,7 +145,17 @@ for (const [profile, platform, versionKey, phpSeries = '8.4'] of [
     });
 }
 
-for (const profile of ['luma cypress unknown', 'luma cypress mageos 8.6', 'luma cypress mageos 8.4 extra']) {
+for (const [profile, mode] of [['luma cypress mageos 8.4', 'debug'], ['luma cypress mageos 8.4 debug', 'debug'], ['luma cypress mageos 8.4 fast', 'fast']]) {
+    test(`profile ${profile} selects ${mode} mode; profiles before the mode selection were installed for development`, t => {
+        const directory = profileWorkspace(t, profile);
+        const result = spawnSync('bash', ['-c', 'source "$1/bin/common"; printf "%s\\n" "$MAGELENS_MODE"', 'test', directory],
+            {encoding: 'utf8', env: {...process.env, MAGELENS_MODE: 'stale'}});
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.stdout.trim(), mode);
+    });
+}
+
+for (const profile of ['luma cypress unknown', 'luma cypress mageos 8.6', 'luma cypress mageos 8.4 production', 'luma cypress mageos 8.4 fast extra']) {
     test(`invalid profile ${profile} fails before invoking Docker`, t => {
         const directory = profileWorkspace(t, profile);
         const result = spawnSync('bash', [path.join(directory, 'bin/common')], {encoding: 'utf8'});
@@ -226,3 +236,28 @@ test('both installer entry points reject unsupported and missing PHP values befo
         }
     }
 });
+
+for (const [profile, saved] of [['luma cypress mageos 8.4 debug', 'luma cypress mageos 8.4 fast'], ['luma cypress mageos 8.4', 'luma cypress mageos 8.4 fast'],
+    ['luma cypress mageos 8.4 fast', 'luma cypress mageos 8.4 fast']]) {
+    for (const deployed of [true, false]) {
+        test(`deploy-production ${deployed ? 'switches' : 'keeps'} profile ${profile} ${deployed ? 'to Fast mode' : 'when the deployment fails'}`, t => {
+            const directory = profileWorkspace(t, profile);
+            fs.writeFileSync(path.join(directory, '.runtime/installed'), '6\n');
+            fs.writeFileSync(path.join(directory, '.env'), 'COMPOSE_PROJECT_NAME=existing-shop\n');
+            fs.writeFileSync(path.join(directory, '.runtime/compose-project-name'), 'existing-shop\n');
+            fs.mkdirSync(path.join(directory, 'commands'));
+            fs.writeFileSync(path.join(directory, 'commands/docker'), `#!/bin/bash
+case "$*" in
+    'compose version --short') echo 2.24.4 ;;
+    *deploy:mode:set*) [ "$DEPLOYED" = 1 ] ;;
+    *xml-compiled-provenance.php) printf '%064d\\n' 0 ;;
+esac
+`, {mode: 0o755});
+            const result = spawnSync('bash', ['bin/deploy-production'], {cwd: directory, encoding: 'utf8',
+                env: {...process.env, PATH: `${directory}/commands:${process.env.PATH}`, COMPOSE_PROJECT_NAME: '', DEPLOYED: deployed ? '1' : '0'}});
+            assert.equal(result.status, deployed ? 0 : 1, result.stderr);
+            assert.equal(fs.readFileSync(path.join(directory, '.runtime/install-profile'), 'utf8'), (deployed ? saved : profile) + '\n');
+            assert.equal(fs.existsSync(path.join(directory, '.runtime/workflow.lock')), false);
+        });
+    }
+}
