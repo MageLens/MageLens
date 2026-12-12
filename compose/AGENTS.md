@@ -20,7 +20,7 @@ MageLens provides a local Magento Open Source or Mage-OS environment with Cypres
 4. Inspect coverage and measurement warnings. Add assertions and scenarios for meaningful uncovered behavior; coverage percentages alone do not prove correctness.
 5. Run the application suite in this project's own CI and retain the test results and reports, including diagnostics from failed runs.
 
-Use Magento developer mode for LLM-to-TDD so code changes are visible during the red/green loop. Use the production deployment workflow for fast runs; follow the commands in [README.md](README.md).
+Install with `./install.sh --debug` for LLM-to-TDD: Debug mode keeps Magento in developer mode, so code changes are visible during the red/green loop. The default Fast mode runs Magento in production mode for fast runs and needs a redeployment after code changes; follow the commands in [README.md](README.md).
 
 ## Choose an installation
 
@@ -42,7 +42,7 @@ Run commands from the installed project root. Docker with Compose 2.24.4+, Git, 
 Combine options as needed. For Mage-OS with Hyvä CSP and Playwright:
 
 ```bash
-./install.sh --mageos --hyva --playwright --demo
+./install.sh --mageos --hyva --playwright --demo --debug
 ```
 
 Follow [Prepare browser fixtures](docs/coverage.md#prepare-browser-fixtures) to run the Playwright sample suite’s seeder before collecting coverage.

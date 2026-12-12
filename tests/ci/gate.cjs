@@ -33,6 +33,9 @@ function verifyCase(entry, evidence, directory, context) {
     const installation = read(path.join(directory, 'installation.json'));
     assert.ok(run.id);
     assert.equal(run.runner, entry.runner);
+    // Equivalence compares Fast mode reports only; the Debug job is qualified by its own result.
+    assert.equal(evidence.mode, 'production', 'The case did not run in Fast mode');
+    assert.deepEqual(run.mode, {magelens: 'fast', magento: 'production'}, 'The report was not collected in Fast mode');
     assert.equal(results.run, run.id);
     assert.equal(summary.run, run.id);
     for (const key of ['platform', 'theme', 'runner']) assert.equal(installation[key], entry[key]);
@@ -67,7 +70,7 @@ function gate() {
     const root = process.argv[2] || 'ci-artifacts';
     const needs = JSON.parse(process.env.CI_NEEDS);
     const errors = [];
-    for (const name of ['static', 'integration', 'copyright', 'e2e', 'magento', 'images', 'warden', 'ddev']) {
+    for (const name of ['static', 'integration', 'copyright', 'e2e', 'magento', 'debug', 'images', 'warden', 'ddev']) {
         if (needs[name]?.result !== 'success') errors.push(`${name}: ${needs[name]?.result || 'missing'}`);
     }
     const reports = [], themeReports = [], runIds = new Set();

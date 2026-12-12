@@ -93,13 +93,13 @@ test('legacy installations with an unnamed .env retain their Compose directory n
 test('reinstall records the installed PHP series of a legacy profile unless PHP is selected explicitly', t => {
     for (const [installArgs, expected] of [[[], '8.5'], [['--php', '8.4'], '8.4']]) {
         const f = workspace(t, 'COMPOSE_PROJECT_NAME=client-shop\n');
-        f.write('.runtime/installed', '6\n');
+        f.write('.runtime/installed', '7\n');
         f.write('.runtime/install-profile', 'luma cypress magento\n');
         f.write('.runtime/compose-project-name', 'client-shop\n');
         f.write('.runtime/php-base.Dockerfile', 'FROM php:8.5.13-fpm-bookworm AS base\n');
         const result = f.install(installArgs);
         assert.equal(result.status, 29, result.stderr);
-        assert.equal(f.read('.runtime/install-profile'), `luma cypress magento ${expected}\n`);
+        assert.equal(f.read('.runtime/install-profile'), `luma cypress magento ${expected} fast\n`);
     }
 });
 
@@ -161,7 +161,7 @@ test('service, runner and coverage entry points reuse the saved project and reje
     f.write('.runtime/docker-magento/compose/bin/stop', '#!/bin/sh\nexec bin/docker-compose stop "$@"\n');
     f.write('.runtime/docker-magento/compose/env/local.env', 'TEST=1\n');
     assert.equal(f.run('bin/expose-tools').status, 0);
-    f.write('.runtime/installed', '6\n');
+    f.write('.runtime/installed', '7\n');
     f.write('.runtime/install-profile', 'luma cypress magento\n');
     f.write('.runtime/compose-project-name', 'client-shop\n');
     for (const [script, args] of [['bin/application-compose', ['stop']], ['bin/start', []], ['bin/stop', []],
@@ -197,7 +197,7 @@ test('installer help documents project-name input and precedence without Docker'
 test('another checkout using the same project is rejected before coverage, service or installation changes', t => {
     const f = workspace(t, 'COMPOSE_PROJECT_NAME=client-shop\n');
     const other = workspace(t);
-    f.write('.runtime/installed', '6\n');
+    f.write('.runtime/installed', '7\n');
     f.write('.runtime/install-profile', 'luma cypress magento\n');
     f.write('.runtime/compose-project-name', 'client-shop\n');
     fs.mkdirSync(path.join(f.root, 'coverage'));
@@ -211,7 +211,7 @@ test('another checkout using the same project is rejected before coverage, servi
         assert.ok(result.stderr.includes(other.root));
         assert.equal(f.read('calls.jsonl'), '', 'No Compose action may reach the other application');
         assert.equal(f.read('coverage/project-fixtures.json'), '{"preserve":true}');
-        assert.equal(f.read('.runtime/installed'), '6\n');
+        assert.equal(f.read('.runtime/installed'), '7\n');
         assert.equal(f.read('.runtime/install-profile'), 'luma cypress magento\n');
         assert.equal(f.read('.env'), 'COMPOSE_PROJECT_NAME=client-shop\n');
         assert.equal(fs.existsSync(path.join(f.root, '.runtime/workflow.lock')), false);

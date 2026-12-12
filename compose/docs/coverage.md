@@ -271,7 +271,7 @@ The result may include `warmupPaths`, an array of HTML page paths such as `["/ad
 
 Detailed HTML reports live in `coverage/php/`, `coverage/js/`, `coverage/templates/`, and `coverage/xml/`. `coverage/summary.json` records the schema version, run ID, generation time and displayed metrics. With `--include-machine-report`, [`coverage/report.sqlite`](#coverage-database) holds the results of all collectors as one queryable database.
 
-For collection details, inspect PHP records and their XML observations under `coverage/raw/php/<run-id>/`, browser XML evidence under `coverage/raw/xml-browser/<run-id>/`, template observations under `coverage/raw/templates/`, and JavaScript counters in `.nyc_output/out.json`. Each run creates fresh execution records.
+For collection details, inspect PHP records and their XML observations under `coverage/raw/php/<run-id>/` (Fast mode compresses the PHP records to `.pcov.gz`; `zcat` restores the native record), browser XML evidence under `coverage/raw/xml-browser/<run-id>/`, template observations under `coverage/raw/templates/`, and JavaScript counters in `.nyc_output/out.json`. Each run creates fresh execution records.
 
 After a successful run, use `./bin/export-coverage` and share only **`coverage/share.html`**. The standalone HTML file opens offline and includes coverage metrics, layout declaration totals, and project-relative file paths. If the recipient also needs the measured source code, run `./bin/export-coverage --include-source` and share **`coverage/share-with-source.html`** with them.
 
@@ -313,7 +313,7 @@ The schema inventory links each declaration and runtime boundary to the native c
 
 ### Dependency injection
 
-The XML report measures `di.xml` usage during developer and production HTTP requests and CLI tests in supported Magento areas. Run `./bin/deploy-production` to switch the local application to production, run Magento’s compiler and static deployment, and record the DI source and generated metadata fingerprints. Then run `./bin/run-coverage`. Redeploy when the DI sources or compiled metadata change. Use `--refresh-assets` to rebuild production static files from current instrumented sources without recompiling DI.
+The XML report measures `di.xml` usage during developer and production HTTP requests and CLI tests in supported Magento areas. Fast mode installations are deployed to production at installation. Run `./bin/deploy-production` to switch a Debug installation to Fast mode, or to redeploy after code changes: it switches the local application to production, runs Magento’s compiler and static deployment, records the DI source and generated metadata fingerprints and saves Fast mode. Then run `./bin/run-coverage`. Redeploy when the DI sources or compiled metadata change. Use `--refresh-assets` to rebuild production static files from current instrumented sources without recompiling DI.
 
 **Plugin execution** counts registered before, around or after callbacks that Magento reaches. Around callbacks earn credit when they short-circuit, as do enclosing after callbacks that run. The source view links inherited registrations to their unique sources and shows the effective subject, intercepted method, phase, and registration outcomes by area.
 
@@ -386,7 +386,7 @@ The [coverage-database skill](../.agents/skills/coverage-database/SKILL.md) give
 | Table | Contents |
 | --- | --- |
 | `measurement_stages` | One row per stage in the order it started. `run` spans the whole run up to the generated reports and the cleanup that follows, without publication, and fails when the run fails, also in steps outside the other stages. Then `preparation`, `warm-up`, `browser-suite`, `cli-suite`, `php-report`, `xml-check`, `browser-report`, `xml-report`, `attribution-report`, `finalize`. `duration_ms` comes from a monotonic clock, `started_at` is wall time for reading only. `outcome` is `passed`, `failed`, `interrupted`, or `running` while the stage runs. A stage still running when the run fails or is interrupted ends before the cleanup, which counts only in `run`. Stages after a failure have no row. |
-| `measurement_environment` | `name`/`value` pairs: `commit`, `platform`, `theme`, `runner`, the architecture, CPUs and memory the runner container sees (`container-architecture`, `container-cpus`, `container-memory-bytes`) and the version pins of `dependencies.yaml`. |
+| `measurement_environment` | `name`/`value` pairs: `commit`, `platform`, `theme`, `runner`, `php-records` (`raw` or `compressed`), the architecture, CPUs and memory the runner container sees (`container-architecture`, `container-cpus`, `container-memory-bytes`) and the version pins of `dependencies.yaml`. |
 | `measurement_sizes` | Bytes of `coverage/raw` (`raw-collection`) and of `coverage/` before web publication (`coverage`), excluding transient SQLite files. |
 
 A value that could not be measured is `NULL`, never 0. Request URIs, bodies, credentials and other environment variable values are not recorded. With `--measure` the four report steps run as separate runner commands so that each has its own stage; without it the run is unchanged.

@@ -29,7 +29,7 @@ function sanitizedCoverage(source) {
     // Project fixture credentials, vendor source, inline code and request URLs never leave the runner.
     const installation = read(path.join(source, 'installation.json'));
     const projected = {
-        'run.json': pick(run, ['id', 'runner']),
+        'run.json': pick(run, ['id', 'runner', 'mode']),
         'installation.json': {...pick(installation, ['platform', 'version', 'phpVersion', 'nodeVersion', 'theme', 'runner']),
             ...(installation.runnerBuild ? {runnerBuild: pick(installation.runnerBuild, buildKeys)} : {})},
         'project-fixtures.json': {Application_Blog: {themePaths: read(path.join(source, 'project-fixtures.json')).Application_Blog.themePaths}},
@@ -53,7 +53,7 @@ function writeEvidence() {
     if (!entry) throw new Error('Unknown matrix case');
     const directory = `ci-reports/${entry.id}`;
     fs.mkdirSync(directory, {recursive: true});
-    const report = {...entry, sha: process.env.CI_SHA, workflowRun: process.env.GITHUB_RUN_ID,
+    const report = {...entry, mode: process.env.CI_MODE || null, sha: process.env.CI_SHA, workflowRun: process.env.GITHUB_RUN_ID,
         attempt: process.env.GITHUB_RUN_ATTEMPT, host: process.env.RUNNER_OS, architecture: process.arch,
         runtime: process.env.CI_HOST_RUNTIME || 'native', image: process.env.ImageOS, imageVersion: process.env.ImageVersion, memoryGiB: Math.round(os.totalmem() / 2 ** 30),
         dependencies: Object.fromEntries([...fs.readFileSync(path.join(projectRoot(process.cwd()), 'dependencies.yaml'), 'utf8').matchAll(/^(\w+): "([^"]+)"$/gm)].map(match => [match[1], match[2]])),

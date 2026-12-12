@@ -71,6 +71,8 @@ test('repeated runs reuse browser files while resetting all execution artifacts'
     const mtimes = [script, template].map(file => fs.statSync(file, {bigint: true}).mtimeNs);
     prepare({themeRoots: []});
     const first = read('coverage/run.json');
+    assert.deepEqual(first.mode, {magelens: null, magento: null}, 'Modes that preparation was not given are not guessed');
+    assert.equal(first.records, null, 'PHP record storage that preparation was not given is not guessed');
     fs.writeFileSync('coverage/old-record.json', '{}');
     write('.nyc_output/playwright-old.json', '{}');
     const javascriptOutput = fs.statSync('.nyc_output', {bigint: true}).ino;
@@ -263,4 +265,22 @@ test('both runners expose the same read-only viewer and accept the legacy port s
         assert.match(preferred, /listen 6091 ssl/);
         assert.throws(() => nginxConfig(template, {MAGELENS_RUNNER: runner, RUNNER_VIEW_PORT: '443'}), /different/);
     }
+});
+
+test('the run records the MageLens and Magento modes it was prepared for', t => {
+    fixture(t);
+    const saved = {MAGELENS_MODE: process.env.MAGELENS_MODE, MAGENTO_MODE: process.env.MAGENTO_MODE};
+    t.after(() => { for (const [key, value] of Object.entries(saved)) value === undefined ? delete process.env[key] : process.env[key] = value; });
+    Object.assign(process.env, {MAGELENS_MODE: 'fast', MAGENTO_MODE: 'production'});
+    prepare({themeRoots: []});
+    assert.deepEqual(read('coverage/run.json').mode, {magelens: 'fast', magento: 'production'});
+});
+
+test('the run records the PHP record storage it was prepared for', t => {
+    fixture(t);
+    const saved = process.env.MAGELENS_RECORDS;
+    t.after(() => { saved === undefined ? delete process.env.MAGELENS_RECORDS : process.env.MAGELENS_RECORDS = saved; });
+    process.env.MAGELENS_RECORDS = 'compressed';
+    prepare({themeRoots: []});
+    assert.equal(read('coverage/run.json').records, 'compressed');
 });

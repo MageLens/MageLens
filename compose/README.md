@@ -70,6 +70,8 @@ The command above installs Magento Open Source with Luma and Cypress. Add `--mag
 | `./install.sh --playwright` | `./install.sh --mageos --playwright` | Luma | Playwright |
 | `./install.sh --hyva --playwright` | `./install.sh --mageos --hyva --playwright` | Hyvä CSP | Playwright |
 
+Installation ends in Fast mode: Magento runs in production mode, with compiled DI and deployed static files, and Cypress runs without its Runner UI. Add `--debug` for Debug mode, which keeps Magento in developer mode so code changes are visible at once and Cypress shows its Runner UI. Use Debug mode while changing code, including LLM-driven code editing. Rerunning `./install.sh` without `--debug` switches an existing installation to Fast mode, and `./bin/deploy-production` switches a Debug installation to Fast mode. `./bin/run-coverage` stops before preparing coverage when Magento's mode differs from the selected one. Fast mode stores each PHP coverage record gzip-compressed (`.pcov.gz`) to save disk space; Debug mode keeps the raw `.pcov` records. Both modes keep request metadata, failure records, XML, template and browser evidence uncompressed.
+
 On Windows, run the commands from Ubuntu 24.04 under WSL2 and keep the project in the Linux filesystem. Append `--mageos --container-only` to the bootstrap command above to select the Mage-OS, Luma, and Cypress profile tested in Windows CI.
 
 On macOS with Apple Silicon (Intel Macs are not supported), run the commands with Docker (Docker Desktop or Colima with vz virtualization, e.g. `colima start --vm-type vz --cpu 4 --memory 8`). Compatible installations use the published native `linux/arm64` images, subject to the image selection and source-build conditions above. Keep the project within your user home directory so the Docker engine can mount workspace files.
@@ -185,7 +187,7 @@ Read the [coverage guide](docs/coverage.md) for collector configuration, report 
 
 MageLens extends the Compose services from the selected [Mark Shust Docker Magento](https://github.com/markshust/docker-magento) release with local mounts and coverage tooling. That release selects the PHP build recipe, nginx, MariaDB, OpenSearch, and the cache service. PHP is built from the official base for the selected PHP series. A separate image supplies the selected runner and its live desktop.
 
-The selected platform is installed through Composer. Its modules, framework, and themes live in `src/vendor/magento/` for Magento Open Source or `src/vendor/mage-os/` for Mage-OS; client modules live in `src/app/code/`. Both run in developer mode, generating code and static assets on demand, with page and block caches disabled for coverage collection.
+The selected platform is installed through Composer. Its modules, framework, and themes live in `src/vendor/magento/` for Magento Open Source or `src/vendor/mage-os/` for Mage-OS; client modules live in `src/app/code/`. Fast mode runs them in production mode with compiled code and deployed static assets; Debug mode runs them in developer mode, generating code and static assets on demand. Page and block caches are disabled for coverage collection in both modes.
 
 The coverage configuration is explicit in [docker/php/env.php.sample](docker/php/env.php.sample). Installation merges this fragment into `src/app/etc/env.php`, preserving credentials and unrelated settings. HTML/PHTML and browser assets run without minification.
 
@@ -245,7 +247,7 @@ After installation, Magento's full source is available in **`src/`** and bind-mo
 Copy them into their normal Magento locations, for example `src/app/code/YourVendor/YourModule` or `src/app/design/frontend/YourVendor/your-theme`, then run:
 
 ```bash
-./install.sh # repeat your --mageos, --hyva and --playwright selections
+./install.sh # repeat your --mageos, --hyva, --playwright and --debug selections
 ./bin/run-coverage
 ```
 
@@ -266,7 +268,7 @@ Rerun `./install.sh` with the same platform, theme and runner flags after module
 Run these from the installed project root. The test, viewer, and service commands work the same way with Cypress and Playwright:
 
 ```bash
-./install.sh                              # install Luma/Cypress; repeat your flags to refresh another mode
+./install.sh                              # install Luma/Cypress in Fast mode; repeat your flags, including --debug, to refresh another mode
 ./install.sh shop.test                    # configure a different local domain; include your platform/theme/runner flags
 ./bin/run-coverage                        # full suite, fresh reports, and badges
 ./bin/run-coverage --start                # start stopped services, then run the full suite

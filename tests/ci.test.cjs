@@ -26,7 +26,7 @@ function fixture(t) {
     t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
     const write = (file, data) => {fs.mkdirSync(path.dirname(`${directory}/${file}`), {recursive: true}); fs.writeFileSync(`${directory}/${file}`, JSON.stringify(data));};
     const entry = cases[0];
-    write('run.json', {id: 'fresh', runner: entry.runner, sources: {private: 'SECRET'}});
+    write('run.json', {id: 'fresh', runner: entry.runner, mode: {magelens: 'fast', magento: 'production'}, sources: {private: 'SECRET'}});
     write('installation.json', {...entry, version: pins.MAGENTO_VERSION, phpVersion: expectedPhp(entry), credential: 'SECRET', runnerBuild: provenance('x64')});
     write('cypress-runner-results.json', {browserName: 'chrome-for-testing', browserVersion: pins.CHROME_VERSION,
         cypressVersion: pins.CYPRESS_VERSION, totalTests: 11, totalPassed: 11, totalFailed: 0, totalSkipped: 0, totalPending: 0,
@@ -37,7 +37,7 @@ function fixture(t) {
         tests: cliTitles.map(title => ({title, status: 'passed', error: 'SECRET'}))});
     write('project-fixtures.json', {Application_Blog: {themePaths: ['Magento/luma'], password: 'SECRET'}});
     writeCoverage(directory);
-    const evidence = {...entry, sha: 'candidate', workflowRun: '123', attempt: '1', host: 'Linux', image: 'ubuntu', imageVersion: 'today', architecture: 'x64', passed: true,
+    const evidence = {...entry, mode: 'production', sha: 'candidate', workflowRun: '123', attempt: '1', host: 'Linux', image: 'ubuntu', imageVersion: 'today', architecture: 'x64', passed: true,
         feasibility: {passed: true, sha: 'candidate'}, steps: Object.fromEntries(['probe', 'resources', 'isolation', 'e2e', 'cleanup'].map(step => [step, {outcome: 'success'}])), dependencies: pins, counts, browser};
     return {directory, entry, evidence, context: {sha: 'candidate', run: '123', attempt: '1'}};
 }
@@ -74,6 +74,37 @@ test('Warden and DDEV run with the full CI label and are required by the gate', 
         assert.ok(needs.includes(name), name + ' must pass for qualification');
     }
 });
+test('the eight cases run in Fast mode and one focused Debug job runs Mage-OS/Luma/Playwright in developer mode', () => {
+    const workflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/ci.yml'), 'utf8');
+    const job = name => workflow.split(`\n  ${name}:\n`)[1].split(/\n  [\w-]+:\n/)[0];
+    for (const name of ['e2e', 'magento']) assert.match(job(name), /^      mode: production$/m, name);
+    const debug = job('debug');
+    assert.match(debug, /uses: \.\/\.github\/workflows\/e2e-case\.yml/);
+    for (const line of ['os: ubuntu-latest', 'platform: mageos', 'theme: luma', 'runner: playwright', "php: '8.4'", 'mode: developer']) {
+        assert.ok(debug.includes(`\n      ${line}\n`), line);
+    }
+    assert.match(job('gate'), /needs: \[static, integration, copyright, e2e, magento, debug, images, warden, ddev\]/);
+    const caseWorkflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/e2e-case.yml'), 'utf8');
+    assert.match(caseWorkflow, /      mode:\n        required: true\n        type: string\n/);
+    assert.match(caseWorkflow, /MAGELENS_E2E_MODE: \$\{\{ inputs\.mode \}\}/);
+    assert.match(caseWorkflow, /^      CI_CASE: \$\{\{ inputs\.os \}\}-\$\{\{ inputs\.platform \}\}-\$\{\{ inputs\.theme \}\}-\$\{\{ inputs\.runner \}\}$/m,
+        'The Debug case keeps its matrix id, which evidence.cjs looks up');
+    assert.match(caseWorkflow, /^      CI_MODE: \$\{\{ inputs\.mode \}\}$/m);
+    assert.match(caseWorkflow, /name: case-\$\{\{ env\.CI_CASE \}\}\$\{\{ inputs\.mode == 'developer' && '-debug' \|\| '' \}\}-attempt-/,
+        'The Debug case must not replace the Fast case artifact');
+    assert.match(caseWorkflow, /path: ci-reports\/\$\{\{ env\.CI_CASE \}\}\/\n/);
+});
+
+test('final gate fails when the Debug job did not succeed', t => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-ci-gate-'));
+    t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+    const needs = Object.fromEntries(['static', 'integration', 'copyright', 'e2e', 'magento', 'images', 'warden', 'ddev'].map(job => [job, {result: 'success'}]));
+    const result = spawnSync(process.execPath, [path.join(__dirname, 'ci/gate.cjs'), 'absent'], {cwd: directory, encoding: 'utf8', env: {...process.env,
+        CI_SHA: 'candidate', GITHUB_STEP_SUMMARY: '', CI_NEEDS: JSON.stringify(needs)}});
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /^debug: missing$/m);
+});
+
 test('artifact projection removes credentials, source, private packages and arbitrary test errors', t => {
     const {directory} = fixture(t);
     const safe = sanitizedCoverage(directory);
@@ -93,7 +124,7 @@ test('a large sanitized report preserves its complete inventory within the artif
     const expected = snapshot(directory);
     assert.ok(Buffer.byteLength(JSON.stringify(expected)) > 5 * 1024 * 1024);
     const result = spawnSync(process.execPath, [path.join(__dirname, 'ci/evidence.cjs')], {cwd: directory, encoding: 'utf8', env: {...process.env,
-        CI_CASE: entry.id, CI_SHA: context.sha, RUNNER_TEMP: directory, GITHUB_STEP_SUMMARY: '', RUNNER_OS: 'Linux',
+        CI_CASE: entry.id, CI_MODE: 'production', CI_SHA: context.sha, RUNNER_TEMP: directory, GITHUB_STEP_SUMMARY: '', RUNNER_OS: 'Linux',
         ImageOS: 'ubuntu', ImageVersion: 'today', GITHUB_RUN_ID: context.run, GITHUB_RUN_ATTEMPT: context.attempt,
         CI_STEPS: JSON.stringify(evidence.steps)}});
     assert.equal(result.status, 0, result.stderr + result.stdout);
@@ -104,6 +135,8 @@ test('a large sanitized report preserves its complete inventory within the artif
     assert.deepEqual(readGzip(xmlFile), JSON.parse(JSON.stringify(expected.xml)));
     assert.doesNotMatch(JSON.stringify(projected), /SECRET/);
     assert.equal(verifyCase(entry, evidence, coverage, context), 'fresh');
+    const written = JSON.parse(fs.readFileSync(path.join(directory, 'ci-reports', entry.id, 'evidence.json')));
+    assert.equal(written.mode, 'production');
 });
 test('case gate accepts complete evidence and rejects stale, skipped, canceled and forged host evidence', t => {
     const {directory, entry, evidence, context} = fixture(t);
@@ -111,9 +144,25 @@ test('case gate accepts complete evidence and rejects stale, skipped, canceled a
     for (const patch of [{passed: false}, {sha: 'older'}, {attempt: '0'}, {workflowRun: 'other'}, {host: 'Windows'},
         {browser: null}, {browser: {name: 'electron', version: pins.CHROME_VERSION}},
         {counts: {...counts, totalSkipped: 1}}, {feasibility: {passed: false}}, {steps: {...evidence.steps, cleanup: {outcome: 'cancelled'}}},
-        {steps: {...evidence.steps, resources: undefined}}, {steps: {...evidence.steps, resources: {outcome: 'failure'}}}]) {
+        {steps: {...evidence.steps, resources: undefined}}, {steps: {...evidence.steps, resources: {outcome: 'failure'}}},
+        {mode: 'developer'}, {mode: undefined}]) {
         assert.throws(() => verifyCase(entry, {...evidence, ...patch}, directory, context));
     }
+});
+test('case gate rejects a report collected outside Fast mode with Magento in production', t => {
+    const {directory, entry, evidence, context} = fixture(t);
+    const file = path.join(directory, 'run.json');
+    const run = JSON.parse(fs.readFileSync(file));
+    for (const mode of [{magelens: 'debug', magento: 'developer'}, {magelens: 'fast', magento: 'developer'}, undefined]) {
+        fs.writeFileSync(file, JSON.stringify({...run, mode}));
+        assert.throws(() => verifyCase(entry, evidence, directory, context), /Fast mode/);
+    }
+});
+test('the Windows case passes the selected mode into WSL', () => {
+    const script = fs.readFileSync(path.join(__dirname, 'ci/on-host.sh'), 'utf8');
+    const forwarded = script.split('wsl.exe --distribution Ubuntu-24.04 --user magelens --exec env')[1].split('bash -c')[0];
+    assert.match(forwarded, /\bMAGELENS_E2E_MODE="\$\{MAGELENS_E2E_MODE:-\}"/);
+    assert.match(forwarded, /\bCI_MODE="\$\{CI_MODE:-\}"/);
 });
 test('case gate rejects a PHP version different from the one assigned to the case', t => {
     const {directory, entry, evidence, context} = fixture(t);
@@ -125,7 +174,7 @@ test('final gate fails when reports are missing even if all job results claim su
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-ci-gate-'));
     t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
     const result = spawnSync(process.execPath, [path.join(__dirname, 'ci/gate.cjs'), 'absent'], {cwd: directory, encoding: 'utf8', env: {...process.env,
-        CI_SHA: 'candidate', GITHUB_STEP_SUMMARY: '', CI_NEEDS: JSON.stringify(Object.fromEntries(['static', 'integration', 'copyright', 'e2e', 'magento', 'images', 'warden', 'ddev'].map(job => [job, {result: 'success'}])))}});
+        CI_SHA: 'candidate', GITHUB_STEP_SUMMARY: '', CI_NEEDS: JSON.stringify(Object.fromEntries(['static', 'integration', 'copyright', 'e2e', 'magento', 'debug', 'images', 'warden', 'ddev'].map(job => [job, {result: 'success'}])))}});
     assert.equal(result.status, 1);
     const report = JSON.parse(fs.readFileSync(`${directory}/ci-gate/qualification.json`));
     assert.equal(report.passed, false);
@@ -191,7 +240,7 @@ test('complete qualification uses the Windows report for the eighth mode and sti
     }
     const run = () => spawnSync(process.execPath, [path.join(__dirname, 'ci/gate.cjs')], {cwd: root, encoding: 'utf8', env: {...process.env,
         CI_SHA: 'candidate', GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '1', GITHUB_STEP_SUMMARY: '',
-        CI_NEEDS: JSON.stringify(Object.fromEntries(['static', 'integration', 'copyright', 'e2e', 'magento', 'images', 'warden', 'ddev'].map(job => [job, {result: 'success'}])))}});
+        CI_NEEDS: JSON.stringify(Object.fromEntries(['static', 'integration', 'copyright', 'e2e', 'magento', 'debug', 'images', 'warden', 'ddev'].map(job => [job, {result: 'success'}])))}});
     const complete = run();
     assert.equal(complete.status, 0, complete.stdout + complete.stderr);
     const qualification = JSON.parse(fs.readFileSync(path.join(root, 'ci-gate/qualification.json')));
@@ -318,7 +367,7 @@ test('final gate consumes only artifacts from the current workflow attempt', t =
     const run = () => {
         const result = spawnSync(process.execPath, [path.join(__dirname, 'ci/gate.cjs')], {cwd: root, encoding: 'utf8', env: {...process.env,
             CI_SHA: 'candidate', GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '2', GITHUB_STEP_SUMMARY: '',
-            CI_NEEDS: JSON.stringify(Object.fromEntries(['static', 'integration', 'copyright', 'e2e', 'magento', 'images', 'warden', 'ddev'].map(job => [job, {result: 'success'}])))}});
+            CI_NEEDS: JSON.stringify(Object.fromEntries(['static', 'integration', 'copyright', 'e2e', 'magento', 'debug', 'images', 'warden', 'ddev'].map(job => [job, {result: 'success'}])))}});
         assert.equal(result.status, 1, 'A single report must never qualify the full matrix');
         return JSON.parse(fs.readFileSync(path.join(root, 'ci-gate/qualification.json')));
     };

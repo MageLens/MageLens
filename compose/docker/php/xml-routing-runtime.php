@@ -191,7 +191,7 @@ final class RoutingRuntime
                     if ($processor === null || $error || !is_object($result)) return;
                     $selected = $this->rest[$index]['processors'][$processor]['selected'];
                     if ($selected === null || !self::calledBy('get', SynchronousRequestProcessor::class, 'process')) return;
-                    if ($selected['service'] !== $params[0]) {
+                    if (!self::sameService($selected['service'], $params[0])) {
                         Recorder::familyEvidence($selected['id'], 'webapi-handler-entered', 'webapi_rest', 'displaced',
                             'Runtime code changed the selected REST service class');
                         return;
@@ -450,6 +450,12 @@ final class RoutingRuntime
     public static function routeSignature(array $route): string
     {
         return hash('sha256', Xml::canonical($route));
+    }
+
+    // Compiled DI in production mode resolves a service with plugins to its generated interceptor.
+    public static function sameService(string $selected, string $requested): bool
+    {
+        return $requested === $selected || $requested === $selected . '\\Interceptor';
     }
 
     public static function identifier(mixed $value): ?string

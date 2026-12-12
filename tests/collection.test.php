@@ -62,4 +62,59 @@ $failure = coverageCollectionFailureSummary(['/coverage/layout.xml-error', '/cov
 check(str_contains($failure, '2 failed request records') && str_contains($failure, 'Layout evidence exceeded 32768')
     && str_contains($failure, 'Cannot attribute native XML family effect') && !str_contains($failure, 'Other collector failures'),
     'XML collection failures must be diagnosable');
+// Fast mode stores each PHP record compressed; a failed compression keeps the raw record and publishes nothing.
+mkdir('/coverage/compress');
+$bytes = random_bytes(65536);
+file_put_contents('/coverage/compress/r.pcov', $bytes);
+check(coverageRecordCompress('/coverage/compress/r.pcov') === '/coverage/compress/r.pcov.gz', 'Compression must return the compressed record');
+check(!file_exists('/coverage/compress/r.pcov') && !file_exists('/coverage/compress/r.pcov.gz.tmp'), 'Compression must leave only the compressed record');
+check(file_get_contents('compress.zlib:///coverage/compress/r.pcov.gz') === $bytes, 'Compressed record must restore the original bytes');
+check((fileperms('/coverage/compress/r.pcov.gz') & 0777) === 0644, 'Compressed record must be readable by the reporting container');
+file_put_contents('/coverage/compress/f.pcov', $bytes);
+mkdir('/coverage/compress/f.pcov.gz.tmp');
+try {
+    coverageRecordCompress('/coverage/compress/f.pcov');
+    check(false, 'Compression into an unwritable temporary file must fail');
+} catch (RuntimeException $error) {
+    check($error->getMessage() === 'Cannot compress the PHP coverage record', 'Compression failure must be reported');
+}
+check(file_get_contents('/coverage/compress/f.pcov') === $bytes && !file_exists('/coverage/compress/f.pcov.gz')
+    && is_dir('/coverage/compress/f.pcov.gz.tmp'), 'Failed compression must keep the raw record and publish nothing');
+// A small record reaches the disk only when zlib flushes on close, where a full disk would go unnoticed.
+file_put_contents('/coverage/compress/d.pcov', 'small record');
+symlink('/dev/full', '/coverage/compress/d.pcov.gz.tmp');
+try {
+    coverageRecordCompress('/coverage/compress/d.pcov');
+    check(false, 'Compression onto a full disk must fail');
+} catch (RuntimeException $error) {
+    check($error->getMessage() === 'Cannot compress the PHP coverage record', 'Full disk must be reported');
+    file_put_contents('/coverage/compress/d.error', $error->getMessage());
+    check(coverageCollectionFailureSummary(['/coverage/compress/d.error']) === '1 failed request records: Cannot compress the PHP coverage record',
+        'Compression failures must be diagnosable');
+}
+check(file_get_contents('/coverage/compress/d.pcov') === 'small record' && !file_exists('/coverage/compress/d.pcov.gz'),
+    'Compression onto a full disk must keep the raw record and publish nothing');
+// Reports read each record through the path its run's storage implies and refuse records of the other kind.
+mkdir('/coverage/records');
+touch('/coverage/records/b.123.pcov.gz');
+touch('/coverage/records/a.pcov.gz');
+touch('/coverage/records/c.pcov.gz.tmp');
+check(coverageRecords('/coverage/records', 'compressed') === [
+    'a' => 'compress.zlib:///coverage/records/a.pcov.gz',
+    'b.123' => 'compress.zlib:///coverage/records/b.123.pcov.gz',
+], 'Compressed records, including CLI child records, must be listed by name');
+$refused = static function (string $storage) {
+    try {
+        coverageRecords('/coverage/records', $storage);
+    } catch (RuntimeException $error) {
+        return $error->getMessage();
+    }
+    return null;
+};
+check($refused('raw') === 'PHP records do not match the run storage: raw', 'A raw run must refuse compressed records');
+touch('/coverage/records/d.pcov');
+check($refused('compressed') === 'PHP records do not match the run storage: compressed (a raw record remains; a request may have been interrupted during compression)', 'A compressed run must refuse raw records');
+mkdir('/coverage/raw-records');
+touch('/coverage/raw-records/a.pcov');
+check(coverageRecords('/coverage/raw-records', null) === ['a' => '/coverage/raw-records/a.pcov'], 'Raw records must be listed by name');
 echo "PASS: reporting waits for active requests; closing is idempotent; new runs use fresh tokens.\n";

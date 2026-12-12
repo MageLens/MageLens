@@ -114,6 +114,7 @@ jobs:
       theme: ${{ matrix.theme }}
       runner: ${{ matrix.runner }}
       php: ${{ matrix.php }}
+      mode: production
       sha: ${{ github.sha }}
   magento:
     if: github.event.label.name == 'run-ci'
@@ -144,6 +145,19 @@ jobs:
       theme: ${{ matrix.theme }}
       runner: ${{ matrix.runner }}
       php: ${{ matrix.php }}
+      mode: production
+      sha: ${{ github.sha }}
+  debug:
+    if: github.event.label.name == 'run-ci'
+    name: Debug mode E2E
+    uses: ./.github/workflows/e2e-case.yml
+    with:
+      os: ubuntu-latest
+      platform: mageos
+      theme: luma
+      runner: playwright
+      php: '8.4'
+      mode: developer
       sha: ${{ github.sha }}
   images:
     if: github.event.label.name == 'run-ci'
@@ -234,7 +248,7 @@ jobs:
   gate:
     name: Required CI gate
     if: always() && github.event.label.name == 'run-ci'
-    needs: [static, integration, copyright, e2e, magento, images, warden, ddev]
+    needs: [static, integration, copyright, e2e, magento, debug, images, warden, ddev]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

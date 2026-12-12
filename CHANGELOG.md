@@ -8,6 +8,7 @@ License: see LICENSE in the repository root.
 
 ## 1.11.0 - Unreleased
 
+- Record REST handler entry in production mode, where compiled dependency injection resolves a service with plugins to its generated interceptor; this was reported as displaced.
 - Update Cypress to 16.5.0 for Chromium interception and large-response fixes, browser console and reporter fixes, faster startup and lower memory use, retaining source fixes and all eleven runner regressions.
 - Update Playwright to 1.65.2.
 - Pin the MageLens PCOV extension and coverage tools to 2.1.4, which adds Linux NTS support for PHP 8.6.
@@ -19,6 +20,8 @@ License: see LICENSE in the repository root.
 - Update HTML-validate to 11.24.0, including the fix for catastrophic backtracking when auditing HTML with validation directives and corrected handling of SVG and MathML elements in HTML audits.
 - Add `./bin/run-coverage --include-machine-report`, which writes `coverage/report.sqlite`, a versioned SQLite database of every eligible PHP, JavaScript, template and XML unit with its observations, the test attempts that reached each unit when per-test attribution was collected, views for run, module and file totals and uncovered units, the formal `coverage/schema.sql`, and a coverage-database skill for coding agents. Existing exports are unchanged, and runs without the flag write no database. ([#68](https://github.com/MageLens/MageLens/issues/68))
 - Add `--measure` to `./bin/run-coverage --include-machine-report`, which records the duration and outcome of each run stage, the runner environment and the size of the collected data in `coverage/report.sqlite` while the run goes on, so failed and interrupted runs keep what was measured. Runs without the flag are unchanged. ([#96](https://github.com/MageLens/MageLens/issues/96))
+- Install in Fast mode by default: installation ends with a Magento production deployment, and Cypress runs without its Runner UI. `./install.sh --debug` selects Debug mode with Magento in developer mode for changing code, including LLM-driven code editing. Existing installations that rerun `./install.sh` without `--debug` move to production mode. `./bin/run-coverage` refuses to start when Magento's mode differs from the selection and records both modes in `coverage/run.json`. ([#138](https://github.com/MageLens/MageLens/issues/138))
+- Store PHP coverage records compressed in Fast mode and read them one at a time for reports; Debug mode keeps raw records, and `MAGELENS_RECORDS=raw|compressed` overrides the choice. Existing installations must rerun `./install.sh` with their saved flags to rebuild the PHP image with the new collector. ([#138](https://github.com/MageLens/MageLens/issues/138))
 
 ## 1.10.0 - 2026-11-24
 
