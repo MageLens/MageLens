@@ -5,20 +5,20 @@ License: see LICENSE in the repository root.
 -->
 
 <p align="center">
-  <img src="assets/magelens.svg" alt="MageLens logo" width="320">
+  <img src="compose/assets/magelens.svg" alt="MageLens logo" width="320">
 </p>
 
 # MageLens: Magento 2 and Mage-OS full stack coverage with Docker
 
-**See which PHP, JavaScript and templates your tests execute, and which Magento XML declarations take effect.** MageLens sets up a local Magento Open Source or Mage-OS environment in Docker and collects full stack coverage from end-to-end and functional tests with Cypress or Playwright.
+**See which PHP, JavaScript and templates your tests execute, and which Magento XML declarations take effect.** MageLens collects full stack coverage from end-to-end and functional tests on Magento Open Source and Mage-OS. Create a local store with Docker Compose or connect to an existing Warden or DDEV store.
 
 **[Website](https://magelens.dev/)** · [Real-world Magento E2E coverage guide](https://magelens.dev/guides/parallel-magento-e2e-coverage/)
 
-> **[View the live Playwright demo report](https://magelens-coverage-demo.vitaliyboykostarkon.chatgpt.site/)** or [open its XML source tree](https://magelens-coverage-demo.vitaliyboykostarkon.chatgpt.site/xml/index.html) to explore covered, uncovered and unmeasured lines.
+> **[View the live demo reports](https://magelens.github.io/MageLens/)** to explore covered, uncovered and unmeasured lines on Luma and Hyvä CSP with Cypress and Playwright.
 
 Run the installer, run the tests, and open one report to see which parts of your application executed. PHP, Composer, Node, the selected browser runner, and reporting tools run in containers.
 
-The included [blog module](src/app/code/Application/Blog/README.md) provides an optional demonstration application with equivalent Cypress and Playwright suites for Luma and Hyvä.
+Add `--demo` to install the pinned Magefan Blog and SampleTests suite for the selected runner and storefront. Follow the [demo fixture setup instructions](compose/docs/coverage.md#prepare-browser-fixtures) before `./bin/run-coverage`. See the [demo qualification instructions](tests/README.md#qualify-a-demo-combination) to reproduce an exact combination.
 
 <!-- coverage-badges:start -->
 <!-- coverage-badges:end -->
@@ -33,17 +33,33 @@ Use the same browser-based flows for **functional testing** by mocking external 
 
 ## Quick start
 
+| Your setup | Start here |
+| --- | --- |
+| Create a local store with Docker Compose (Mark Shust) | [Docker Compose](#docker-compose) |
+| Keep your existing Warden store | [Warden](#warden) |
+| Keep your existing DDEV store | [DDEV](#ddev) |
+
+### Docker Compose
+
 On Linux, Windows with WSL2, or macOS with Apple Silicon, run this inside the empty directory you want to use for MageLens. It downloads the latest stable release:
 
 ```bash
 bash -c "$(wget -qO- https://raw.githubusercontent.com/MageLens/MageLens/main/bootstrap.sh)" --
 ```
 
-To install a specific release, prefix the command with `MAGELENS_VERSION=v1.8.2`, replacing the tag as needed. Append installer options after `--`, for example `--mageos --hyva --playwright`.
+To try a prerelease or install a specific stable version, replace `vX.Y.Z` with its tag from [GitHub Releases](https://github.com/MageLens/MageLens/releases) and run this in a separate empty directory.
+
+```bash
+MAGELENS_VERSION=vX.Y.Z bash -c "$(wget -qO- https://raw.githubusercontent.com/MageLens/MageLens/main/bootstrap.sh)" --
+```
+
+Append installer options after `--`, for example `--mageos --hyva --playwright`.
 
 If you have already cloned or downloaded MageLens, run `./install.sh` from its project directory. When upgrading an existing installation, repeat its platform, theme and runner flags to install the PHP extension required for XML coverage.
 
-Installation pulls compatible, digest-pinned Cypress or Playwright and PHP/PCOV images from GHCR when the checkout matches a published release. PHP applies a small local UID/GID layer. Use `./install.sh --build-from-source` (with your platform, theme and runner flags) to build everything locally. Unpublished or modified image inputs and unsupported architectures fall back to source builds; registry or provenance failures stop installation. Linux amd64 and arm64 images are published, including native images for Apple Silicon. GHCR retains prebuilt images for at least three years (1,096 days) after a MageLens release is published. The latest release, the five most recently published releases and pinned releases keep their images beyond that window. Checkouts without published images or with modified inputs build from source. Application packages, credentials and databases remain local. Custom npm dependencies are installed when the project lock differs from the bundled dependencies.
+New installations use PHP 8.5 by default. Add `--php 8.4` to select PHP 8.4. Reinstalling keeps the saved PHP series. For older profiles, MageLens checks the installed container and saved build inputs, with PHP 8.4 as the fallback. Use `--php 8.5` to switch an existing installation. PHP 8.6 is planned.
+
+Installation pulls compatible, digest-pinned Cypress or Playwright and PHP/PCOV images from GHCR when the checkout matches a published release. PHP applies a small local UID/GID layer. Use `./install.sh --build-from-source` (with your platform, theme and runner flags) to build everything locally. Unpublished or modified image inputs and unsupported architectures fall back to source builds; registry or provenance failures stop installation. Linux amd64 and arm64 images are published, including native images for Apple Silicon. GHCR retains prebuilt images for at least three years (1,096 days) after a MageLens release is published. The Latest stable release, the five most recent stable releases, pinned releases, and published prereleases keep their images beyond that window. Checkouts without published images or with modified inputs build from source. Application packages, credentials and databases remain local. Custom npm dependencies are installed when the project lock differs from the bundled dependencies.
 
 The command above installs Magento Open Source with Luma and Cypress. Add `--mageos` to install Mage-OS instead. On Linux and Apple Silicon macOS, both platforms are tested with every storefront and browser runner combination:
 
@@ -78,13 +94,13 @@ Legacy non-CSP Hyvä is no longer supported. `--nocsp` and saved `hyva-legacy` p
 
 See the [release notes](CHANGELOG.md) for changes in this version.
 
-Then generate coverage reports:
+Add your own browser specs or install with `--demo`, then generate coverage reports:
 
 ```bash
 ./bin/run-coverage
 ```
 
-Coverage runs reuse the running environment and automatically warm the storefront homepage before starting tests in a fresh browser. Cache cleaning, asset refreshes and restarts are [optional arguments](docs/coverage.md#run-lifecycle); use `--start` if services are stopped.
+Coverage runs reuse the running environment and automatically warm the storefront homepage before starting tests in a fresh browser. Cache cleaning, asset refreshes and restarts are [optional arguments](compose/docs/coverage.md#run-lifecycle); use `--start` if services are stopped.
 
 The installer asks for a test domain, defaulting to `magelens.test`, and saves it as `APPLICATION_DOMAIN` in `.env`. It downloads your selected platform, dependencies, and the runner’s browser; allow several minutes. To use an existing project, [copy its source before installing](#copy-a-complete-magento-project).
 
@@ -94,16 +110,41 @@ With the default domain and ports:
 | --- | --- |
 | Magento storefront | https://magelens.test/ |
 | Magento Admin | https://magelens.test/admin/ |
-| Demonstration blog | https://magelens.test/blog/ |
+| Blog with `--demo` | https://magelens.test/blog/ |
 | Live test runner (Cypress or Playwright) | https://magelens.test:6080/ |
-| Combined coverage report, after a successful test run | https://magelens.test/media/coverage/index.html |
+| Combined coverage report, after a coverage run | https://magelens.test/media/coverage/index.html |
 
-Fresh installations create the Admin account `application` / `ApplicationOnly123456!`. Demo features and usage are documented in the [blog README](src/app/code/Application/Blog/README.md).
+Fresh installations create the Admin account `application` / `ApplicationOnly123456!`.
 
 Open the live runner before starting `./bin/run-coverage` to watch either runner's browser through noVNC. The viewer is read-only. Use your selected domain in these URLs if you changed it during setup.
 
+### Use an existing store
+
+Warden and DDEV run Playwright against an already installed local Magento or Mage-OS store. Download the source archive of a [MageLens release](https://github.com/MageLens/MageLens/releases) that includes the adapter and extract it outside the store. Run the adapter from the archive’s `compose/` directory. It prepares the coverage tools on the first run. CI exercises Warden 0.16.1 and DDEV 1.25.6 on Linux with PHP 8.4, Luma, and Playwright.
+
+Use a bind-mounted development store with a working HTTPS storefront. Set Magento to developer mode and disable the `full_page` and `block_html` caches, static file signing, and asset merging, minification, and bundling. Add your Playwright specs to `playwright/e2e/` in MageLens or `Test/Playwright/` in a store module. Import the [MageLens Playwright fixture](compose/docs/coverage.md#use-your-project) so the browser run collects coverage.
+
+Both adapters temporarily restart the store’s services for coverage and restore them when the run finishes. Open `coverage/index.html` in the MageLens directory. If a run is interrupted and restoration is incomplete, repeat the same adapter command with `--restore` after it stops.
+
+### Warden
+
+Start the local store with [Warden](https://docs.warden.dev/installing.html). Set `WARDEN_VARNISH=0` and stop any running Varnish service for this store. Have `flock` available and run as the same numeric user as Warden PHP. From MageLens’s `compose/` directory, pass the absolute path to the folder containing the store’s Warden `.env`.
+
+```bash
+./bin/warden-coverage /absolute/path/to/warden-store
+```
+
+### DDEV
+
+Start the local store with `ddev start`. Use a bind-mounted project with Mutagen disabled and no existing Mutagen session or sync volume. Have `flock` or Perl available and run as the same user as DDEV. From MageLens’s `compose/` directory, pass the absolute path to the Magento root containing `.ddev/config.yaml`. [DDEV installation](https://docs.ddev.com/en/stable/users/install/ddev-installation/)
+
+```bash
+./bin/ddev-coverage /absolute/path/to/ddev-store
+```
+
 ## Requirements
 
+These requirements apply when MageLens creates the store with Docker Compose.
 - Docker Engine/Desktop with Compose **2.24.4+**, running Linux containers; Git, Bash, wget, and tar.
 - See the [wiki roadmap](https://github.com/MageLens/MageLens/wiki/Roadmap) for official host support and the configurations tested in CI.
 - Allocate at least **6 GB RAM** to Docker (8 GB recommended) and roughly **15 GB free disk** for the first build.
@@ -124,33 +165,35 @@ By default, the installer adds the domain to your hosts file and uses Mark Shust
 | PHP | Executable PHP lines in `.php` and `.phtml` files reached by Magento HTTP requests or CLI tests, shown against your original source | `coverage/php/index.html` |
 | JavaScript | Statements in whole `.js` files, collected with Istanbul and the selected runner | `coverage/js/index.html` |
 | Templates | HTML/PHTML bindings, template expressions and inline scripts, with script functions, branches and DOM presence reported separately | `coverage/templates/index.html` |
-| [XML configuration](docs/coverage.md#xml-configuration-coverage) | Original XML lines with observed effects, such as a configuration read, plugin callback, rendered layout block or selected route | `coverage/xml/index.html` |
+| [XML configuration](compose/docs/coverage.md#xml-configuration-coverage) | Original XML lines with observed effects, such as a configuration read, plugin callback, rendered layout block or selected route | `coverage/xml/index.html` |
 
 PHP coverage excludes emitted HTML and inline JavaScript. Template warnings identify unsupported directives, scripts or PHP-generated output. When a warning is present, the template percentage covers only the parts MageLens can measure.
 
-After a successful run, open the URL printed by `./bin/run-coverage` for the combined view. It uses your configured Magento storefront URL and serves the complete report through `pub/media/coverage`. You can also open `coverage/index.html` directly on your machine. A successful full run refreshes the test, PHP, JavaScript and template SVG badges in `coverage/badges/`. Pass `--update-readme` to update the badge section in this README. The combined index and `coverage/summary.json` include the XML percentage.
+After a successful run, open the URL printed by `./bin/run-coverage` for the combined view. It uses your configured Magento storefront URL and serves the complete report through `pub/media/coverage`. You can also open `coverage/index.html` directly on your machine. A successful full run refreshes the test, PHP, JavaScript, template and XML SVG badges in `coverage/badges/`. Pass `--update-readme` to update the badge section in this README. The combined index and `coverage/summary.json` include the XML percentage. Failed tests do not stop the run: the report and badges are still published with the test results, and `./bin/run-coverage` then exits with an error naming the failed suites.
 
-To share coverage, run `./bin/export-coverage` and send only **`coverage/share.html`**. This standalone report contains coverage metrics and project-relative file paths. Keep the full `coverage/` directory private because it contains raw requests and test fixture data. [Export options](docs/coverage.md#reports-and-artifacts)
+To share coverage, run `./bin/export-coverage` and send only **`coverage/share.html`**. This standalone report contains coverage metrics and project-relative file paths. Keep the full `coverage/` directory private because it contains raw requests and test fixture data. [Export options](compose/docs/coverage.md#reports-and-artifacts)
 
-MageLens scans application modules under `src/app/code/` and selected storefront and Admin themes and their local parents under `src/app/design/`. Composer packages can be included explicitly using `vendorRoots` in [coverage.config.json](coverage.config.json). Directories named `Test`, `Setup`, `node_modules` or `tailwind`, browser specs and support directories are excluded. The theme scope is resolved from Magento on each run; unrelated inactive themes and vendor packages remain excluded. Unexecuted eligible files remain uncovered. A measured XML line counts as covered when at least one declaration on it has runtime evidence. Unmeasured lines are listed separately and excluded from the percentage.
+MageLens scans application modules under `src/app/code/` and selected storefront and Admin themes and their local parents under `src/app/design/`. Composer packages can be included explicitly using `vendorRoots` in [coverage.config.json](compose/coverage.config.json). Directories named `Test`, `Setup`, `node_modules` or `tailwind`, browser specs and support directories are excluded. The theme scope is resolved from Magento on each run; unrelated inactive themes and vendor packages remain excluded. Unexecuted eligible files remain uncovered. A measured XML line counts as covered when at least one declaration on it has runtime evidence. Unmeasured lines are listed separately and excluded from the percentage.
 
-Tests can also call `mageLensValidateHtml` to audit the HTML source of selected pages. The findings appear in a separate **Reports** section of the combined view; see [HTML validation](docs/coverage.md#html-validation).
+For CI, scripts and coding agents working with a private repository, run `./bin/run-coverage --include-machine-report` to generate `coverage/report.sqlite`. Anyone with access to the installation’s report URL can download the database and, when per-test attribution was collected, query which tests reached a file. Add `--measure` to also record how long each stage of the run took. [Coverage database](compose/docs/coverage.md#coverage-database)
 
-Read the [coverage guide](docs/coverage.md) for collector configuration, report semantics and test fixtures. The [XML coverage wiki](https://github.com/MageLens/MageLens/wiki/XML-Configuration-Coverage) summarizes supported Magento XML families.
+Tests can also call `mageLensValidateHtml` to audit the HTML source of selected pages. The findings appear in a separate **Reports** section of the combined view; see [HTML validation](compose/docs/coverage.md#html-validation).
+
+Read the [coverage guide](compose/docs/coverage.md) for collector configuration, report semantics and test fixtures. The [XML coverage wiki](https://github.com/MageLens/MageLens/wiki/XML-Configuration-Coverage) summarizes supported Magento XML families.
 
 ## Magento environment
 
-MageLens extends the Compose services from the selected [Mark Shust Docker Magento](https://github.com/markshust/docker-magento) release with local mounts and coverage tooling. That release selects the PHP build recipe, nginx, MariaDB, OpenSearch, and the cache service. PHP is built on the official base selected by `PHP_IMAGE`. A separate image supplies the selected runner and its live desktop.
+MageLens extends the Compose services from the selected [Mark Shust Docker Magento](https://github.com/markshust/docker-magento) release with local mounts and coverage tooling. That release selects the PHP build recipe, nginx, MariaDB, OpenSearch, and the cache service. PHP is built from the official base for the selected PHP series. A separate image supplies the selected runner and its live desktop.
 
 The selected platform is installed through Composer. Its modules, framework, and themes live in `src/vendor/magento/` for Magento Open Source or `src/vendor/mage-os/` for Mage-OS; client modules live in `src/app/code/`. Both run in developer mode, generating code and static assets on demand, with page and block caches disabled for coverage collection.
 
-The coverage configuration is explicit in [docker/php/env.php.sample](docker/php/env.php.sample). Installation merges this fragment into `src/app/etc/env.php`, preserving credentials and unrelated settings. HTML/PHTML and browser assets run without minification.
+The coverage configuration is explicit in [docker/php/env.php.sample](compose/docker/php/env.php.sample). Installation merges this fragment into `src/app/etc/env.php`, preserving credentials and unrelated settings. HTML/PHTML and browser assets run without minification.
 
 Following Mark Shust's development setup, MageLens installs [DisableTwoFactorAuth](https://github.com/markshust/magento2-module-disabletwofactorauth) as a Composer development dependency and turns off Admin 2FA for this local environment. Your browser tests can sign in with the Admin username and password.
 
 ## Dependency versions
 
-Edit **[dependencies.yaml](dependencies.yaml)**, then rerun the installer with your platform, theme and runner flags. For Magento Open Source with Luma/Cypress:
+Edit **[dependencies.yaml](compose/dependencies.yaml)**, then rerun the installer with your platform, theme and runner flags. For Magento Open Source with Luma/Cypress:
 
 ```bash
 ./install.sh
@@ -163,7 +206,7 @@ This is the single place to choose the main dependency versions:
 | Magento Open Source | `MAGENTO_VERSION` |
 | Mage-OS | `MAGEOS_VERSION` |
 | Mark Shust Docker Magento PHP recipe and service images | `MARKSHUST_DOCKER_MAGENTO_VERSION` |
-| Official PHP base image | `PHP_IMAGE` |
+| Official PHP 8.5 and 8.4 base images | `PHP_IMAGE`, `PHP_IMAGE_84` |
 | Composer in the PHP image | `COMPOSER_VERSION` |
 | [PCOV fork](https://github.com/MageLens/PCOV) / PIE installer | `PCOV_VERSION` / `PIE_VERSION` |
 | OpenTelemetry PHP extension for XML runtime hooks | `OPENTELEMETRY_VERSION` / `OPENTELEMETRY_SHA256` |
@@ -174,12 +217,12 @@ This is the single place to choose the main dependency versions:
 | Cypress JavaScript coverage adapter | `CYPRESS_CODE_COVERAGE_VERSION` |
 | Istanbul coverage data / instrumentation | `ISTANBUL_LIB_COVERAGE_VERSION` / `ISTANBUL_LIB_INSTRUMENT_VERSION` |
 | Istanbul report CLI (nyc) | `NYC_VERSION` |
-| [HTML validation](docs/coverage.md#html-validation) engine (html-validate) | `HTML_VALIDATE_VERSION` |
+| [HTML validation](compose/docs/coverage.md#html-validation) engine (html-validate) | `HTML_VALIDATE_VERSION` |
 | [Magento template coverage](https://github.com/MageLens/MagentoTemplateCoverage) | `TEMPLATE_COVERAGE_VERSION` |
 | Cypress runner's Node and browser system dependencies | `RUNNER_IMAGE` |
 | Playwright runner’s Node base image | `PLAYWRIGHT_RUNNER_IMAGE` |
 
-Use exact release versions and keep values quoted. `RUNNER_IMAGE` is an image with a version tag. `PHP_IMAGE` uses `php:X.Y.Z-fpm-bookworm`, optionally pinned with `@sha256:<digest>`. Choose a PHP version supported by both the selected Mark Shust release and your platform. The defaults pair Magento Open Source 2.4.9 and Mage-OS 4.0.0, which share the same Magento foundation.
+Use exact release versions and keep values quoted. `RUNNER_IMAGE` is an image with a version tag. PHP images use `php:X.Y.Z-fpm-bookworm`, optionally pinned with `@sha256:<digest>`. Choose a PHP version supported by both the selected Mark Shust release and your platform. The defaults pair Magento Open Source 2.4.9 and Mage-OS 4.0.0, which share the same Magento foundation.
 
 The PHP image uses PIE 1.5.5 to install PCOV 2.1.3, including the [PIE installer security fix](https://github.com/php/pie/security/advisories/GHSA-4538-pqqf-mv67). After updating MageLens, rerun the installer with your existing platform, theme and runner flags to rebuild the PHP image.
 
@@ -191,7 +234,27 @@ Select Playwright during installation with `./install.sh --playwright`, then use
 
 For installations created by MageLens, changing `MAGENTO_VERSION` updates Magento Open Source; changing `MAGEOS_VERSION` updates Mage-OS when installed with `--mageos`. Updates preserve client modules, configuration, media, and the database. Installation stops if an update conflicts with local edits. Back up the database before upgrading; application setup can change its schema. Downgrades and switching platforms require a separate checkout and database.
 
-For a copied project, manage Magento dependencies through its own `composer.json` and `composer.lock`. Review the demo's [Cypress patches](patches/cypress/README.md) when changing Magento versions.
+For a copied project, manage Magento dependencies through its own `composer.json` and `composer.lock`. Review the [Cypress compatibility patches](compose/patches/cypress/README.md) when changing Magento versions.
+
+## Repository layout
+
+The installable project lives in [`compose/`](compose/). For a fresh contributor checkout, run `cd compose` before `./install.sh`, `./bin/run-coverage` and other application commands. Bootstrap installations already place those files at the installed project root. If you installed from Git before the move, follow the migration below first.
+
+Maintenance instructions and CI qualification stay at the repository root: see [AGENTS.md](AGENTS.md) and [tests/README.md](tests/README.md). For application development, use [compose/AGENTS.md](compose/AGENTS.md).
+
+### Upgrade an installed Git checkout
+
+Back up the database and local files, including ignored files. Finish any install or coverage run. Before updating Git, run `./bin/application-compose down` from the old checkout root. Use plain `down` to retain the named database and Composer volumes.
+
+After updating Git, run the following from the repository root, before installing or running maintainer checks. The copy requires rsync and enough disk space for a second copy of the local application.
+
+```bash
+./migrate-checkout.sh && cd compose && ./bin/start && ./bin/magento --version
+```
+
+If you already updated Git with containers present, the helper prints their IDs and owning directories. For the IDs belonging to this checkout, run `docker stop <ids>` and then `docker rm <ids>`, without volume flags. Rerun the helper. If another checkout owns the project, resolve that ownership before continuing.
+
+The helper copies the Magento source, environment, runtime profile, generated commands, browser tests and coverage output. It pins the original Compose project name so the recreated services mount the existing database. If a destination file differs, reconcile the listed paths and rerun. The originals stay at the repository root. Review custom files outside the copied directories, links to external paths and absolute host paths in local overrides. Confirm your existing storefront data, domain and test suite from `compose/` before removing old copies.
 
 ## Work with the source
 
@@ -206,17 +269,17 @@ Copy them into their normal Magento locations, for example `src/app/code/YourVen
 ./bin/run-coverage
 ```
 
-The installer enables newly discovered modules and preserves explicitly disabled modules. Add Cypress tests under `cypress/e2e/` or a module's `Test/Cypress/` directory; add Playwright tests under `playwright/e2e/` or a module's `Test/Playwright/` directory. See [adding scenarios](docs/coverage.md#use-your-project) for the required Playwright coverage fixture.
+The installer enables newly discovered modules and preserves explicitly disabled modules. Add Cypress tests under `cypress/e2e/` or a module's `Test/Cypress/` directory; add Playwright tests under `playwright/e2e/` or a module's `Test/Playwright/` directory. See [adding scenarios](compose/docs/coverage.md#use-your-project) for the required Playwright coverage fixture.
 
 Fresh installations select Luma by default and Hyvä CSP with `--hyva`. Installation applies the selected base theme. To select a custom child theme afterward, use **Content → Design → Configuration**; the next coverage run follows your selection.
 
 ### Copy a complete Magento project
 
-Before the first installation, place your complete Magento or Mage-OS project in `src/`, including `composer.json`, `composer.lock`, `bin/magento`, and `app/bootstrap.php`. Add `--mageos` when installing a copied Mage-OS project. Remove the bundled example module and theme if you do not want them in your project. MageLens installs dependencies from your `composer.lock` and adds the development 2FA module if it is missing. Provide credentials for any private Composer repositories your project uses.
+Before the first installation, place your complete Magento or Mage-OS project in `src/`, including `composer.json`, `composer.lock`, `bin/magento`, and `app/bootstrap.php`. Add `--mageos` when installing a copied Mage-OS project. MageLens installs dependencies from your `composer.lock` and adds the development 2FA module if it is missing. Provide credentials for any private Composer repositories your project uses.
 
 For a fresh local database, omit the copied `app/etc/env.php`. To use existing data, import your database into the local `db` service and configure `env.php` for the local services before running `./install.sh`. The database host must be `db`.
 
-Rerun `./install.sh` with the same platform, theme and runner flags after module or theme changes to refresh setup and static assets. See the [coverage guide](docs/coverage.md#use-your-project) for adding scenarios and optional test fixtures.
+Rerun `./install.sh` with the same platform, theme and runner flags after module or theme changes to refresh setup and static assets. See the [coverage guide](compose/docs/coverage.md#use-your-project) for adding scenarios and optional test fixtures.
 
 ## Everyday commands
 
@@ -252,7 +315,7 @@ For multiple copies, choose a different project name and domain for each and set
 
 Rerun `./install.sh` with your platform, theme and runner flags to resume interrupted setup or rebuild after Dockerfile changes. Existing database contents, configuration, and media are preserved.
 
-Avoid changing application data while the tests run. See the [coverage guide](docs/coverage.md#run-lifecycle) for optional refreshes and recovery.
+Avoid changing application data while the tests run. See the [coverage guide](compose/docs/coverage.md#run-lifecycle) for optional refreshes and recovery.
 
 `./bin/application-compose down -v` deletes this project's Docker volumes, including its database and stored Composer credentials. Source files remain in `src/`. For a fresh database, back up wanted data, run that command, remove `src/app/etc/env.php`, and rerun `./install.sh`.
 
@@ -264,13 +327,12 @@ Avoid changing application data while the tests run. See the [coverage guide](do
 | `src/app/design/frontend/`, `src/app/design/adminhtml/` | Local themes |
 | `src/vendor/` | Composer dependencies, including Magento core |
 | `install.sh`, `compose.yaml`, `docker/` | Installation and Docker services |
-| [dependencies.yaml](dependencies.yaml) | Dependency version settings |
+| [dependencies.yaml](compose/dependencies.yaml) | Dependency version settings |
 | `bin/run-coverage` | Run the selected browser suite and generate coverage |
 | `cypress/`, module `Test/Cypress/` directories | Project scenarios and browser coverage collectors |
 | `playwright/`, module `Test/Playwright/` directories | Playwright scenarios and coverage fixtures |
 | `coverage/` | Generated reports and badges |
-| [Blog demo](src/app/code/Application/Blog/README.md) | Example application with PHP, JavaScript, template and XML coverage |
-| [Coverage guide](docs/coverage.md) | Collector details and customization |
+| [Coverage guide](compose/docs/coverage.md) | Collector details and customization |
 
 ## FAQ
 
@@ -312,8 +374,8 @@ MageLens is source-available under the [Elastic License 2.0](LICENSE). Commercia
 
 You may not offer MageLens to third parties as a hosted or managed service that gives users access to a substantial set of its features or functionality, including a SaaS offering of MageLens. Using MageLens internally to test your own SaaS application is allowed. Preserve licensing and copyright notices and do not bypass any license-key protections. See [LICENSE](LICENSE) for the complete terms.
 
-Third-party dependencies and assets retain their own licenses, including the [badge icons](assets/badge-icons/LICENSE.md).
+Third-party dependencies and assets retain their own licenses, including the [badge icons](compose/assets/badge-icons/LICENSE.md).
 
 ## Repository navigation for AI agents
 
-See [AGENTS.md](AGENTS.md) for installation, coverage and testing instructions for coding agents using MageLens.
+See [compose/AGENTS.md](compose/AGENTS.md) for application development with MageLens and [AGENTS.md](AGENTS.md) for contributor checks and release qualification.

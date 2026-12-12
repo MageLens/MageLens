@@ -2,14 +2,17 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {projectFile} = require('./project-path.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {execFileSync, spawnSync} = require('node:child_process');
-const {kinds, inputs, platforms, resolve, repository, repositoryUrl, manifestFilename, expirationProtocol} = require('../bin/image-inputs.cjs');
+const {createHash} = require('node:crypto');
+const {packages: kinds, kinds: variants, imageRegistry, packageFor, inputs, platforms, resolve, repository, repositoryUrl, manifestFilename, expirationProtocol} = require(projectFile('bin/image-inputs.cjs'));
 const {manifest} = require('./release/images.cjs');
+const {promote, publicationStatus} = require('./release/promotion.cjs');
 const {obsoleteVersions, prune, RETIREMENT_GRACE_PERIOD_MS} = require('./release/prune-images.cjs');
 const {
     digest, root, now, oldImage, dayMs, releasesEndpoint, packagesEndpoint,
@@ -25,6 +28,74 @@ function assertDeletions(calls, ids, packages = kinds) {
     const expected = packages.flatMap(kind => ids.map(id => `${packagesEndpoint}/${kind}/versions/${id}`)).sort();
     assert.deepEqual(actual, expected);
 }
+
+test('the shared Warden and DDEV runner resolves the release before using cached images', t => {
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-adapter-runner-'));
+    t.after(() => fs.rmSync(workspace, {recursive: true, force: true}));
+    const bin = path.join(workspace, 'bin');
+    const trace = path.join(workspace, 'trace');
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, 'docker'), `#!${process.execPath}
+const args = process.argv.slice(2);
+const log = (...fields) => require('node:fs').appendFileSync(process.env.TRACE, fields.join(' ') + '\\n');
+const [command, subcommand] = args;
+const image = args.at(-1);
+if (command === 'version') console.log('linux/arm64');
+else if (command === 'run' && args.includes('inputs')) console.log('fingerprint');
+else if (command === 'run' && args.includes('-e')) {
+    log('resolve', image);
+    if (process.env.LOOKUP_FAILED) {
+        console.error('manifest lookup failed');
+        process.exit(1);
+    }
+    console.log(process.env.PUBLISHED);
+} else if (command === 'image' && subcommand === 'inspect') {
+    if (args.includes('--format')) {
+        log('verify', image);
+        console.log(process.env.IMAGE_LABEL);
+    } else {
+        log('inspect', image);
+        process.exit(image === process.env.CACHED ? 0 : 1);
+    }
+} else if (command === 'pull') log('pull', image);
+else process.exit(2);
+`, {mode: 0o755});
+    fs.writeFileSync(path.join(bin, 'build-browser-image'),
+        '#!/bin/sh\nprintf "build %s %s\\n" "$@" >> "$TRACE"\n', {mode: 0o755});
+    const publishedImage = `${imageRegistry}/runner-playwright@${digest('a')}`;
+    const localImage = 'magelens-warden-runner:fingerprint';
+    const run = (published, cached, options = {}) => {
+        fs.writeFileSync(trace, '');
+        const result = spawnSync('bash', ['-euc',
+            'fail() { printf "%s\\n" "$*" >&2; exit 1; }; source "$1"; printf "%s\\n" "$runner_image"', 'bash',
+            projectFile('docker/warden/runner-image')], {encoding: 'utf8', env: {
+            ...process.env, PATH: bin + path.delimiter + process.env.PATH, TRACE: trace, ROOT: workspace,
+            LOCAL_UID: '1000', LOCAL_GID: '1000', PLAYWRIGHT_RUNNER_IMAGE: 'tooling',
+            PUBLISHED: published, CACHED: cached, LOOKUP_FAILED: '', IMAGE_LABEL: 'fingerprint', ...options
+        }});
+        return {...result, calls: fs.readFileSync(trace, 'utf8').trim().split('\n')};
+    };
+    for (const [published, cached, image, action] of [
+        [publishedImage, localImage, publishedImage, `pull ${publishedImage}`],
+        [publishedImage, publishedImage, publishedImage, null],
+        ['', localImage, localImage, null],
+        ['', '', localImage, `build playwright ${localImage}`]
+    ]) {
+        const result = run(published, cached);
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.stdout.trim(), image);
+        assert.deepEqual(result.calls, ['resolve linux/arm64', `inspect ${image}`,
+            ...(action ? [action] : []), `verify ${image}`]);
+    }
+    const failed = run(publishedImage, localImage, {LOOKUP_FAILED: '1'});
+    assert.equal(failed.status, 1, failed.stderr);
+    assert.match(failed.stderr, /manifest lookup failed/);
+    assert.deepEqual(failed.calls, ['resolve linux/arm64']);
+    const wrongLabel = run(publishedImage, publishedImage, {IMAGE_LABEL: 'wrong'});
+    assert.equal(wrongLabel.status, 1, wrongLabel.stderr);
+    assert.match(wrongLabel.stderr, /fingerprint differs/);
+});
+
 test('retention keeps the published digest even when a newer failed candidate exists', () => {
     assert.deepEqual(obsoleteVersions([oldImage(1, digest('0')), oldImage(2, digest('a')), oldImage(3, digest('b'))], digest('a'), digest('a'), {now}), [1, 3]);
     assert.throws(() => obsoleteVersions([{id: 1, name: digest('b')}], digest('a')), /Published image missing/);
@@ -34,10 +105,10 @@ test('retention keeps the published digest even when a newer failed candidate ex
 test('image builder keeps publication restricted to the configured repository and manual workflow', t => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-publish-guard-'));
     t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
-    for (const file of ['dependencies.yaml', 'bin/common', 'bin/dependencies', 'bin/image-inputs.cjs', 'tests/release/build-images.sh']) {
+    for (const file of ['dependencies.yaml', 'bin/common', 'bin/dependencies', 'bin/image-inputs.cjs', 'tests/release/build-images.sh', 'tests/common.sh']) {
         const destination = path.join(directory, file);
         fs.mkdirSync(path.dirname(destination), {recursive: true});
-        fs.copyFileSync(path.join(root, file), destination);
+        fs.copyFileSync(file.startsWith('tests/') ? path.join(__dirname, '..', file) : path.join(root, file), destination);
     }
     const commands = path.join(directory, 'commands');
     const log = path.join(directory, 'docker-called');
@@ -105,17 +176,18 @@ test('cleanup allows only the exact historical images known to have been purged'
         assert.equal(deleteRequests(api.calls).length, 0);
     }
 });
-test('release manifest accepts only all six native images from the current commit, run and attempt', t => {
+test('release manifest accepts only both PHP variants and both runner images on each architecture from the current commit, run and attempt', t => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-release-manifest-'));
     t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
     const env = {RELEASE_SHA: 'candidate', GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '2'};
+    const images = {...published.images, 'php-8.5': {inputs: inputs(root, 'php-8.5'), digest: digest('b')}};
     for (const platform of platforms) {
         fs.mkdirSync(path.join(directory, platform.split('/')[1]));
-        for (const kind of kinds) fs.writeFileSync(path.join(directory, platform.split('/')[1], `${kind}.json`), JSON.stringify({kind, platform, ...published.images[kind], sha: 'candidate', run: '123', attempt: '2'}));
+        for (const kind of variants) fs.writeFileSync(path.join(directory, platform.split('/')[1], `${kind}.json`), JSON.stringify({kind, platform, ...images[kind], sha: 'candidate', run: '123', attempt: '2'}));
     }
-    assert.deepEqual(manifest(directory, root, env), {schema: 1, expirationProtocol, platform: 'linux/amd64', images: published.images, version: published.version,
-        platforms: Object.fromEntries(platforms.map(platform => [platform, published.images]))});
-    const arm = path.join(directory, 'arm64/php.json');
+    assert.deepEqual(manifest(directory, root, env), {schema: 1, phpVariants: true, expirationProtocol, releaseCommit: env.RELEASE_SHA, platform: 'linux/amd64', images, version: published.version,
+        platforms: Object.fromEntries(platforms.map(platform => [platform, images]))});
+    const arm = path.join(directory, 'arm64/php-8.5.json');
     const original = fs.readFileSync(arm);
     for (const [key, value] of Object.entries({platform: 'linux/amd64', inputs: '0'.repeat(64), digest: 'latest', run: 'old', attempt: 'old', sha: 'old'})) {
         fs.writeFileSync(arm, JSON.stringify({...JSON.parse(original), [key]: value}));
@@ -123,7 +195,7 @@ test('release manifest accepts only all six native images from the current commi
     }
     fs.writeFileSync(arm, original);
     for (const key of Object.keys(env)) assert.throws(() => manifest(directory, root, {...env, [key]: 'stale'}), /Wrong release/);
-    fs.rmSync(path.join(directory, 'arm64/php.json'));
+    fs.rmSync(arm);
     assert.throws(() => manifest(directory, root, env), /ENOENT/);
 });
 
@@ -140,6 +212,19 @@ test('cleanup retains both native digests from the extended manifest', () => {
         return legacy.execute(args);
     }, {now});
     assertDeletions(legacy.calls, [3]);
+});
+
+test('cleanup protects both PHP variants on both architectures in the PHP package', () => {
+    const amd64 = {...published.images, 'php-8.5': {inputs: inputs(root, 'php-8.5'), digest: digest('c')}};
+    const arm64 = {...amd64, php: {...amd64.php, digest: digest('b')}, 'php-8.5': {...amd64['php-8.5'], digest: digest('d')}};
+    const images = ['a', 'b', 'c', 'd', 'e'].map((letter, index) => oldImage(index + 1, digest(letter)));
+    const assets = {123: {...published, phpVariants: true, images: amd64, platforms: {'linux/amd64': amd64, 'linux/arm64': arm64}}};
+    const api = mockApi({assets, inventories: {php: images}});
+    prune(api.execute, {now});
+    assert.deepEqual(deleteRequests(api.calls).map(args => args.at(-1)).filter(endpoint => endpoint.includes('/php/')), [`${packagesEndpoint}/php/versions/5`]);
+    const missing = mockApi({assets, inventories: {php: images.filter(image => image.id !== 4)}});
+    assert.throws(() => prune(missing.execute, {now}), /Published image missing/);
+    assert.deepEqual(deleteRequests(missing.calls), []);
 });
 
 test('reproduction: protected release without manifest aborts cleanup before any DELETE request', () => {
@@ -183,8 +268,8 @@ test('cleanup does not require manifests for releases that predate prebuilt-imag
     assertDeletions(calls, [2, 3]);
 });
 
-test('release workflow pins cleanup to trusted github.sha in .cleanup-tools separately from release checkout', () => {
-    const workflowPath = path.join(root, '.github/workflows/release.yml');
+test('release workflow uses trusted cleanup and allows publication to proceed after a cleanup failure', () => {
+    const workflowPath = path.join(__dirname, '../.github/workflows/release.yml');
     const workflowContent = fs.readFileSync(workflowPath, 'utf8');
 
     const trustedCleanupCheckoutPattern = /uses:\s*actions\/checkout@[^\n]+\n\s+with:\n\s+persist-credentials:\s*false\n\s+ref:\s*\$\{\{\s*github\.sha\s*\}\}\n\s+path:\s*\.cleanup-tools/g;
@@ -193,8 +278,15 @@ test('release workflow pins cleanup to trusted github.sha in .cleanup-tools sepa
     const checkoutMatches = [...workflowContent.matchAll(trustedCleanupCheckoutPattern)];
     assert.equal(checkoutMatches.length, 2, 'Both pre- and post-publication cleanups must checkout github.sha to .cleanup-tools');
 
-    const runMatches = [...workflowContent.matchAll(trustedCleanupCommandPattern)];
-    assert.equal(runMatches.length, 2, 'All cleanup invocations must execute from .cleanup-tools and remove it');
+    const steps = workflowContent.split(/^ {6}- /m).slice(1);
+    const cleanupSteps = steps.filter(step => step.includes('run: node .cleanup-tools/tests/release/prune-images.cjs'));
+    assert.equal(cleanupSteps.length, 2, 'Cleanup must run before and after the release attempt');
+    for (const step of cleanupSteps) {
+        assert.match(step, /^ {8}continue-on-error: true$/m);
+        assert.equal([...step.matchAll(trustedCleanupCommandPattern)].length, 1, 'Run only the trusted cleanup script');
+    }
+    assert.deepEqual(steps.filter(step => /^ {8}continue-on-error:/m.test(step)), cleanupSteps,
+        'Only cleanup may fail without failing the release');
 
     assert.doesNotMatch(workflowContent, historicalCleanupCommandPattern);
 });
@@ -208,8 +300,9 @@ test('retrying an older release cannot invoke historical cleanup in workspace', 
 
     fs.mkdirSync(path.join(directory, '.cleanup-tools/tests/release'), {recursive: true});
     fs.mkdirSync(path.join(directory, '.cleanup-tools/bin'), {recursive: true});
-    fs.copyFileSync(path.join(root, 'tests/release/prune-images.cjs'), path.join(directory, '.cleanup-tools/tests/release/prune-images.cjs'));
-    fs.copyFileSync(path.join(root, 'tests/release/legacy-missing-images.json'), path.join(directory, '.cleanup-tools/tests/release/legacy-missing-images.json'));
+    fs.copyFileSync(path.join(__dirname, 'project-path.cjs'), path.join(directory, '.cleanup-tools/tests/project-path.cjs'));
+    fs.copyFileSync(path.join(__dirname, 'release/prune-images.cjs'), path.join(directory, '.cleanup-tools/tests/release/prune-images.cjs'));
+    fs.copyFileSync(path.join(__dirname, 'release/legacy-missing-images.json'), path.join(directory, '.cleanup-tools/tests/release/legacy-missing-images.json'));
     fs.copyFileSync(path.join(root, 'bin/image-inputs.cjs'), path.join(directory, '.cleanup-tools/bin/image-inputs.cjs'));
 
     const result = execFileSync('node', ['-e', 'require("./.cleanup-tools/tests/release/prune-images.cjs"); console.log("trusted cleanup loaded");'], {cwd: directory, encoding: 'utf8'});
@@ -324,7 +417,7 @@ test('real expiration retires an ordinary active manifest, selects source builds
         return {ok: true, status: 200, json: async () => api.asset(id)};
     };
     for (const platform of platforms) for (const runner of ['cypress', 'playwright']) {
-        const selected = await resolve(directory, {MAGELENS_IMAGE_PLATFORM: platform, MAGELENS_RUNNER: runner}, request);
+        const selected = await resolve(directory, {MAGELENS_IMAGE_PLATFORM: platform, MAGELENS_RUNNER: runner, MAGELENS_PHP_SERIES: '8.4'}, request);
         assert.ok(Object.values(selected).every(entry => entry?.image), 'Ordinary active manifest must select prebuilt images before expiration');
     }
     prune(api.execute, {now});
@@ -342,7 +435,7 @@ test('real expiration retires an ordinary active manifest, selects source builds
     assert.ok(retiredAtDeletion.length > 0);
     for (const retired of retiredAtDeletion) assert.deepEqual(retired, {...fixture.assets[101], expired: true, expiredAt: new Date(now).toISOString()});
     for (const platform of platforms) for (const runner of ['cypress', 'playwright']) {
-        assert.deepEqual(await resolve(directory, {MAGELENS_IMAGE_PLATFORM: platform, MAGELENS_RUNNER: runner}, request), {php: null, [`runner-${runner}`]: null});
+        assert.deepEqual(await resolve(directory, {MAGELENS_IMAGE_PLATFORM: platform, MAGELENS_RUNNER: runner, MAGELENS_PHP_SERIES: '8.4'}, request), {php: null, [`runner-${runner}`]: null});
     }
     const removed = deleteRequests(api.calls).map(args => args.at(-1));
     assert.ok(removed.includes(`${packagesEndpoint}/php/versions/10`));
@@ -466,11 +559,11 @@ test('all exact legacy exceptions retain available digests and never apply to th
 test('retirement stays valid after installer revisions and missing images remain mandatory for actual pins', t => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-retirement-revision-'));
     t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
-    const files = ['bin/image-inputs.cjs', 'bin/prepare-images', 'tests/release/prune-images.cjs', 'tests/release/legacy-missing-images.json'];
+    const files = ['bin/image-inputs.cjs', 'bin/prepare-images', 'tests/release/prune-images.cjs', 'tests/release/legacy-missing-images.json', 'tests/project-path.cjs'];
     for (const file of files) {
         const target = path.join(directory, file);
         fs.mkdirSync(path.dirname(target), {recursive: true});
-        fs.copyFileSync(path.join(root, file), target);
+        fs.copyFileSync(file.startsWith('tests/') ? path.join(__dirname, '..', file) : path.join(root, file), target);
     }
     const cleanupPath = path.join(directory, 'tests/release/prune-images.cjs');
     const api = mockApi(retentionFixture());
@@ -583,4 +676,193 @@ test('previously retired manifests without the new contract do not reactivate af
     prune(api.execute, {now});
     assertDeletions(api.calls, [999]);
     assert.ok(!api.calls.some(args => args.includes('POST') || args.includes('PATCH')));
+});
+
+test('retention protects old prereleases and the five most recent stable releases', () => {
+    const fixture = retentionFixture({ageDays: i => 1200 + i * 10});
+    fixture.releases[0].prerelease = true;
+    const api = mockApi({...fixture, latestTag: fixture.releases[1].tag_name});
+    prune(api.execute, {now});
+    assertDeletions(api.calls, [999]);
+    assert.ok(!api.calls.some(args => args.includes('POST')));
+});
+
+test('retention also works before the first stable release', () => {
+    const fixture = retentionFixture({count: 1, ageDays: () => 1200});
+    fixture.releases[0].prerelease = true;
+    const api = mockApi(fixture);
+    prune(api.execute, {now});
+    assertDeletions(api.calls, [999]);
+    assert.ok(!api.calls.some(args => args.at(-1).endsWith('/latest')));
+});
+
+for (const [failure, invalidate, diagnostic] of [
+    ['missing images.json', fixture => { fixture.releases[0].assets = []; }, /missing images.json/],
+    ['missing ARM64 manifest digest', fixture => {
+        delete fixture.assets[101].platforms['linux/arm64']['runner-playwright'].digest;
+    }, /Invalid linux\/arm64 runner-playwright image provenance/],
+    ['missing ARM64 registry digest', fixture => {
+        const digest = fixture.assets[101].platforms['linux/arm64']['runner-playwright'].digest;
+        fixture.inventories['runner-playwright'] = fixture.inventories['runner-playwright'].filter(image => image.name !== digest);
+    }, /Published image missing; refusing cleanup/]
+]) {
+    test(`cleanup preserves all releases and images when an older prerelease has ${failure}`, () => {
+        for (const count of [1, 2]) {
+            const fixture = retentionFixture({count});
+            for (const release of fixture.releases) release.prerelease = true;
+            invalidate(fixture);
+            const {execute, calls} = mockApi(fixture);
+            assert.throws(() => prune(execute, {now}), diagnostic);
+            assert.deepEqual(mutations(calls), []);
+        }
+    });
+}
+
+const manifestChecksum = bytes => createHash('sha256').update(bytes).digest('hex');
+
+function prereleaseFixture() {
+    const sha = 'a'.repeat(40);
+    const entries = Object.fromEntries(platforms.map((platform, index) => [platform, Object.fromEntries(
+        variants.map((kind, kindIndex) => [kind, {inputs: inputs(root, kind), digest: digest(String(index * 4 + kindIndex + 1))}])
+    )]));
+    const manifest = {
+        ...published, phpVariants: true, releaseCommit: sha, platforms: entries,
+        images: entries['linux/amd64']
+    };
+    const tag = `v${manifest.version}`;
+    const state = {
+        commit: sha, latest: 'v1.10.0', manifest,
+        release: {id: 42, tag_name: tag, draft: false, prerelease: true, assets: [{id: 17, name: manifestFilename}]}
+    };
+    const calls = [];
+    const images = new Map();
+    for (const [platform, variants] of Object.entries(entries)) {
+        const [Os, Architecture] = platform.split('/');
+        for (const [kind, {digest, inputs}] of Object.entries(variants)) {
+            images.set(`${imageRegistry}/${packageFor(kind)}@${digest}`, {
+                Digest: digest, Os, Architecture, Labels: {'org.magelens.inputs': inputs}
+            });
+        }
+    }
+    const missing = () => { throw Object.assign(new Error('Missing GitHub resource'), {stderr: 'gh: Not Found (HTTP 404)'}); };
+    const manifestBytes = () => Buffer.from(JSON.stringify(state.manifest, null, 2) + '\n');
+    const checksum = manifestChecksum(manifestBytes());
+    const get = (args, raw = false) => {
+        calls.push(args);
+        switch (args.at(-1)) {
+            case `${releasesEndpoint}/tags/${tag}`:
+                return !state.release || state.release.draft ? missing() : structuredClone(state.release);
+            case `${releasesEndpoint}?per_page=100`:
+                return [state.release ? [structuredClone(state.release)] : []];
+            case `repos/${repository}/git/ref/tags/${tag}`:
+                return state.commit ? {object: {type: 'commit', sha: state.commit}} : missing();
+            case `${releasesEndpoint}/assets/17`:
+                assert.equal(raw, true, 'Downloads must preserve the manifest bytes');
+                state.release.assets[0].download_count = (state.release.assets[0].download_count || 0) + 1;
+                return state.manifestBytes ?? manifestBytes();
+            case `${releasesEndpoint}/42`:
+                assert.deepEqual(args.slice(0, -1), ['--method', 'PATCH', '-F', 'prerelease=false', '-f', 'make_latest=true']);
+                state.release.prerelease = false;
+                state.latest = tag;
+                return structuredClone(state.release);
+            default:
+                throw new Error(`Unexpected GitHub request: ${args.join(' ')}`);
+        }
+    };
+    const probed = [];
+    const probe = reference => {
+        probed.push(reference);
+        if (!images.has(reference)) throw new Error(`Missing registry image ${reference}`);
+        return images.get(reference);
+    };
+    return {get, probe, tag, sha, state, calls, probed, images, manifestBytes, checksum};
+}
+
+test('published prereleases and stable releases prevent the publisher from overwriting the tag', () => {
+    const {get, tag, sha, state, calls} = prereleaseFixture();
+    assert.equal(publicationStatus(tag, sha, get), 'published');
+    state.release.prerelease = false;
+    assert.equal(publicationStatus(tag, sha, get), 'published');
+    assert.throws(() => publicationStatus(tag, 'b'.repeat(40), get), /different commit/);
+    state.release.draft = true;
+    assert.equal(publicationStatus(tag, sha, get), 'draft');
+    state.release = null;
+    assert.equal(publicationStatus(tag, sha, get), 'tagged');
+    state.commit = null;
+    assert.equal(publicationStatus(tag, sha, get), 'new');
+    assert.deepEqual(mutations(calls), []);
+});
+
+test('promotion uses the published manifest and updates only the release state, once', () => {
+    const {get, probe, tag, sha, state, calls, probed, images, manifestBytes, checksum} = prereleaseFixture();
+    const assetIds = state.release.assets.map(asset => asset.id);
+    assert.equal(promote(tag, checksum, get, probe), true);
+    assert.deepEqual(probed, [...images.keys()]);
+    assert.equal(state.latest, tag);
+    assert.equal(state.commit, sha);
+    assert.equal(manifestChecksum(manifestBytes()), checksum);
+    assert.deepEqual(state.release.assets.map(asset => asset.id), assetIds);
+    assert.equal(mutations(calls).length, 1);
+
+    state.latest = 'v9.0.0';
+    assert.equal(promote(tag, checksum, get, probe), false);
+    assert.deepEqual(probed, [...images.keys()]);
+    assert.equal(state.latest, 'v9.0.0');
+    assert.equal(mutations(calls).length, 1);
+});
+
+for (const [failure, arrange, message] of [
+    ['missing manifest', ({state}) => { state.release.assets = []; }, /Expected one images.json/],
+    ['moved tag', ({state}) => { state.commit = 'b'.repeat(40); }, /does not match the qualified commit/],
+    ['incomplete image set', ({state}) => { delete state.manifest.platforms['linux/arm64']; }, /Invalid image manifest platforms/],
+    ['missing arm64 digest', ({images}) => { images.delete([...images.keys()].at(-1)); }, /Missing registry image/],
+    ['wrong architecture', ({images}) => { images.get([...images.keys()].at(-1)).Architecture = 'amd64'; }, /Wrong image platform/]
+]) {
+    test(`promotion preserves Latest when verification finds this issue: ${failure}`, () => {
+        const fixture = prereleaseFixture();
+        arrange(fixture);
+        const checksum = manifestChecksum(fixture.manifestBytes());
+        assert.throws(() => promote(fixture.tag, checksum, fixture.get, fixture.probe), message);
+        assert.equal(fixture.state.latest, 'v1.10.0');
+        assert.equal(fixture.state.release.prerelease, true);
+        assert.deepEqual(mutations(fixture.calls), []);
+    });
+}
+
+test('promotion requires the recorded prerelease checksum', () => {
+    const {tag, get, probe, calls} = prereleaseFixture();
+    for (const checksum of [undefined, '', 'not-a-checksum']) {
+        assert.throws(() => promote(tag, checksum, get, probe), /checksum recorded/);
+    }
+    assert.deepEqual(calls, []);
+});
+
+test('promotion rejects a replacement ARM64 Playwright image for the same tag and commit', () => {
+    const {tag, checksum, get, probe, probed, state, images, calls} = prereleaseFixture();
+    const entry = state.manifest.platforms['linux/arm64']['runner-playwright'];
+    const ref = `${imageRegistry}/runner-playwright@${entry.digest}`;
+    entry.digest = digest('b');
+    images.set(`${imageRegistry}/runner-playwright@${entry.digest}`, {...images.get(ref), Digest: entry.digest});
+    assert.throws(() => promote(tag, checksum, get, probe), /checksum differs from the verified prerelease/);
+    assert.deepEqual(probed, []);
+    assert.deepEqual(mutations(calls), []);
+    assert.equal(state.latest, 'v1.10.0');
+});
+
+test('promotion checks the manifest bytes, including whitespace', () => {
+    const {tag, checksum, get, probe, state, calls} = prereleaseFixture();
+    state.manifestBytes = Buffer.from(JSON.stringify(state.manifest));
+    assert.throws(() => promote(tag, checksum, get, probe), /checksum differs from the verified prerelease/);
+    assert.deepEqual(mutations(calls), []);
+});
+
+test('promotion checks that the verified asset is still attached before updating Latest', () => {
+    const {tag, checksum, get, probe, state, calls} = prereleaseFixture();
+    const replaced = reference => {
+        state.release.assets[0].id = 18;
+        return probe(reference);
+    };
+    assert.throws(() => promote(tag, checksum, get, replaced), /Release manifest changed during verification/);
+    assert.deepEqual(mutations(calls), []);
+    assert.equal(state.latest, 'v1.10.0');
 });

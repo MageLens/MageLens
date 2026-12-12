@@ -1,0 +1,189 @@
+#!/usr/bin/env bash
+# Copyright (c)  MageLens
+# SPDX-License-Identifier: Elastic-2.0
+# License: see LICENSE in the repository root.
+
+MAGELENS_DEFER_LEGACY_PHP=1 source "$(dirname "$0")/common"
+source "$ROOT/bin/environment"
+container_only=0
+build_from_source=0
+demo=0
+requested_domain=''
+requested_project=''
+php_requested=0
+usage='Usage: ./install.sh [--build-from-source] [--project-name NAME] [--php 8.4|8.5] [--mageos] [--hyva] [--playwright] [--demo] [--container-only] [domain]'
+previous_platform=$MAGELENS_PLATFORM
+export MAGELENS_THEME=luma MAGELENS_RUNNER=cypress MAGELENS_PLATFORM=magento
+while (( $# )); do
+    argument=$1
+    case "$argument" in
+        --project-name)
+            [[ $# -gt 1 && -n "$2" && "$2" != -* ]] || fail '--project-name requires a name, for example: --project-name client-shop.'
+            requested_project=$2
+            shift ;;
+        --project-name=*)
+            requested_project=${argument#*=}
+            [[ -n "$requested_project" ]] || fail '--project-name requires a name, for example: --project-name client-shop.' ;;
+        --php)
+            [[ $# -gt 1 && -n "$2" && "$2" != -* ]] || fail '--php requires 8.4 or 8.5.'
+            select_php "$2"
+            php_requested=1
+            shift ;;
+        --php=*) select_php "${argument#*=}"; php_requested=1 ;;
+        --container-only) container_only=1 ;;
+        --build-from-source) build_from_source=1 ;;
+        --demo) demo=1 ;;
+        --mageos) MAGELENS_PLATFORM=mageos ;;
+        --hyva) MAGELENS_THEME=hyva ;;
+        --nocsp|-nocsp) unsupported_legacy_hyva ;;
+        --playwright) MAGELENS_RUNNER=playwright ;;
+        --help|-h)
+            printf '%s\n' "$usage"
+            printf 'Default: Magento Open Source, Luma and Cypress. --mageos selects Mage-OS; --hyva selects Hyva CSP; --playwright selects Playwright. Legacy non-CSP Hyva is no longer supported.\n'
+            printf 'PHP: new installations default to 8.5. Use --php 8.4 or --php 8.5 to select a version. Reinstallation keeps the saved PHP version unless you specify one.\n'
+            printf 'Demo: --demo installs Magefan Blog and the selected browser sample suite.\n'
+            printf 'Images: pull compatible, digest-pinned release images by default; --build-from-source builds locally. Missing compatible release images fall back to source builds.\n'
+            printf 'Project name: --project-name NAME > COMPOSE_PROJECT_NAME environment > saved .env > magelens. Saved for all commands; an existing installation cannot change projects. Domain and ports are independent.\n'
+            exit 0 ;;
+        -*) fail "$usage" ;;
+        *)
+            [[ -z "$requested_domain" ]] || fail "$usage"
+            requested_domain=$argument ;;
+    esac
+    shift
+done
+select_platform
+if [[ -f src/.application-source-ready && -f .runtime/install-profile && "$previous_platform" != "$MAGELENS_PLATFORM" ]]; then
+    fail "This installation uses $previous_platform. Repeat its platform flag when reinstalling. To use $MAGELENS_PLATFORM, install in a separate directory; changing platforms in place is not supported."
+fi
+if [[ "$MAGELENS_THEME" == hyva && "$TEMPLATE_COVERAGE_VERSION" == 1.[0-4].* && -z "${MAGELENS_TEMPLATE_COVERAGE_PACKAGE:-}" ]]; then
+    fail 'Hyva CSP requires template coverage 1.5 or newer. Update dependencies.yaml.'
+fi
+if [[ "$MAGELENS_RUNNER" == playwright ]]; then
+    [[ "$TEMPLATE_COVERAGE_VERSION" != 1.1.* && "$TEMPLATE_COVERAGE_VERSION" != 1.0.* || -n "${MAGELENS_TEMPLATE_COVERAGE_PACKAGE:-}" ]] \
+        || fail 'Playwright requires template coverage 1.2 or newer. Update TEMPLATE_COVERAGE_VERSION in dependencies.yaml.'
+fi
+source "$ROOT/bin/compose-project"
+resolve_compose_project "$requested_project"
+preflight
+verify_compose_project_checkout
+command -v git >/dev/null || fail 'Install Git, then rerun ./install.sh.'
+lock_workflow
+# A legacy profile can recover its installed PHP after the project is validated.
+if [[ -f .runtime/install-profile && -z "${saved_php:-}" ]] && (( ! php_requested )); then
+    select_php "$(legacy_php_series)"
+fi
+if [[ ! -f .env ]]; then
+    printf 'APPLICATION_PORT=80\nAPPLICATION_HTTPS_PORT=443\nRUNNER_VIEW_PORT=6080\n' > .env
+fi
+save_compose_project
+rm -f .runtime/installed
+printf '%s %s %s %s\n' "$MAGELENS_THEME" "$MAGELENS_RUNNER" "$MAGELENS_PLATFORM" "$MAGELENS_PHP_SERIES" > .runtime/install-profile
+# Retire the old Playwright overlay that disabled the live viewer.
+rm -f .runtime/compose.runner.yaml
+mkdir -p .runtime/template-package
+# Always include this directory in the Docker context; tarballs are optional.
+touch .runtime/template-package/.keep
+export TEMPLATE_COVERAGE_PACKAGE=''
+if [[ -n "${MAGELENS_TEMPLATE_COVERAGE_PACKAGE:-}" ]]; then
+    cp "$MAGELENS_TEMPLATE_COVERAGE_PACKAGE" .runtime/template-coverage.tgz
+    TEMPLATE_COVERAGE_PACKAGE=.runtime/template-coverage.tgz
+    cp .runtime/template-coverage.tgz .runtime/template-package/template-coverage.tgz
+else
+    rm -f .runtime/template-coverage.tgz .runtime/template-package/template-coverage.tgz
+fi
+source "$ROOT/bin/application-domain"
+configure_application_domain .env "$requested_domain"
+UPSTREAM="refs/tags/$MARKSHUST_DOCKER_MAGENTO_VERSION"
+say "Acquiring Mark Shust Docker Magento $MARKSHUST_DOCKER_MAGENTO_VERSION from dependencies.yaml"
+if [[ ! -d .runtime/docker-magento/.git ]]; then
+    git init -q .runtime/docker-magento
+    git -C .runtime/docker-magento remote add origin https://github.com/markshust/docker-magento.git
+fi
+download_with_retry git -C .runtime/docker-magento fetch --depth 1 origin "$UPSTREAM"
+git -C .runtime/docker-magento checkout --detach FETCH_HEAD
+mkdir -p .runtime/pcov .runtime/magento coverage node_modules src
+say 'Exposing pinned Docker Magento bin tools and supporting files'
+"$ROOT/bin/expose-tools"
+source "$ROOT/bin/sync-runner-dependencies"
+download_with_retry dc pull app db redis opensearch
+"$ROOT/bin/prepare-images" "$bootstrap_image" "$build_from_source"
+# Refresh an old volume from the bundled lock, or install custom dependencies once.
+dc run --rm --no-deps --user root runner chown -R "$LOCAL_UID:$LOCAL_GID" /workspace/node_modules
+dc run --rm --no-deps runner node /opt/magelens/sync-node-modules.cjs
+say "Preparing Composer for $MAGELENS_PLATFORM_NAME $MAGELENS_PLATFORM_VERSION"
+start_php_for_setup
+if [[ "$MAGELENS_PLATFORM" == magento ]]; then
+    "$ROOT/bin/setup-composer-auth"
+fi
+if [[ ! -f src/.magelens-imported && ( ! -f src/composer.json || -f src/.application-source-ready ) ]]; then
+    say "Installing $MAGELENS_PLATFORM_NAME Composer packages (core code stays in vendor/)"
+    "$ROOT/bin/clinotty" bash /application/docker/php/download-magento.sh
+fi
+dc stop -t 60 app phpfpm
+say "Preparing local $MAGELENS_PLATFORM_NAME source in src/ (preserving an existing installation)"
+dc run --rm --no-deps workspace
+mkdir -p src/app/code
+if (( demo )); then
+    say 'Installing Magefan Blog and sample tests'
+    source "$ROOT/bin/install-demo"
+    install_demo
+fi
+if [[ "$MAGELENS_THEME" == hyva ]]; then
+    say "Installing Hyva $HYVA_VERSION"
+    if ! dc run --rm --no-deps phpfpm php /application/docker/php/install-hyva.php --check; then
+        dc run --rm --no-deps phpfpm php /application/docker/php/install-hyva.php
+        dc run --rm --no-deps phpfpm composer update 'hyva-themes/*' --with-dependencies --prefer-dist --no-interaction --no-progress
+    fi
+fi
+dc run --rm --no-deps runner node bin/prepare.cjs --plain
+if (( demo )); then resolve_demo_dependencies; fi
+say 'Starting the application database and search services'
+start_dependencies
+say "Installing/configuring $MAGELENS_PLATFORM_NAME and discovered custom modules"
+dc run --rm --no-deps --user root phpfpm bash /application/docker/php/install-magento.sh
+if (( demo )) && [[ ! -f .runtime/demo-enabled ]]; then
+    dc run --rm --no-deps phpfpm php bin/magento config:set mfblog/general/enabled 1
+    dc run --rm --no-deps phpfpm php bin/magento cache:clean config full_page
+    touch .runtime/demo-enabled
+fi
+dc run --rm --no-deps phpfpm php /application/docker/php/theme-scope.php > .runtime/active-themes.json
+runner_exec node bin/prepare.cjs --runtime-only --theme-roots .runtime/active-themes.json
+if (( container_only )); then
+    say 'Creating a container-only HTTPS certificate (host configuration is unchanged)'
+    dc run --rm --no-deps --user root --entrypoint sh app -c '
+        openssl req -x509 -newkey rsa:2048 -nodes -days 7 \
+            -subj "/CN=$1" -addext "subjectAltName=DNS:$1" \
+            -keyout /etc/nginx/certs/nginx.key -out /etc/nginx/certs/nginx.crt \
+        && chown app:app /etc/nginx/certs/nginx.key /etc/nginx/certs/nginx.crt
+    ' sh "$APPLICATION_DOMAIN"
+fi
+dc up -d --force-recreate phpfpm app
+if (( ! container_only )); then
+    say "Configuring $APPLICATION_DOMAIN and its local SSL certificate"
+    "$ROOT/bin/setup-domain" "$APPLICATION_DOMAIN"
+fi
+start_dependencies
+php_exec bash /application/docker/php/refresh-assets.sh
+if [[ "$MAGELENS_RUNNER" == cypress ]]; then
+    runner_exec cypress verify
+else
+    runner_exec node -e "require('@magelens/magento-template-coverage/playwright')"
+fi
+runner_exec timeout --signal=TERM --kill-after=10s 120s node /opt/magelens/browser-smoke.cjs
+web_exec sh -c 'curl --fail --silent --show-error --insecure --retry 30 --retry-connrefused \
+    --retry-delay 2 --max-time 5 --output /dev/null "https://localhost:$APPLICATION_HTTPS_PORT/"'
+printf '6\n' > .runtime/installed
+say "MageLens is ready. Open $(php_exec bash /application/docker/php/base-url.sh --print)"
+say "Watch tests at $(php_exec bash /application/docker/php/base-url.sh --print-viewer)"
+printf 'Installed %s %s, %s with %s.\n' "$MAGELENS_PLATFORM_NAME" "$MAGELENS_PLATFORM_VERSION" "$MAGELENS_THEME" "$MAGELENS_RUNNER"
+spec_status=0
+runner_exec node bin/project.cjs "$MAGELENS_RUNNER" || spec_status=$?
+case "$spec_status" in
+    0) if (( demo )); then
+           printf 'Prepare sample data using the demo instructions in docs/coverage.md.\n'
+       fi
+       printf 'Run ./bin/run-coverage (no host Node required).\n' ;;
+    3) ;; # The discovery command already printed the empty-suite message.
+    *) exit "$spec_status" ;;
+esac

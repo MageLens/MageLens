@@ -7,7 +7,7 @@
 
 // Run in a disposable container with writable /coverage and /pcov-state.
 declare(strict_types=1);
-require dirname(__DIR__) . '/docker/php/collection.php';
+require (require __DIR__ . '/project-root.php') . '/docker/php/collection.php';
 function check(bool $condition, string $message): void
 {
     if (!$condition) throw new RuntimeException($message);
@@ -55,4 +55,11 @@ $failure = coverageCollectionFailureSummary(['/coverage/known.error', '/coverage
 check(str_contains($failure, '2 failed request records') && str_contains($failure, 'Cached Admin structure'), 'Known collection failures must be diagnosable');
 check(str_contains($failure, 'Other collector failures: 1'), 'Unknown failures must remain visible');
 check(!str_contains($failure, 'private-password') && !str_contains($failure, 'customer@example.test') && !str_contains($failure, '/private/shop'), 'Raw collector failures must not leak private data');
+// XML failures that finish() raises are diagnosable in the PHP report's summary of .xml-error records.
+file_put_contents('/coverage/layout.xml-error', 'Layout evidence exceeded 32768 distinct events in one request');
+file_put_contents('/coverage/family.xml-error', 'Cannot attribute native XML family effect; Configuration changed during collection');
+$failure = coverageCollectionFailureSummary(['/coverage/layout.xml-error', '/coverage/family.xml-error']);
+check(str_contains($failure, '2 failed request records') && str_contains($failure, 'Layout evidence exceeded 32768')
+    && str_contains($failure, 'Cannot attribute native XML family effect') && !str_contains($failure, 'Other collector failures'),
+    'XML collection failures must be diagnosable');
 echo "PASS: reporting waits for active requests; closing is idempotent; new runs use fresh tokens.\n";

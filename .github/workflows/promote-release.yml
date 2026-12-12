@@ -1,0 +1,51 @@
+# Copyright (c)  MageLens
+# SPDX-License-Identifier: Elastic-2.0
+# License: see LICENSE in the repository root.
+
+name: Promote release to stable
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing prerelease tag (vX.Y.Z)'
+        required: true
+        type: string
+      manifest-sha256:
+        description: 'SHA-256 checksum of images.json recorded during prerelease verification'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    if: github.ref == 'refs/heads/main' && github.repository == 'MageLens/MageLens'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ inputs.tag }}
+      MANIFEST_SHA256: ${{ inputs.manifest-sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install registry inspection tool
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y skopeo
+      - name: Verify the prerelease and mark it stable and Latest
+        run: node tests/release/promotion.cjs promote "$RELEASE_TAG" "$MANIFEST_SHA256"

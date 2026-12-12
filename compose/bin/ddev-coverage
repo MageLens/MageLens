@@ -1,0 +1,320 @@
+#!/usr/bin/env bash
+# Copyright (c)  MageLens
+# SPDX-License-Identifier: Elastic-2.0
+# License: see LICENSE in the repository root.
+
+source "$(dirname "$0")/common"
+source "$ROOT/bin/coverage-cleanup"
+source "$ROOT/bin/host-process"
+usage='Usage: bin/ddev-coverage /absolute/ddev/project [--include-machine-report | --restore]'
+[[ ${1:-} != --help ]] || { echo "$usage"; exit 0; }
+[[ $# -ge 1 && $# -le 2 && $1 == /* ]] || fail "$usage"
+case ${2:-} in ''|--include-machine-report|--restore) ;; *) fail "$usage" ;; esac
+export MAGELENS_DDEV_PROJECT
+MAGELENS_DDEV_PROJECT=$(cd -P -- "$1" && pwd)
+shift
+source "$ROOT/docker/ddev/adapter.sh"
+preflight
+command -v ddev >/dev/null || fail 'Install DDEV and start the selected project first.'
+[[ ! -e .runtime/installed && ! -e .runtime/install-profile ]] || fail 'Use a separate MageLens checkout for DDEV coverage.'
+session=$ROOT/.runtime/ddev-session
+lease=$MAGELENS_DDEV_PROJECT/.magelens-coverage.lock
+workflow_lock=$ROOT/.runtime/workflow.lock
+ddev_files=(docker-compose.magelens.yaml config.magelens.local.yaml web-build/Dockerfile.magelens web-build/magelens)
+unset MAGELENS_STORE_ADAPTER
+
+remove_ddev_files() {
+    local file
+    for file in "${ddev_files[@]}"; do rm -rf "${MAGELENS_DDEV_PROJECT:?}/.ddev/$file" || return 1; done
+}
+# Directories Docker would create in the store as mount points for the session's static assets.
+asset_roots=(pub/static var/view_preprocessed)
+web_image_id() {
+    local image
+    image=$(docker inspect --format '{{.Image}}' "ddev-$1-web") || return 1
+    [[ "$image" =~ ^sha256:[a-f0-9]{64}$ ]] || return 1
+    docker image inspect --format '{{.Id}}' "$image"
+}
+require_no_mutagen() {
+    local sessions volumes
+    # A paused session or a detached volume may outlive the project's performance setting.
+    volumes=$(docker volume ls -q --filter "name=${name}_project_mutagen") || return 1
+    sessions=$(ddev debug mutagen sync list) || return 1
+    if grep -Fxq "${name}_project_mutagen" <<< "$volumes" || grep -Fq "URL: docker://ddev-$name-web/" <<< "$sessions"; then
+        fail 'DDEV coverage requires a project without a Mutagen sync session or volume. Use a separate bind-mounted store.'
+    fi
+}
+owns_workflow() {
+    [[ -L "$workflow_lock" && "$workflow_lock" -ef "$session/workflow.lock" ]]
+}
+owns_lease() {
+    [[ -L "$lease" && "$lease" -ef "$session/.magelens-coverage.lock" ]]
+}
+release_image_pin() {
+    [[ -s "$session/web.pin" ]] || return 0
+    local pin id original
+    pin=$(cat "$session/web.pin") && original=$(cat "$session/web.image") || return 1
+    [[ "$pin" =~ ^magelens-ddev-original:[a-f0-9]{64}-[0-9]+-[0-9]+$ ]] || return 1
+    id=$(docker image ls --no-trunc --quiet --filter "reference=$pin") || return 1
+    [[ -n "$id" ]] || return 0
+    [[ "$id" == "$original" ]] && docker image rm "$pin" >/dev/null
+}
+release_session() {
+    release_image_pin || return 1
+    if owns_lease; then rm -- "$lease" || return 1; fi
+    if owns_workflow; then rm -- "$workflow_lock" || return 1; fi
+    rm -rf -- "$session"
+}
+remove_coverage_services() {
+    local name=$1 ids id directory
+    # Stop while the MageLens services are still configured, so DDEV removes the runner too.
+    ddev_project stop >&2 || return 1
+    if [[ -e "$session/application" ]]; then rm -f .runtime/runner-suite || return 1; fi
+    remove_ddev_files || return 1
+    ids=$(docker ps -aq --filter "label=com.ddev.site-name=$name" --filter "label=org.magelens.workspace=$ROOT") || return 1
+    if [[ -n "$ids" ]]; then
+        while IFS= read -r id; do docker rm -f "$id" >/dev/null || return 1; done <<< "$ids"
+    fi
+    if [[ -f "$session/created-directories" ]]; then
+        while IFS= read -r directory; do
+            rmdir "$MAGELENS_DDEV_PROJECT/$directory" 2>/dev/null || [[ ! -e "$MAGELENS_DDEV_PROJECT/$directory" ]] || return 1
+        done < "$session/created-directories"
+    fi
+}
+clear_restore_override() {
+    local slot backup
+    [[ -f "$session/restore-paths" ]] || return 0
+    { IFS= read -r -d '' slot && IFS= read -r -d '' backup; } < "$session/restore-paths" || return 1
+    if [[ -L "$slot" && "$slot" -ef "$session/pinned-web.yaml" ]]; then rm -- "$slot" || return 1; fi
+    if [[ -n "$backup" && ( -e "$backup" || -L "$backup" ) ]]; then
+        [[ ! -e "$slot" && ! -L "$slot" ]] || return 1
+        mv -n -- "$backup" "$slot" || return 1
+        [[ ! -e "$backup" && ! -L "$backup" ]] || return 1
+    fi
+    rm -- "$session/restore-paths"
+}
+prepare_restore_override() (
+    local original=$1 ref=$1 config=$MAGELENS_DDEV_PROJECT/.ddev slot backup='' last
+    local LC_ALL=C
+    shopt -s nullglob
+    set -- "$config"/docker-compose.*.y*ml
+    last=${!#}
+    case "$last" in "$config"/docker-compose.override.y*ml) last=$config/docker-compose.override.z ;; esac
+    set -- "$config"/docker-compose.override.y*ml
+    case $# in
+        0) slot=$config/docker-compose.override.yaml ;;
+        1)
+            # DDEV moves a single override last. Keep the project's override
+            # after all its other files and reserve the last slot for the pin.
+            slot=$1
+            backup=$last.magelens-original.yaml
+            [[ -f "$slot" && ! -e "$backup" && ! -L "$backup" ]] || return 1 ;;
+        *) slot=$last.magelens-restore.yaml ;;
+    esac
+    if [[ -s "$session/web.ref" ]]; then
+        ref=$(cat "$session/web.ref") || return 1
+        if [[ $(docker image inspect --format '{{.Id}}' "$ref" 2>/dev/null) != "$original" ]]; then
+            docker image tag "$original" "$ref" || return 1
+        fi
+    fi
+    printf "services:\n  web:\n    image: '%s'\n    build: !reset null\n    pull_policy: never\n" "$ref" > "$session/pinned-web.yaml" || return 1
+    printf '%s\0%s\0' "$slot" "$backup" > "$session/restore-paths.next" &&
+        mv -- "$session/restore-paths.next" "$session/restore-paths" || return 1
+    if [[ -n "$backup" ]]; then
+        mv -n -- "$slot" "$backup" && [[ -e "$backup" || -L "$backup" ]] || return 1
+    fi
+    [[ ! -e "$slot" && ! -L "$slot" ]] || return 1
+    ln -s "$session/pinned-web.yaml" "$slot"
+)
+verify_restore_override() {
+    local original=$1 ref=$1
+    if [[ -s "$session/web.ref" ]]; then ref=$(cat "$session/web.ref") || return 1; fi
+    ddev_project utility compose-config >/dev/null &&
+        docker compose -f "$MAGELENS_DDEV_PROJECT/.ddev/.ddev-docker-compose-full.yaml" config --format json |
+        docker run --rm -i --entrypoint node "$PLAYWRIGHT_RUNNER_IMAGE" -e '
+            const web = JSON.parse(require("node:fs").readFileSync(0, "utf8")).services?.web;
+            if (!web || web.image !== process.argv[1] || web.build != null || web.pull_policy !== "never") process.exit(1);
+        ' "$ref" &&
+        [[ $(docker image inspect --format '{{.Id}}' "$ref") == "$original" ]] || {
+            echo 'DDEV did not render the original web image with its build disabled.' >&2
+            return 1
+        }
+}
+start_original_web() {
+    local name=$1 original=$2
+    verify_restore_override "$original" || return 1
+    if [[ ! -f "$session/overlay-removed" ]]; then
+        remove_coverage_services "$name" && touch "$session/overlay-removed" || return 1
+        verify_restore_override "$original" || return 1
+    fi
+    ddev_project start -y >&2
+}
+restore_project() {
+    local name original restored url
+    name=$(cat "$session/name") && original=$(cat "$session/web.image") && url=$(cat "$session/url") || return 1
+    [[ "$original" =~ ^sha256:[a-f0-9]{64}$ ]] || return 1
+    clear_restore_override || return 1
+    # Older interrupted sessions may still have the restore file in the coverage slot.
+    if [[ -f "$session/overlay-removed" ]]; then rm -f -- "$MAGELENS_DDEV_PROJECT/.ddev/docker-compose.magelens.yaml" || return 1; fi
+    if [[ -e "$session/application" && ! -e "$session/coverage-cleaned" &&
+          ( -f coverage/.active-run || -f .runtime/hooks-active ) ]]; then
+        # Only pending collection or fixture cleanup needs the instrumented web image.
+        if [[ ${1:-} == --stop-suite ]]; then ddev_project start -y >&2 || return 1; fi
+        stop_coverage_suite "$@" && stop_coverage_collection && cleanup_hooks || return 1
+        touch "$session/coverage-cleaned" || return 1
+    fi
+    local status=0
+    prepare_restore_override "$original" && start_original_web "$name" "$original" || status=1
+    clear_restore_override || return 1
+    # Refresh the rendered configuration used by subsequent native DDEV commands.
+    ddev_project utility compose-config >/dev/null || return 1
+    (( status == 0 )) || return 1
+    restored=$(web_image_id "$name") || { echo 'Could not inspect the restored DDEV web image.' >&2; return 1; }
+    [[ "$restored" == "$original" ]] || { echo 'DDEV did not restore the original web image.' >&2; return 1; }
+    php_exec bash -s -- "$url" DDEV 60 < "$ROOT/docker/php/storefront-ready.sh"
+}
+restore() {
+    if [[ -e "$session/attaching" ]]; then
+        owns_workflow || { echo 'The DDEV session does not own the workspace lock.' >&2; return 1; }
+        owns_lease || { echo 'The DDEV session does not own the project lock.' >&2; return 1; }
+        restore_project "$@" || return 1
+        rm -- "$session/attaching" || return 1
+    fi
+    release_session
+}
+# Lock a stable inode before looking up the session. This spans creation, all
+# DDEV commands, teardown and release, even when the session directory is removed.
+mkdir -p .runtime
+exec 9< .runtime
+if command -v flock >/dev/null; then
+    flock -n 9 || fail 'Another process is using or restoring this MageLens workspace.'
+else
+    # macOS supplies Perl flock, which locks the same inherited open file description.
+    command -v perl >/dev/null || fail 'DDEV coverage requires flock or Perl.'
+    perl -MFcntl=:flock -e 'open my $d, "<&=9" or die $!; flock($d, LOCK_EX | LOCK_NB) or exit 1' ||
+        fail 'Another process is using or restoring this MageLens workspace.'
+fi
+if [[ ${1:-} == --restore ]]; then
+    [[ -d "$session" && ! -L "$session" ]] || fail 'No matching session in this workspace.'
+    if [[ -s "$session/project" ]]; then
+        [[ $(cat "$session/project") -ef "$MAGELENS_DDEV_PROJECT" ]] || fail 'No matching session in this workspace.'
+    fi
+    if [[ ! -s "$session/project" || ! -d "$session/workflow.lock" ]]; then
+        # Both records precede discovery and every project change. Once those
+        # changes may have started, incomplete ownership is unsafe to reclaim.
+        [[ ! -e "$session/name" && ! -e "$session/attaching" && ! -e "$session/application" ]] ||
+            fail 'The session has project state but incomplete ownership records. The session was retained.'
+    fi
+    if recorded_process_active "$session/pid" || recorded_process_active "$session/coverage.pid"; then
+        fail 'Coverage is still running.'
+    fi
+    if [[ -s "$session/pid" ]] && read -r legacy_pid legacy_start < "$session/pid" && [[ -z "$legacy_start" ]]; then
+        # Older launchers did not publish the child's identity.
+        if legacy_coverage_active; then fail 'Coverage is still running.'; fi
+    fi
+    restore --stop-suite || fail 'Restore failed. The session was retained.'
+    exit
+fi
+mkdir "$session" || fail 'Another session exists. After interruption use --restore.'
+trap release_session EXIT
+launcher_start=$(process_identity "$$")
+printf '%s %s\n' "$$" "$launcher_start" > "$session/pid"
+printf '%s\n' "$MAGELENS_DDEV_PROJECT" > "$session/project"
+mkdir "$session/workflow.lock" "$session/.magelens-coverage.lock"
+printf '%s\n' "$ROOT" > "$session/.magelens-coverage.lock/workspace"
+# Give ln the parent directory so the link creation fails atomically on any existing entry.
+ln -s "$session/workflow.lock" "$ROOT/.runtime/" || fail 'Another install or coverage workflow owns this workspace.'
+name=$(php_exec printenv DDEV_PROJECT) || fail 'Start the selected DDEV project first.'
+[[ $(php_exec printenv DDEV_MUTAGEN_ENABLED) == false ]] || fail 'DDEV coverage requires a bind-mounted store with Mutagen disabled.'
+require_no_mutagen
+ln -s "$session/.magelens-coverage.lock" "$MAGELENS_DDEV_PROJECT/" || fail 'Another session owns the selected project.'
+for file in "${ddev_files[@]}"; do
+    [[ ! -e "$MAGELENS_DDEV_PROJECT/.ddev/$file" && ! -L "$MAGELENS_DDEV_PROJECT/.ddev/$file" ]] || fail "The project already has .ddev/$file. After an interrupted run use --restore."
+done
+php_version=$(php_exec printenv DDEV_PHP_VERSION)
+primary_url=$(php_exec printenv DDEV_PRIMARY_URL)
+source_dir=$MAGELENS_DDEV_PROJECT
+[[ -f "$source_dir/app/etc/env.php" ]] || fail 'Select the root of an installed Magento store.'
+case "$ROOT/" in "$source_dir/"*) fail 'Keep the MageLens workspace outside the Magento source.' ;; esac
+runner_ids=$(docker ps -aq --filter "name=^ddev-$name-runner\$")
+[[ -z "$runner_ids" ]] || fail 'The selected project already owns a runner service.'
+[[ $(php_exec id -u) == "$LOCAL_UID" ]] || fail 'Run as the same numeric user as DDEV PHP so coverage files are writable.'
+host=${primary_url#https://}
+host=${host%%[:/]*}
+url=$(php_exec -e "MAGELENS_STORE_DOMAIN=$host" php < "$ROOT/docker/php/store-preflight.php")
+original_image=$(web_image_id "$name") && [[ "$original_image" =~ ^sha256:[a-f0-9]{64}$ ]] || fail 'Could not inspect the original DDEV web image.'
+printf '%s\n' "$name" > "$session/name"
+printf '%s\n' "$url" > "$session/url"
+printf '%s\n' "$original_image" > "$session/web.image"
+docker inspect --format '{{.Config.Image}}' "ddev-$name-web" > "$session/web.ref"
+[[ -s "$session/web.ref" ]] || fail 'Could not inspect the original DDEV web image reference.'
+finish() {
+    local status=$?
+    trap - EXIT
+    trap '' INT TERM
+    restore || { echo 'Restore incomplete. Run bin/ddev-coverage with the same project and --restore.' >&2; exit 1; }
+    exit "$status"
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+for directory in "${asset_roots[@]}"; do
+    [[ -d "$source_dir/$directory" ]] || printf '%s\n' "$directory" >> "$session/created-directories"
+done
+[[ ! -L .nyc_output ]] || fail 'The DDEV JavaScript coverage directory .nyc_output must not be a symlink.'
+mkdir -p .runtime/pcov coverage .nyc_output
+for directory in "${asset_roots[@]}"; do mkdir -p "$session/assets/$directory"; done
+# Magento keeps its static deployment version and web server controls beside
+# generated assets. Preserve those inputs while regenerating the assets locally.
+for control in deployed_version.txt .htaccess; do
+    if [[ -f "$source_dir/pub/static/$control" ]]; then
+        cp "$source_dir/pub/static/$control" "$session/assets/pub/static/$control"
+    fi
+done
+source "$ROOT/docker/warden/runner-image"
+write_overlay() {
+    runner_node docker/ddev/overlay.cjs "$ROOT" "$source_dir" "$runner_image" "$url" "$LOCAL_UID" "$LOCAL_GID" "$name" "$php_version" "$1" \
+        > "$session/next.json"
+    mv "$session/next.json" "$MAGELENS_DDEV_PROJECT/.ddev/docker-compose.magelens.yaml"
+}
+require_no_mutagen
+# Keep the original reachable when DDEV removes dangling project images.
+pin="magelens-ddev-original:${original_image#sha256:}-$$-$RANDOM"
+printf '%s\n' "$pin" > "$session/web.pin"
+docker image tag "$original_image" "$pin"
+touch "$session/attaching"
+printf '%s\n' '# Written by MageLens for one coverage run; removed afterwards.' 'performance_mode: none' \
+    > "$MAGELENS_DDEV_PROJECT/.ddev/config.magelens.local.yaml"
+write_overlay runner
+ddev_project restart -y >&2
+require_no_mutagen
+runner_exec node bin/prepare.cjs --plain
+context=$MAGELENS_DDEV_PROJECT/.ddev/web-build
+mkdir "$context/magelens"
+cp docker/php/{composer.json,composer.lock,coverage.ini,collect.php,php-layout-compatibility.php,collection.php} "$context/magelens/"
+{
+    for key in PCOV_VERSION OPENTELEMETRY_VERSION OPENTELEMETRY_SHA256 MAGERUN_VERSION MAGERUN_SHA256; do
+        printf 'ARG %s=%s\n' "$key" "${!key}"
+    done
+    cat docker/ddev/Dockerfile
+} > "$context/Dockerfile.magelens"
+write_overlay prepared
+require_no_mutagen
+ddev_project restart -y >&2
+require_no_mutagen
+[[ $(php_exec php -r 'echo phpversion("pcov");') == "$PCOV_VERSION" ]] || fail 'The DDEV web image does not load the MageLens PCOV build.'
+touch "$session/application"
+export MAGELENS_STORE_ADAPTER=ddev MAGELENS_STORE_SOURCE="$source_dir"
+# The child inherits the lock until its identity is published, even if the
+# launcher is killed between spawning the child and starting coverage.
+export -f process_identity
+bash -c '
+    set -euo pipefail
+    session=$1
+    shift
+    started=$(process_identity "$$")
+    printf "%s %s\n" "$$" "$started" > "$session/coverage.pid.next"
+    mv -- "$session/coverage.pid.next" "$session/coverage.pid"
+    exec 9<&-
+    exec "$@"
+' bash "$session" "$ROOT/bin/run-coverage" "$@"

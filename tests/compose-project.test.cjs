@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {projectFile} = require('./project-path.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -12,10 +13,10 @@ const {spawnSync} = require('node:child_process');
 function workspace(t, content = '') {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-project-'));
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
-    for (const file of ['install.sh', 'dependencies.yaml', 'bin/install', 'bin/common', 'bin/dependencies',
-        'bin/compose-project', 'bin/application-domain', 'bin/application-compose', 'bin/expose-tools', 'bin/runner', 'bin/run-coverage']) {
+    for (const file of ['install.sh', 'dependencies.yaml', 'bin/environment', 'bin/install', 'bin/common', 'bin/dependencies',
+        'bin/compose-project', 'bin/application-domain', 'bin/application-compose', 'bin/expose-tools', 'bin/runner', 'bin/run-coverage', 'bin/coverage-cleanup']) {
         fs.mkdirSync(path.dirname(path.join(root, file)), {recursive: true});
-        fs.copyFileSync(path.resolve(__dirname, '..', file), path.join(root, file));
+        fs.copyFileSync(projectFile(file), path.join(root, file));
     }
     fs.mkdirSync(path.join(root, '.runtime'));
     fs.mkdirSync(path.join(root, 'commands'));
@@ -87,6 +88,19 @@ test('legacy installations with an unnamed .env retain their Compose directory n
     assert.equal(f.install().status, 29);
     assert.equal(f.read('.runtime/compose-project-name'), expected + '\n');
     assert.match(f.read('.env'), new RegExp(`^COMPOSE_PROJECT_NAME=${expected}$`, 'm'));
+});
+
+test('reinstall records the installed PHP series of a legacy profile unless PHP is selected explicitly', t => {
+    for (const [installArgs, expected] of [[[], '8.5'], [['--php', '8.4'], '8.4']]) {
+        const f = workspace(t, 'COMPOSE_PROJECT_NAME=client-shop\n');
+        f.write('.runtime/installed', '6\n');
+        f.write('.runtime/install-profile', 'luma cypress magento\n');
+        f.write('.runtime/compose-project-name', 'client-shop\n');
+        f.write('.runtime/php-base.Dockerfile', 'FROM php:8.5.13-fpm-bookworm AS base\n');
+        const result = f.install(installArgs);
+        assert.equal(result.status, 29, result.stderr);
+        assert.equal(f.read('.runtime/install-profile'), `luma cypress magento ${expected}\n`);
+    }
 });
 
 test('literal quoted dotenv names, comments, CRLF and duplicate keys are normalized without executing code', t => {

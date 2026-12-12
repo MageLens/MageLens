@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {projectFile} = require('./project-path.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {writeAttribution} = require('../bin/report-attribution.cjs');
+const {writeAttribution} = require(projectFile('bin/report-attribution.cjs'));
 
 const [first, retry, other] = ['a'.repeat(32), 'b'.repeat(32), 'c'.repeat(32)];
 const spec = 'src/app/code/Acme/Shop/Test/Playwright/cart.spec.js';
@@ -147,6 +148,18 @@ test('a template record of an unknown attempt blocks the run', t => {
 test('a template record whose attempt ID belongs to another test blocks the run', t => {
     workspace(t, data => { data['coverage/raw/templates/1.mtc'].attempt = first; });
     assert.throws(() => writeAttribution(), /another test's attempt/);
+});
+
+test('wrapped Playwright template records use their attempt and title path when the wrapper is reported as the spec', t => {
+    workspace(t, data => {
+        Object.assign(data['coverage/raw/templates/1.mtc'], {
+            spec: path.resolve('playwright/failure-snapshot-hooks.cjs'), test: [spec, 'cart', 'adds'], attempt: retry
+        });
+    });
+    const summary = writeAttribution();
+    assert.deepEqual([summary.collectors.templates.unattributedRecords, summary.collectors.templates.ambiguousRecords], [1, 0]);
+    assert.deepEqual(JSON.parse(fs.readFileSync('coverage/attribution/templates.json', 'utf8')).files['app/code/Acme/Shop/view/frontend/templates/cart.phtml'],
+        {'binding:1': {1: 2, unattributed: 1}});
 });
 
 test('Playwright template records match attempts when the testDir is not the project root', t => {

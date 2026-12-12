@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Private Entrepreneur Vitalii Boiko
+// Copyright (c)  MageLens
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
@@ -13,13 +13,14 @@ for (const failure of ['', 'isolation', 'magento/hyva/cypress', 'mageos/hyva/pla
     test(`E2E matrix exercises every platform/theme/runner${failure ? ` and rejects failure in ${failure}` : ''}`, t => {
         const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-matrix-test-'));
         t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
-        fs.mkdirSync(path.join(directory, 'tests'));
+        fs.mkdirSync(path.join(directory, 'tests/ci'), {recursive: true});
+        fs.copyFileSync(path.join(__dirname, 'ci/cases.cjs'), path.join(directory, 'tests/ci/cases.cjs'));
         fs.copyFileSync(path.join(__dirname, 'e2e-matrix.sh'), path.join(directory, 'tests/e2e-matrix.sh'));
         fs.writeFileSync(path.join(directory, 'tests/project-isolation.sh'), 'touch isolation-ran\n[[ "$TEST_FAILURE" != isolation ]]\n');
         fs.writeFileSync(path.join(directory, 'tests/e2e-isolated.sh'), `#!/usr/bin/env bash
 set -euo pipefail
 combination="$MAGELENS_E2E_PLATFORM/$MAGELENS_E2E_THEME/$MAGELENS_E2E_RUNNER"
-printf '%s\\n' "$combination" >> calls
+printf '%s %s\\n' "$combination" "$MAGELENS_E2E_PHP" >> calls
 [[ "$combination" != "$TEST_FAILURE" ]] || exit 1
 printf '/reports/%s\\n' "$combination" > "$MAGELENS_E2E_RESULT_FILE"
 `);
@@ -33,7 +34,9 @@ require('node:fs').writeFileSync(process.env.MAGELENS_MATRIX_REPORT, JSON.string
         assert.ok(fs.existsSync(path.join(directory, 'isolation-ran')));
         const expected = ['magento', 'mageos'].flatMap(platform => ['luma', 'hyva'].flatMap(theme =>
             ['cypress', 'playwright'].map(runner => `${platform}/${theme}/${runner}`)));
-        assert.deepEqual(fs.readFileSync(path.join(directory, 'calls'), 'utf8').trim().split('\n'), expected);
+        const php85 = ['magento/luma/playwright', 'mageos/hyva/cypress'];
+        assert.deepEqual(fs.readFileSync(path.join(directory, 'calls'), 'utf8').trim().split('\n'),
+            expected.map(combination => `${combination} ${php85.includes(combination) ? '8.5' : '8.4'}`));
         const comparison = JSON.parse(fs.readFileSync(report));
         assert.equal(comparison.passed, !failure);
         if (failure) assert.equal(comparison.status, 'installation-failed');

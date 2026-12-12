@@ -5,8 +5,8 @@
 
 set -euo pipefail
 export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true
-source "$(dirname "$0")/../bin/common"
-source "$(dirname "$0")/e2e-xml-proofs.sh"
+source "$(dirname "$0")/common.sh"
+source "$TESTS_ROOT/e2e-xml-proofs.sh"
 preflight
 [[ $# == 0 ]] || fail 'Usage: bash tests/e2e-isolated.sh (see tests/README.md for configuration)'
 theme=${MAGELENS_E2E_THEME:-luma}
@@ -21,7 +21,9 @@ focus=${MAGELENS_E2E_FOCUS:-}
 if [[ -n "$focus" && ( "$focus" != default-coverage || "$platform/$theme/$runner/$mode" != magento/luma/cypress/developer ) ]]; then
     fail 'The default-coverage focus requires the default Magento Open Source, Luma and Cypress installation.'
 fi
+select_php "${MAGELENS_E2E_PHP:-8.5}"
 install_options=()
+[[ -z "${MAGELENS_E2E_PHP:-}" ]] || install_options+=(--php "$MAGELENS_E2E_PHP")
 [[ "${MAGELENS_BUILD_FROM_SOURCE:-0}" != 1 ]] || install_options+=(--build-from-source)
 [[ "$platform" != mageos ]] || install_options+=(--mageos)
 [[ "$theme" != hyva ]] || install_options+=(--hyva)
@@ -55,6 +57,27 @@ export APPLICATION_PORT=${MAGELENS_TEST_PORT:-18080}
 export APPLICATION_HTTPS_PORT=${MAGELENS_TEST_HTTPS_PORT:-18443}
 export RUNNER_VIEW_PORT=${MAGELENS_TEST_VIEW_PORT:-16080}
 
+# Two Playwright workers run tests at the same time during one collection run;
+# each test attempt keeps only its own PHP requests (#72).
+prove_parallel_attempts() (
+    cleanup_parallel_attempts() {
+        local result=$?
+        ./bin/application-compose exec -T phpfpm php /application/docker/php/collection.php stop || result=1
+        rm -rf .runtime/parallel-attempts || result=1
+        find coverage -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + || result=1
+        exit "$result"
+    }
+    trap cleanup_parallel_attempts EXIT
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/theme-scope.php > .runtime/active-themes.json
+    ./bin/runner node bin/prepare.cjs --theme-roots .runtime/active-themes.json
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/xml-manifest.php
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/manifest.php
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/collection.php start
+    ./bin/runner node tests/verify-parallel-attempts.cjs run
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/collection.php stop
+    ./bin/runner node tests/verify-parallel-attempts.cjs verify
+)
+
 cleanup() {
     local result=$?
     trap - EXIT
@@ -67,6 +90,7 @@ cleanup() {
     if (( result != 0 )) && [[ "${MAGELENS_E2E_KEEP_ON_FAILURE:-0}" == 1 ]]; then
         printf 'Failed E2E workspace retained for debugging: %s\n' "$scratch" >&2
         printf 'Clean up with: cd %q && ./bin/application-compose --profile "*" down --volumes --remove-orphans\n' "$scratch" >&2
+        printf 'Then remove its images with: docker image ls --filter %q --format "{{.Repository}}:{{.Tag}}" | grep . | xargs docker image rm\n' "reference=$project-*" >&2
         exit "$result"
     fi
     if [[ -f "$scratch/.runtime/docker-magento/compose/compose.yaml" ]]; then
@@ -74,13 +98,21 @@ cleanup() {
         # Include the install-only workspace profile so its legacy appdata volume
         # is removed even though the one-off workspace container has exited.
         if ! (cd "$scratch" && ./bin/application-compose --profile '*' down --volumes --remove-orphans); then
-            printf 'Cleanup failed; temporary workspace retained at %s\n' "$scratch" >&2
+            printf 'Cleanup failed; temporary workspace retained at %s, together with its images\n' "$scratch" >&2
             exit 1
         fi
     fi
     # The credentials volume can exist even when installation fails before Compose starts.
     if docker volume inspect "${project}_composerdata" >/dev/null 2>&1; then
         docker volume rm "${project}_composerdata" >/dev/null || result=1
+    fi
+    # Images tagged with this run's project name are never reused once its workspace is gone.
+    # Shared base and service images stay, so later runs keep the layer cache.
+    local images
+    if ! images=$(docker image ls --filter "reference=$project-*" --format '{{.Repository}}:{{.Tag}}'); then
+        result=1
+    elif [[ -n "$images" ]]; then
+        printf '%s\n' "$images" | xargs docker image rm >/dev/null || result=1
     fi
     rm -rf "$scratch"
     printf 'E2E artifacts: %s\n' "$artifacts"
@@ -90,40 +122,39 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-for file in bin docker patches cypress playwright cli tests assets install.sh .dockerignore compose.yaml dependencies.yaml coverage.config.json package.json package-lock.json cypress.config.cjs playwright.config.cjs README.md; do
+for file in bin docker patches cypress playwright cli assets install.sh .dockerignore compose.yaml dependencies.yaml coverage.config.json package.json package-lock.json cypress.config.cjs playwright.config.cjs README.md; do
     cp -a "$file" "$scratch/"
 done
+cp -a "$TESTS_ROOT" "$scratch/tests"
 if [[ -d "$original_root/.runtime/docker-magento/.git" ]]; then
     mkdir -p "$scratch/.runtime"
     cp -a "$original_root/.runtime/docker-magento" "$scratch/.runtime/"
     git -C "$scratch/.runtime/docker-magento" remote set-url origin "$original_root/.runtime/docker-magento"
 fi
 mkdir -p "$scratch/docker/php/e2e"
-cp tests/fixtures/compatibility/*.php "$scratch/docker/php/e2e/"
-cp -a tests/fixtures/compatibility/invalid-layout "$scratch/docker/php/e2e/"
-cp tests/php-report.test.php "$scratch/docker/php/e2e/"
+cp "$TESTS_ROOT"/fixtures/compatibility/*.php "$scratch/docker/php/e2e/"
+cp -a "$TESTS_ROOT/fixtures/compatibility/invalid-layout" "$scratch/docker/php/e2e/"
+cp "$TESTS_ROOT/php-report.test.php" "$scratch/docker/php/e2e/"
 stage_xml_proofs "$scratch/docker/php/e2e"
-# Exercise the bundled demo only; existing Magento data and third-party modules
-# are not fixtures. Composer downloads a clean source tree into this workspace.
-mkdir -p "$scratch/src/app/code" "$scratch/src/app/design/frontend"
-cp -a src/app/code/Application "$scratch/src/app/code/"
-cp -a src/app/design/frontend/Application "$scratch/src/app/design/frontend/"
+# Stage the first-party Blog fixture in the disposable installation.
+blog_fixture="$TESTS_ROOT/fixtures/blog/src"
+cp -a "$blog_fixture" "$scratch/"
 if [[ -z "$focus" ]]; then
     # XML acceptance declarations/routes exist only in this disposable demo checkout.
-    cp -a src/app/code/Application/Blog/Test/Configuration/fixtures/. "$scratch/src/app/code/Application/Blog/"
+    cp -a "$blog_fixture"/app/code/Application/Blog/Test/Configuration/fixtures/. "$scratch/src/app/code/Application/Blog/"
     touch "$scratch/src/app/code/Application/Blog/Test/Configuration/.enabled"
-    cp src/app/code/Application/Blog/Test/Configuration/Cypress/settings.cy.js "$scratch/src/app/code/Application/Blog/Test/Cypress/"
-    cp src/app/code/Application/Blog/Test/Configuration/Playwright/settings.spec.js "$scratch/src/app/code/Application/Blog/Test/Playwright/"
+    cp "$blog_fixture"/app/code/Application/Blog/Test/Configuration/Cypress/settings.cy.js "$scratch/src/app/code/Application/Blog/Test/Cypress/"
+    cp "$blog_fixture"/app/code/Application/Blog/Test/Configuration/Playwright/settings.spec.js "$scratch/src/app/code/Application/Blog/Test/Playwright/"
 
     mkdir -p "$scratch/src/app/code/MageLens"
-    cp -a tests/fixtures/compatibility/module "$scratch/src/app/code/MageLens/Compatibility"
-    cp -a tests/fixtures/compatibility/overlay "$scratch/src/app/code/MageLens/LayoutOverlay"
-    cp -a tests/fixtures/compatibility/disabled-module "$scratch/src/app/code/MageLens/LayoutDisabled"
-    cp -a tests/fixtures/ui-module/module "$scratch/src/app/code/MageLens/UiProbe"
-    cp -a tests/fixtures/ui-module/overlay "$scratch/src/app/code/MageLens/UiProbeOverlay"
+    cp -a "$TESTS_ROOT/fixtures/compatibility/module" "$scratch/src/app/code/MageLens/Compatibility"
+    cp -a "$TESTS_ROOT/fixtures/compatibility/overlay" "$scratch/src/app/code/MageLens/LayoutOverlay"
+    cp -a "$TESTS_ROOT/fixtures/compatibility/disabled-module" "$scratch/src/app/code/MageLens/LayoutDisabled"
+    cp -a "$TESTS_ROOT/fixtures/ui-module/module" "$scratch/src/app/code/MageLens/UiProbe"
+    cp -a "$TESTS_ROOT/fixtures/ui-module/overlay" "$scratch/src/app/code/MageLens/UiProbeOverlay"
     mkdir -p "$scratch/src/app/design/frontend/MageLens"
-    cp -a tests/fixtures/compatibility/themes/. "$scratch/src/app/design/frontend/MageLens/"
-    cp -a tests/fixtures/admin-navigation/module "$scratch/src/app/code/MageLens/AdminNavigation"
+    cp -a "$TESTS_ROOT/fixtures/compatibility/themes/." "$scratch/src/app/design/frontend/MageLens/"
+    cp -a "$TESTS_ROOT/fixtures/admin-navigation/module" "$scratch/src/app/code/MageLens/AdminNavigation"
     touch "$scratch/src/app/code/Application/Blog/Test/Navigation/.enabled"
 fi
 if [[ -n "${MAGELENS_TEMPLATE_COVERAGE_PACKAGE:-}" ]]; then
@@ -162,7 +193,10 @@ fi
     grep -qxF "COMPOSE_PROJECT_NAME=$project" .env
     database=$(./bin/application-compose ps -q db)
     [[ "$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$database")" == "$project" ]]
-    ./bin/runner node tests/verify-installation.cjs "$theme" "$runner" "$platform"
+    actual_php=$(./bin/application-compose exec -T phpfpm php -r 'echo PHP_VERSION;')
+    ./bin/runner node tests/verify-installation.cjs "$theme" "$runner" "$platform" "$MAGELENS_PHP_SERIES" "$actual_php"
+    ./bin/runner env MAGELENS_REPORT_CHROME=chrome node --test tests/combined-report.test.cjs
+    ./bin/runner node tests/failure-snapshot-regressions.cjs "$runner"
     if [[ "$focus" == default-coverage ]]; then
         ./bin/n98-magerun2 --skip-core-commands --version | grep -F "$MAGERUN_VERSION"
         mkdir -p coverage
@@ -180,6 +214,7 @@ fi
         exit
     fi
     bash tests/runner-container.sh "$(./bin/application-compose images -q runner)"
+    ./bin/runner node --test tests/verify-runner-suite.cjs
     # Verify HTTPS routing through nginx, including the read-only viewer redirect.
     ./bin/application-compose exec -T phpfpm bash -c '
         set -euo pipefail
@@ -205,6 +240,7 @@ fi
         php -d pcov.directory=/tmp -d pcov.exclude= /application/docker/php/e2e/php-report.test.php
     ./bin/application-compose exec -T phpfpm php /var/www/html/app/code/Application/Blog/Test/Configuration/merge.test.php
     run_xml_proofs "$theme" "$platform" "$mode"
+    if [[ "$runner" == playwright ]]; then prove_parallel_attempts; fi
     run_ui_component_proofs
     ./bin/runner node --test tests/verify-routing-native.cjs
     # Rendering fixtures need to execute through both HTML cache boundaries.
@@ -228,10 +264,12 @@ fi
         # The collected run publishes Admin assets from its instrumented source.
         ./bin/application-compose exec -T phpfpm bash /application/docker/php/refresh-assets.sh
     fi
+    # Luma cases also measure the run, including the Windows case; Hyvä CSP cases keep the unmeasured report steps.
+    [[ "$theme" == luma ]] && coverage_options+=(--measure)
     # The installer selection must drive coverage without an extra runner flag.
     mkdir -p coverage
     printf 'obsolete report content\n' > coverage/obsolete-publication.txt
-    MAGELENS_MAGERUN_OFFLINE=1 ./bin/run-coverage ${coverage_options[@]+"${coverage_options[@]}"} | tee .runtime/coverage-run.log
+    MAGELENS_MAGERUN_OFFLINE=1 ./bin/run-coverage --include-machine-report ${coverage_options[@]+"${coverage_options[@]}"} | tee .runtime/coverage-run.log
     if [[ "$theme/$runner" == hyva/playwright ]]; then
         ./bin/runner node --test tests/hyva-csp-no-observer.cjs
     fi
@@ -266,6 +304,76 @@ fi
     cp .runtime/e2e-installation.json coverage/installation.json
     mkdir -p "$artifacts/$runner"
     cp -a coverage "$artifacts/$runner/"
+    # Ctrl-C during the browser suite must also stop the suite inside the runner container;
+    # the failed run below then shows that the next run starts and publishes normally.
+    # Prints suite processes in the runner: those with the suite marker and any browser runner process.
+    runner_suite_processes() {
+        ./bin/runner bash -c 'for process in /proc/[0-9]*; do
+                [[ "${process#/proc/}" != $$ ]] || continue
+                command=$(tr "\0" " " < "$process/cmdline" 2>/dev/null) || continue
+                if tr "\0" "\n" < "$process/environ" 2>/dev/null | grep -qx MAGELENS_RUNNER_SUITE=1; then printf "%s\n" "$command"; continue; fi
+                case "${command,,}" in *run-browser.cjs*|*run-playwright.cjs*|*/chrome*|*cypress*) printf "%s\n" "$command" ;; esac
+            done'
+    }
+    interrupted_log=.runtime/coverage-interrupted.log
+    # Job control gives the run its own process group, which Ctrl-C in a terminal signals as a whole.
+    set -m
+    MAGELENS_MAGERUN_OFFLINE=1 ./bin/run-coverage > "$interrupted_log" 2>&1 &
+    interrupted=$!
+    set +m
+    # Interrupt once the suite has opened its browser.
+    browser_open=0
+    for (( second = 0; second < 900 && !browser_open; second++ )); do
+        kill -0 "$interrupted" 2>/dev/null || break
+        # Not a pipe into grep -q: with pipefail, its early exit would fail the scan on long output.
+        if grep -qF "Running the full $runner suite" "$interrupted_log" && [[ -f .runtime/runner-suite ]] \
+            && [[ "$(runner_suite_processes)" == */chrome* ]]; then
+            browser_open=1
+        else
+            sleep 1
+        fi
+    done
+    (( browser_open )) || { cat "$interrupted_log" >&2; fail 'The run ended or timed out before its browser suite opened a browser.'; }
+    kill -INT -- "-$interrupted"
+    interrupted_status=0
+    wait "$interrupted" || interrupted_status=$?
+    cp "$interrupted_log" "$artifacts/coverage-interrupted.log"
+    (( interrupted_status == 130 )) || fail "The interrupted run exited with $interrupted_status instead of 130."
+    [[ ! -e .runtime/runner-suite ]] || fail 'The interrupted run left its suite record.'
+    leftover=$(runner_suite_processes)
+    [[ -z "$leftover" ]] || { printf 'Still running:\n%s\n' "$leftover" >&2; fail 'The interrupted suite still runs in the runner container.'; }
+    # A failed test must not prevent coverage publication. This runs after the compared report
+    # is saved, with one disposable spec in place of the acceptance specs, which are restored after.
+    specs=.runtime/acceptance-specs
+    failed_spec=cypress/e2e/failed-run.cy.js
+    [[ "$runner" != playwright ]] || failed_spec=playwright/e2e/failed-run.spec.js
+    mkdir -p "$specs"
+    find src/app/code -type d \( -path '*/Test/Cypress' -o -path '*/Test/Playwright' \) -prune -print > "$specs.list"
+    restore_acceptance_specs() {
+        rm -f "$failed_spec"
+        while read -r directory; do
+            [[ ! -e "$specs/$directory" ]] || mv "$specs/$directory" "$directory"
+        done < "$specs.list"
+    }
+    # Also restore after a failure, so a workspace kept for debugging shows the acceptance specs.
+    trap restore_acceptance_specs EXIT
+    while read -r directory; do mkdir -p "$specs/$(dirname "$directory")"; mv "$directory" "$specs/$directory"; done < "$specs.list"
+    mkdir -p "$(dirname "$failed_spec")"
+    cp "tests/fixtures/failed-run/$(basename "$failed_spec")" "$failed_spec"
+    printf 'obsolete report content\n' > coverage/obsolete-publication.txt
+    # Unchanged sources keep the deployed production assets current, so no --refresh-assets.
+    # The expected non-zero exit must not end this pipefail script.
+    if MAGELENS_MAGERUN_OFFLINE=1 ./bin/run-coverage 2>&1 | tee .runtime/coverage-run.log; then
+        fail 'A coverage run with a failed test must exit non-zero.'
+    fi
+    cp .runtime/coverage-run.log "$artifacts/coverage-failed-run.log"
+    grep -qxF "Tests failed in the $runner suite. The reports include their results." .runtime/coverage-run.log \
+        || fail 'The failed run must publish its reports and name only the failed browser suite.'
+    # No acceptance spec audits HTML in this run.
+    ./bin/runner node tests/verify-report-publication.cjs bundled-blog
+    ./bin/runner node tests/verify-failed-run.cjs
+    restore_acceptance_specs
+    trap - EXIT
     if [[ -n "${MAGELENS_E2E_RESULT_FILE:-}" ]]; then printf '%s\n' "$artifacts/$runner/coverage" > "$MAGELENS_E2E_RESULT_FILE"; fi
 ) 2>&1 | tee "$artifacts/run.log"
 printf 'PASS: isolated %s/%s/%s installation and PHP/JavaScript/template coverage.\n' "$platform" "$theme" "$runner"

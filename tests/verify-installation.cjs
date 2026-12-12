@@ -1,20 +1,22 @@
-// SPDX-FileCopyrightText: Private Entrepreneur Vitalii Boiko
+// Copyright (c)  MageLens
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {projectFile} = require('./project-path.cjs');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
-const [theme, runner, platform] = process.argv.slice(2);
+const [theme, runner, platform, phpSeries, phpVersion] = process.argv.slice(2);
 assert.ok(['luma', 'hyva'].includes(theme));
 assert.ok(['cypress', 'playwright'].includes(runner));
 assert.ok(['magento', 'mageos'].includes(platform));
+assert.ok(['8.4', '8.5'].includes(phpSeries));
 const manifest = JSON.parse(fs.readFileSync('package.json'));
 const lock = JSON.parse(fs.readFileSync('package-lock.json'));
 const selected = runner === 'cypress' ? ['cypress', '@cypress/code-coverage'] : ['@playwright/test', 'playwright', 'playwright-core'];
 const rejected = runner === 'cypress' ? ['@playwright/test', 'playwright', 'playwright-core'] : ['cypress', '@cypress/code-coverage'];
 let runnerBuild;
 if (runner === 'cypress') {
-    runnerBuild = require('../docker/runner/cypress-source/provenance.cjs').verifyInstalled();
+    runnerBuild = require(projectFile('docker/runner/cypress-source/provenance.cjs')).verifyInstalled();
 }
 for (const name of selected) assert.ok(fs.existsSync(`node_modules/${name}/package.json`), `Missing selected runner package: ${name}`);
 for (const name of rejected) {
@@ -30,11 +32,11 @@ assert.ok(process.env.DISPLAY, 'Both runners need a container display');
 require('node:child_process').execFileSync('xdpyinfo', ['-display', process.env.DISPLAY]);
 require('node:child_process').execFileSync(process.execPath, ['/opt/magelens/healthcheck.cjs']);
 if (runner === 'playwright') {
-    const config = require('../playwright.config.cjs');
+    const config = require(projectFile('playwright.config.cjs'));
     assert.equal(config.use.headless, false);
     assert.equal(config.use.channel, 'chrome');
 }
-assert.equal(fs.readFileSync('.runtime/install-profile', 'utf8').trim(), `${theme} ${runner} ${platform}`);
+assert.equal(fs.readFileSync('.runtime/install-profile', 'utf8').trim(), `${theme} ${runner} ${platform} ${phpSeries}`);
 const composer = JSON.parse(fs.readFileSync('src/composer.lock'));
 const vendor = platform === 'mageos' ? 'mage-os' : 'magento';
 const otherVendor = platform === 'mageos' ? 'magento' : 'mage-os';
@@ -44,7 +46,9 @@ const chromeVersion = dependencies.match(/^CHROME_VERSION: "([^"]+)"/m)[1];
 assert.equal(require('node:child_process').execFileSync('/opt/google/chrome/chrome', ['--version'], {encoding: 'utf8'}).trim(),
     `Google Chrome for Testing ${chromeVersion}`, 'Both runners must install the pinned Chrome build');
 const version = dependencies.match(new RegExp(`^${versionKey}: "([^"]+)"`, 'm'))[1];
-const phpVersion = dependencies.match(/^PHP_IMAGE: "php:([0-9]+\.[0-9]+\.[0-9]+)-fpm-bookworm(?:@sha256:[a-f0-9]{64})?"/m)[1];
+const phpImageKey = phpSeries === '8.4' ? 'PHP_IMAGE_84' : 'PHP_IMAGE';
+const expectedPhp = dependencies.match(new RegExp(`^${phpImageKey}: "php:([^"-]+)-fpm-bookworm`, 'm'))[1];
+assert.equal(phpVersion, expectedPhp, 'PHP-FPM container must run the selected PHP release');
 const runnerImageKey = runner === 'cypress' ? 'RUNNER_IMAGE' : 'PLAYWRIGHT_RUNNER_IMAGE';
 const runnerImage = dependencies.match(new RegExp(`^${runnerImageKey}: "([^"]+)"`, 'm'))[1];
 const expectedNodeVersion = runnerImage.match(/:(\d+\.\d+\.\d+)(?:-|$)/)?.[1];

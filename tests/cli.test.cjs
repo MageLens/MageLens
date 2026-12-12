@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {projectFile} = require('./project-path.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -12,18 +13,19 @@ const {spawnSync} = require('node:child_process');
 function suite(t) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-cli-tests-'));
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
-    for (const file of ['bin/cli-relay', 'bin/run-cli.cjs', 'bin/project.cjs', 'bin/test-attempts.cjs', 'bin/javascript-attempts.cjs', 'cli/support.cjs']) {
+    for (const file of ['bin/cli-relay', 'bin/environment', 'bin/run-cli.cjs', 'bin/project.cjs', 'bin/test-attempts.cjs', 'bin/javascript-attempts.cjs', 'cli/support.cjs']) {
         fs.mkdirSync(path.join(root, path.dirname(file)), {recursive: true});
-        fs.copyFileSync(path.join(__dirname, '..', file), path.join(root, file));
+        fs.copyFileSync(projectFile(file), path.join(root, file));
     }
     fs.mkdirSync(path.join(root, 'coverage'));
     fs.writeFileSync(path.join(root, 'coverage/run.json'), JSON.stringify({id: 'a'.repeat(32)}));
     fs.writeFileSync(path.join(root, 'bin/common'), `
 set -euo pipefail
+ROOT=$PWD
 fail() { printf '%s\\n' "$*" >&2; exit 1; }
 dc() {
     case "$*" in
-        'exec -T runner node bin/run-cli.cjs') node bin/run-cli.cjs ;;
+        'exec -T runner bash bin/runner-suite run node bin/run-cli.cjs') node bin/run-cli.cjs ;;
         *'/cli-command.php '*) node bin/fixture.cjs ;;
         *) return 1 ;;
     esac

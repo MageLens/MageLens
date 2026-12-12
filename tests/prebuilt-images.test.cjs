@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {projectFile} = require('./project-path.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -9,12 +10,12 @@ const os = require('node:os');
 const path = require('node:path');
 const {execFileSync, spawnSync} = require('node:child_process');
 const {
-    inputs, kinds, select, resolve, validateManifest, confirmExpiration,
+    inputs, packages: kinds, select, resolve, validateManifest, confirmExpiration,
     repositoryUrl, imageRegistry, platforms, manifestFilename, expirationProtocol
-} = require('../bin/image-inputs.cjs');
-const {synchronize} = require('../docker/runner/sync-node-modules.cjs');
+} = require(projectFile('bin/image-inputs.cjs'));
+const {synchronize} = require(projectFile('docker/runner/sync-node-modules.cjs'));
 const {retentionFixture} = require('./release/image-fixtures.cjs');
-const root = path.join(__dirname, '..');
+const root = projectFile();
 const immutableImagePattern = /^ghcr\.io\/magelens\/[a-z-]+@sha256:[a-f0-9]{64}$/;
 const sourcePhpBuildPattern = /source-php/;
 const sourceRunnerBuildPattern = /"build","--pull","runner"/;
@@ -25,20 +26,39 @@ function temporary(t) {
     return directory;
 }
 function candidate() {
-    return {schema: 1, version: require('../package.json').version, platform: 'linux/amd64', images: Object.fromEntries(kinds.map(kind =>
+    return {schema: 1, version: require(projectFile('package.json')).version, platform: 'linux/amd64', images: Object.fromEntries(kinds.map(kind =>
         [kind, {inputs: inputs(root, kind), digest: 'sha256:' + 'b'.repeat(64)}]))};
+}
+function withPhp85(legacy) {
+    const images = {...legacy.images, 'php-8.5': {inputs: inputs(root, 'php-8.5'), digest: 'sha256:' + 'c'.repeat(64)}};
+    const arm = {...images, php: {...images.php, digest: 'sha256:' + 'e'.repeat(64)},
+        'php-8.5': {...images['php-8.5'], digest: 'sha256:' + 'd'.repeat(64)}};
+    return {...legacy, phpVariants: true, images, platforms: {'linux/amd64': images, 'linux/arm64': arm}};
 }
 test('selects only immutable images with matching release, input hash and tested architecture', () => {
     for (const runner of ['cypress', 'playwright']) {
-        const selected = select(root, candidate(), 'linux/amd64', runner);
+        const selected = select(root, candidate(), 'linux/amd64', runner, '8.4');
         for (const entry of Object.values(selected)) assert.match(entry.image, immutableImagePattern);
-        assert.deepEqual(Object.values(select(root, candidate(), 'linux/arm64', runner)), [null, null]);
+        assert.deepEqual(Object.values(select(root, candidate(), 'linux/arm64', runner, '8.4')), [null, null]);
         const stale = candidate(); stale.version = '0.0.0';
-        assert.deepEqual(Object.values(select(root, stale, 'linux/amd64', runner)), [null, null]);
+        assert.deepEqual(Object.values(select(root, stale, 'linux/amd64', runner, '8.4')), [null, null]);
         const mixed = candidate(); mixed.images.php.inputs = '0'.repeat(64);
-        assert.equal(select(root, mixed, 'linux/amd64', runner).php, null);
-        assert.ok(select(root, mixed, 'linux/amd64', runner)[`runner-${runner}`]);
+        assert.equal(select(root, mixed, 'linux/amd64', runner, '8.4').php, null);
+        assert.ok(select(root, mixed, 'linux/amd64', runner, '8.4')[`runner-${runner}`]);
     }
+});
+test('selects the requested PHP variant and platform from the same package', () => {
+    const legacy = candidate();
+    assert.equal(select(root, legacy, legacy.platform, 'cypress', '8.5').php, null);
+    const manifest = withPhp85(legacy);
+    for (const [platform, expected] of Object.entries(manifest.platforms)) {
+        for (const [series, kind] of [['8.4', 'php'], ['8.5', 'php-8.5']]) {
+            const selected = select(root, manifest, platform, 'cypress', series);
+            assert.equal(selected.php.image, `${imageRegistry}/php@${expected[kind].digest}`);
+        }
+    }
+    delete manifest.platforms['linux/arm64']['php-8.5'];
+    assert.throws(() => validateManifest(manifest), /linux\/arm64 php-8.5 image provenance/);
 });
 test('rejects tags and malformed manifests', () => {
     for (const digest of ['latest', 'sha256:no', 'sha256:' + 'f'.repeat(63), 'x\nservices:']) {
@@ -137,7 +157,7 @@ if (args.includes('resolve') || args.includes('confirm-expiration')) {
             if (response.error) throw new Error(response.error);
             return {status: response.status, ok: response.status === 200, json: async () => response.manifest};
         };
-        const env = {...process.env, MAGELENS_IMAGE_PLATFORM: process.env.MOCK_ARCH || 'linux/amd64'};
+        const env = {...process.env, MAGELENS_IMAGE_PLATFORM: args.find(arg => arg.startsWith('MAGELENS_IMAGE_PLATFORM=')).split('=')[1]};
         const action = args.includes('resolve') ? resolver.resolve : resolver.confirmExpiration;
         selected = await action(process.cwd(), env, request);
     }
@@ -167,9 +187,9 @@ main().catch(error => {console.error(error.message); process.exitCode = 1;});
     // Backoff timing is covered by the download tests; keep pull-failure fixtures deterministic.
     fs.writeFileSync(path.join(directory, 'commands/sleep'), '#!/bin/sh\nexit 0\n', {mode: 0o755});
     const log = path.join(directory, 'calls');
-    return {directory, run: (mode = '0', extra = {}, selected = select(root, candidate(), 'linux/amd64', 'cypress')) => {
+    return {directory, run: (mode = '0', extra = {}, selected = select(root, candidate(), 'linux/amd64', 'cypress', '8.4'), php = '') => {
         fs.writeFileSync(log, '');
-        fs.writeFileSync(path.join(directory, '.runtime/install-profile'), `luma ${extra.MAGELENS_RUNNER || 'cypress'} mageos\n`);
+        fs.writeFileSync(path.join(directory, '.runtime/install-profile'), `luma ${extra.MAGELENS_RUNNER || 'cypress'} mageos${php ? ` ${php}` : ''}\n`);
         const result = spawnSync('bash', ['bin/prepare-images', 'fixture:node', mode], {cwd: directory, encoding: 'utf8', env: {
             ...process.env, COMPOSE_PROJECT_NAME: 'image-test',
             PATH: `${directory}/commands:${process.env.PATH}`, MOCK_LOG: log, MOCK_SELECTION: JSON.stringify(selected), ...extra
@@ -218,8 +238,8 @@ test('missing compatible images build locally', t => {
 
 
 test('intentional manifest expiration and missing manifests fall back safely; network, 403 and provenance errors fail', async () => {
-    const env = {MAGELENS_IMAGE_PLATFORM: 'linux/amd64', MAGELENS_RUNNER: 'cypress'};
-    const {version} = require('../package.json');
+    const env = {MAGELENS_IMAGE_PLATFORM: 'linux/amd64', MAGELENS_RUNNER: 'cypress', MAGELENS_PHP_SERIES: '8.4'};
+    const {version} = require(projectFile('package.json'));
 
     // 404 falls back safely to source build
     assert.deepEqual(await resolve(root, env, async url => {
@@ -242,13 +262,13 @@ test('intentional manifest expiration and missing manifests fall back safely; ne
     await assert.rejects(resolve(root, env, async () => ({status: 200, ok: true, json: async () => ({schema: 1, platform: 'linux/amd64', version, images: {php: {inputs: '0'.repeat(64), digest: 'invalid'}}})})), /provenance/);
 
     // Valid unexpired manifest selects images
-    assert.deepEqual(await resolve(root, env, async () => ({status: 200, ok: true, json: async () => candidate()})), select(root, candidate(), 'linux/amd64', 'cypress'));
+    assert.deepEqual(await resolve(root, env, async () => ({status: 200, ok: true, json: async () => candidate()})), select(root, candidate(), 'linux/amd64', 'cypress', '8.4'));
 });
 
 test('intentional expiration selects source builds through the installer on both architectures and runners', async t => {
     for (const platform of platforms) for (const runner of ['cypress', 'playwright']) {
         const selected = await resolve(root, {MAGELENS_IMAGE_PLATFORM: platform, MAGELENS_RUNNER: runner}, async () => ({
-            status: 200, ok: true, json: async () => ({schema: 1, version: require('../package.json').version, expired: true})
+            status: 200, ok: true, json: async () => ({schema: 1, version: require(projectFile('package.json')).version, expired: true})
         }));
         const {run} = prepareFixture(t);
         const result = run('0', {MAGELENS_RUNNER: runner, MOCK_ARCH: platform}, selected);
@@ -349,8 +369,8 @@ test('interrupted pulls do not re-fetch manifests or begin source builds', t => 
 });
 
 test('expiration confirmation rejects invalid retirement metadata', async () => {
-    const env = {MAGELENS_IMAGE_PLATFORM: 'linux/amd64', MAGELENS_RUNNER: 'cypress'};
-    const {version} = require('../package.json');
+    const env = {MAGELENS_IMAGE_PLATFORM: 'linux/amd64', MAGELENS_RUNNER: 'cypress', MAGELENS_PHP_SERIES: '8.4'};
+    const {version} = require(projectFile('package.json'));
     for (const expiredAt of [undefined, 'not a timestamp', '2026-02-30T00:00:00Z']) {
         await assert.rejects(confirmExpiration(root, env, async () => ({
             status: 200, ok: true,
@@ -371,11 +391,11 @@ test('historical installer with latest-only lookup safely falls back to source b
         const manifest = validateManifest(await response.json());
         const pkgVersion = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'))).version;
         if (manifest.version !== pkgVersion) return {};
-        return select(dir, manifest, 'linux/amd64', 'cypress');
+        return select(dir, manifest, 'linux/amd64', 'cypress', '8.4');
     };
 
     // When latest release is 1.9.4, historical 1.9.2 installer sees version mismatch and falls back safely
-    const latestManifest = {schema: 1, platform: 'linux/amd64', version: '1.9.4', images: candidate().images};
+    const latestManifest = withPhp85({schema: 1, platform: 'linux/amd64', version: '1.9.4', images: candidate().images});
     const result = await historicalResolver(directory, async url => {
         assert.equal(url, `${repositoryUrl}/releases/latest/download/${manifestFilename}`);
         return {status: 200, ok: true, json: async () => latestManifest};
@@ -384,7 +404,7 @@ test('historical installer with latest-only lookup safely falls back to source b
 });
 
 test('version-specific installer resolves exact release manifest and falls back on expired releases', async t => {
-    const env = {MAGELENS_IMAGE_PLATFORM: 'linux/amd64', MAGELENS_RUNNER: 'cypress'};
+    const env = {MAGELENS_IMAGE_PLATFORM: 'linux/amd64', MAGELENS_RUNNER: 'cypress', MAGELENS_PHP_SERIES: '8.4'};
     const directory = temporary(t);
     for (const file of ['dependencies.yaml', '.dockerignore', 'bin', 'docker']) fs.cpSync(path.join(root, file), path.join(directory, file), {recursive: true});
     fs.writeFileSync(path.join(directory, 'package.json'), JSON.stringify({version: '1.9.4'}));
@@ -414,24 +434,38 @@ test('multi-platform releases select native digests for both runners and retain 
         'linux/arm64': Object.fromEntries(kinds.map(kind => [kind, {...legacy.images[kind], digest: 'sha256:' + 'c'.repeat(64)}]))
     }};
     for (const platform of platforms) for (const runner of ['cypress', 'playwright']) {
-        for (const entry of Object.values(select(root, manifest, platform, runner))) {
+        for (const entry of Object.values(select(root, manifest, platform, runner, '8.4'))) {
             assert.equal(entry.digest, manifest.platforms[platform].php.digest);
         }
     }
-    assert.deepEqual(Object.values(select(root, manifest, 'linux/ppc64le', 'cypress')), [null, null]);
+    assert.deepEqual(Object.values(select(root, manifest, 'linux/ppc64le', 'cypress', '8.4')), [null, null]);
     manifest.platforms['linux/arm64'].php.inputs = '0'.repeat(64);
-    assert.equal(select(root, manifest, 'linux/arm64', 'cypress').php, null);
-    assert.ok(select(root, manifest, 'linux/amd64', 'cypress').php);
+    assert.equal(select(root, manifest, 'linux/arm64', 'cypress', '8.4').php, null);
+    assert.ok(select(root, manifest, 'linux/amd64', 'cypress', '8.4').php);
     const mismatched = JSON.parse(JSON.stringify(manifest));
     mismatched.images.php.digest = 'sha256:' + 'd'.repeat(64);
     assert.throws(() => validateManifest(mismatched), /legacy image provenance/);
     delete manifest.platforms['linux/arm64'];
     assert.throws(() => validateManifest(manifest), /platforms/);
 });
-test('Apple Silicon installation selects qualified native images without a source build', t => {
-    const {run} = prepareFixture(t);
-    const result = run('0', {MOCK_ARCH: 'linux/aarch64'});
-    assert.equal(result.status, 0, result.stderr);
-    assert.match(result.calls, /MAGELENS_IMAGE_PLATFORM=linux\/arm64/);
-    assert.doesNotMatch(result.calls, /source-php|"build","--pull","runner"/);
+test('installer pulls the saved PHP variant on Apple Silicon', t => {
+    const {directory, run} = prepareFixture(t);
+    for (const file of ['.dockerignore', 'docker', 'bin/image-inputs.cjs', 'package.json']) {
+        fs.cpSync(path.join(root, file), path.join(directory, file), {recursive: true});
+    }
+    const manifest = withPhp85(candidate());
+    for (const entries of Object.values(manifest.platforms)) {
+        for (const kind of [...kinds, 'php-8.5']) entries[kind].inputs = inputs(directory, kind);
+    }
+    const manifestFile = path.join(directory, 'release.json');
+    fs.writeFileSync(manifestFile, JSON.stringify({status: 200, manifest}));
+    for (const [series, kind] of [['8.4', 'php'], ['8.5', 'php-8.5']]) {
+        const result = run('0', {MOCK_ARCH: 'linux/aarch64', MOCK_MANIFEST_FILE: manifestFile}, {}, series);
+        assert.equal(result.status, 0, result.stderr);
+        const image = `${imageRegistry}/php@${manifest.platforms['linux/arm64'][kind].digest}`;
+        assert.match(result.calls, /MAGELENS_IMAGE_PLATFORM=linux\/arm64/);
+        assert.ok(result.calls.includes(JSON.stringify(['pull', image])));
+        assert.doesNotMatch(result.calls, /source-php/);
+        assert.ok(fs.readFileSync(path.join(directory, '.runtime/compose.images.yaml'), 'utf8').includes(image));
+    }
 });

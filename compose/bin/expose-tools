@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Copyright (c)  MageLens
+# SPDX-License-Identifier: Elastic-2.0
+# License: see LICENSE in the repository root.
+
+source "$(dirname "$0")/common"
+upstream=.runtime/docker-magento/compose
+[[ -d "$upstream/bin" ]] || fail 'Pinned Docker Magento tools are missing. Run ./install.sh.'
+for file in "$upstream"/bin/*; do
+    name=$(basename "$file")
+    case "$name" in
+        application-compose|application-domain|badges.cjs|build-php-image|build-browser-image|warden-coverage|ddev-coverage|cli-relay|combined-report|common|coverage-cleanup|compose-project|dependencies|environment|expose-tools|export-coverage|export-coverage.cjs|finalize.cjs|host-process|html-validation.cjs|test-attempts.cjs|javascript-attempts.cjs|measure.cjs|report-attribution.cjs|report-database.cjs|report-schema.sql|report-schema.sql.license|install|install-demo|image-inputs.cjs|prepare-images|sync-runner-dependencies|prepare.cjs|project.cjs|public-report.cjs|report-browser.cjs|report-index.cjs|report-views|run-browser.cjs|run-cli.cjs|run-playwright.cjs|run-coverage|runner|runner-suite|share-report-data.cjs|share-report-render.cjs|share-report-source.cjs|share-report-templates|sync-dependencies.cjs|javascript-scope.cjs)
+            fail "Upstream tool conflicts with application script: bin/$name" ;;
+    esac
+    cp -R "$file" bin/
+    chmod +x "bin/$name"
+done
+if [[ -f "$upstream/bin/n98-magerun2" ]]; then
+    git apply --no-index "$ROOT/patches/docker-magento/n98-magerun2.patch"
+fi
+mkdir -p lib env
+cp -R "$upstream/lib/." lib/
+for file in "$upstream"/env/*; do
+    [[ -e "env/$(basename "$file")" ]] || cp "$file" env/
+done
+
+# Upstream commands use bin/docker-compose. Route them through this project's
+# pinned services instead of loading upstream development/healthcheck overlays.
+cat > bin/docker-compose <<'SCRIPT'
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ "${1:-}" != --no-dev ]] || shift
+if [[ "${1:-}" == exec ]] && { [[ ! -t 0 ]] || [[ ! -t 1 ]]; }; then
+    shift
+    set -- exec -T "$@"
+fi
+exec ./bin/application-compose "$@"
+SCRIPT
+
+# Start the application services and the selected runner's viewing desktop.
+cat > bin/start <<'SCRIPT'
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ "${1:-}" != --no-dev ]] || shift
+[[ $# != 0 ]] || set -- db redis opensearch phpfpm app runner
+exec ./bin/application-compose up -d "$@"
+SCRIPT
+chmod +x bin/docker-compose bin/start
+
+# Magento URLs are supplied by env.php. The domain helper only handles hosts
+# and delegates certificate creation to the pinned upstream SSL tool.
+cat > bin/setup-domain <<'SCRIPT'
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+domain=${1:?Please specify a domain name}
+if ! grep -qwF "$domain" /etc/hosts; then
+    echo 'Your system password is needed to add an entry to /etc/hosts...'
+    printf '127.0.0.1 ::1 %s\n' "$domain" | sudo tee -a /etc/hosts
+fi
+exec ./bin/setup-ssl "$domain"
+SCRIPT
+chmod +x bin/setup-domain

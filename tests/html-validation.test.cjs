@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {projectFile} = require('./project-path.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {captureHtml, auditedUrl, writeReport} = require('../bin/html-validation.cjs');
+const {captureHtml, auditedUrl, writeReport} = require(projectFile('bin/html-validation.cjs'));
 
 const valid = '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><title>Valid</title></head><body><p>Fine</p></body></html>';
 const invalid = '<!DOCTYPE html>\n<html lang="en"><head><title>Invalid</title></head><body>\n<p id="twice">One</p>\n<div id="twice"><button>Open</div>\n</body></html>';
@@ -38,6 +39,21 @@ test('valid markup is reported as an audited page without findings', t => {
     assert.match(html, /No issues found\./);
 });
 
+test('HTML audits accept foreign and custom elements while flagging invalid HTML element names', t => {
+    const run = workspace(t);
+    const markup = valid.replace('<p>Fine</p>', '<svg><title>Icon</title><g><circle/><path/><rect/></g></svg>' +
+        '<math><mi>x</mi></math><storefront-widget></storefront-widget><unknownhtml></unknownhtml>');
+    captureHtml({...page, url: 'https://magelens.test/foreign-elements', html: markup});
+    writeReport(run);
+    const [audit] = results().audits;
+    assert.equal(audit.notValidated, null);
+    const elementFindings = audit.messages.filter(message => ['element-name', 'no-unknown-elements'].includes(message.rule));
+    assert.equal(elementFindings.length, 1);
+    assert.equal(elementFindings[0].rule, 'element-name');
+    assert.match(elementFindings[0].message, /unknownhtml/);
+    assert.match(elementFindings[0].selector, /unknownhtml/);
+});
+
 test('invalid markup is captured without an error and reported with severity, rule, message and location', t => {
     const run = workspace(t);
     assert.equal(captureHtml({...page, url: 'https://magelens.test/invalid', html: invalid}), null);
@@ -64,7 +80,7 @@ test('one report collects every audit of a run with its page and test', t => {
     const report = results();
     assert.equal(report.run, 'current-run');
     assert.equal(report.target, 'source');
-    assert.deepEqual(report.engine, {name: 'html-validate', version: require('../package.json').devDependencies['html-validate'],
+    assert.deepEqual(report.engine, {name: 'html-validate', version: require(projectFile('package.json')).devDependencies['html-validate'],
         preset: 'html-validate:standard'});
     assert.deepEqual(report.audits.map(audit => [audit.url, audit.runner, audit.status, audit.errorCount > 0]).sort(),
         [['https://magelens.test/invalid?step=2', 'playwright', 404, true], ['https://magelens.test/valid', 'cypress', 200, false]]);
@@ -110,7 +126,7 @@ test('responses that cannot be validated are reported as not validated instead o
     const html = fs.readFileSync('coverage/html-validation/index.html', 'utf8');
     assert.match(html, /6 not validated/);
     assert.match(html, /Not validated: the server answered with an HTTP 302 redirect\./);
-    assert.match(html, /<p class="context">0 errors/, 'A failed request has no HTTP status');
+    assert.match(html, /<p class="measurement-note">0 errors/, 'A failed request has no HTTP status');
     assert.doesNotMatch(html, /No issues found|SeCrEt/);
 });
 

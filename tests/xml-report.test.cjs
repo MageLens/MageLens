@@ -2,14 +2,15 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {projectFile} = require('./project-path.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const {createHash} = require('node:crypto');
-const {readXmlJson, writeXmlJson} = require('../bin/xml-report/json.cjs');
-const {merge, writeReport, layoutEvents, countsAsLayoutCoverage} = require('../bin/report-xml.cjs');
+const {readXmlJson, writeXmlJson} = require(projectFile('bin/xml-report/json.cjs'));
+const {merge, writeReport, layoutEvents, countsAsLayoutCoverage} = require(projectFile('bin/report-xml.cjs'));
 function fixture() {
     const file = 'app/code/Acme/Blog/etc/config.xml';
     const source = '<config>\n<first>used</first><second>unused</second>\n<!-- <script>unsafe</script> -->\n</config>';
@@ -31,6 +32,29 @@ test('XML line unions preserve uncovered declarations and neutral/unsupported li
     assert.equal(result.files[0].lines[1], undefined);
     assert.equal(result.files[0].declarations[0].evidence[0].requestedScope.code, 'reading');
 });
+test('An uncertain read leaves only the affected scope candidates unmeasured', () => {
+    const {manifest, record, sources} = fixture();
+    const leaf = 'blog/display/second';
+    const second = manifest.files[0].declarations[1];
+    const site = (id, code) => ({...second, id, declaredScope: {type: 'websites', code}});
+    const store = {...second, id: 'existing', declaredScope: {type: 'stores', code: 'reading'}};
+    manifest.files[0].declarations.push(site('base', 'base'), site('other', 'other'), store);
+    manifest.scopes = {websites: {1: 'base', 2: 'other'}, stores: {4: 'reading'}};
+    manifest.storeWebsites = {4: '1'};
+    manifest.modularOrigins = {'default/blog/display/first': 'first', [`default/${leaf}`]: 'second',
+        [`websites/base/${leaf}`]: 'base', [`websites/other/${leaf}`]: 'other', [`stores/reading/${leaf}`]: 'existing'};
+    const uncertain = scope => ({...record, events: [], cacheReads: [{path: leaf, scope}]});
+    const limited = scope => merge(manifest, [record, uncertain(scope)], sources).warnings
+        .filter(warning => /without confirmed XML provenance/.test(warning.reason)).map(warning => warning.declaration);
+    assert.deepEqual(limited({type: 'stores', code: 'added_store', website: 'BASE'}), ['second', 'base']);
+    assert.deepEqual(limited({type: 'stores', code: '4'}), ['second', 'base', 'existing']);
+    assert.deepEqual(limited({type: 'websites', code: 'new_site'}), ['second']);
+    assert.deepEqual(limited({type: 'stores', code: 'added_store'}), ['second', 'base', 'other']);
+    for (const scope of [{type: 'group', code: 'a'}, {type: 'stores', id: '1'}, {type: 'default', code: 'reading'},
+        {type: 'websites', code: 'base', website: 'other'}, {type: 'stores', code: 'reading', website: ''}]) {
+        assert.throws(() => merge(manifest, [record, uncertain(scope)], sources), /Invalid cache read/);
+    }
+});
 test('XML reports reject stale, unknown, incomplete and changed-source evidence', () => {
     const {manifest, record, sources} = fixture();
     for (const patch of [{run: 'old'}, {manifest: 'old'}, {readHook: false}, {events: [{...record.events[0], id: 'unknown'}]},
@@ -39,6 +63,25 @@ test('XML reports reject stale, unknown, incomplete and changed-source evidence'
     }
     assert.throws(() => merge(manifest, [], sources));
     assert.throws(() => merge(manifest, [record], {[manifest.files[0].path]: Buffer.from('changed')}), /source changed/);
+});
+test('Cache uncertainty and proven XML reads aggregate independently of scope creation', () => {
+    const {manifest, record, sources} = fixture();
+    manifest.modularOrigins = {'default/blog/display/first': 'first', 'default/blog/display/second': 'second'};
+    const scope = {type: 'stores', code: 'new_store', website: 'base'};
+    const cached = {...record, events: [{...record.events[0], requestedScope: {type: scope.type, code: scope.code}}], cacheReads: [
+        {path: 'blog/display/first', scope}, {path: 'blog/display/second', scope},
+    ]};
+    const result = merge(manifest, [cached], sources);
+    const [first, second] = result.files[0].declarations;
+    assert.equal(first.state, 'covered');
+    assert.equal(first.evidence[0].requestedScope.code, 'new_store');
+    assert.equal(second.state, 'unmeasured');
+    for (const item of [first, second]) {
+        assert.match(result.warnings.find(warning => warning.declaration === item.id)?.reason, /without confirmed XML provenance/);
+    }
+    const external = merge(manifest, [{...record, events: []}], sources);
+    assert.equal(external.files[0].declarations[0].state, 'uncovered');
+    assert.equal(external.files[0].declarations[1].state, 'uncovered');
 });
 test('XML HTML preserves nested directories, source anchors, escaping and line colors', t => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-xml-report-'));
@@ -51,7 +94,7 @@ test('XML HTML preserves nested directories, source anchors, escaping and line c
     const source = fs.readFileSync(path.join(root, manifest.files[0].path + '.html'), 'utf8');
     assert.match(source, /id="L2" class="line partial"/);
     assert.match(source, /aria-label="Breadcrumb".*href="index.html">etc<\/a>/s);
-    assert.match(source, /Original source.*<details><summary>Declaration details/s);
+    assert.match(source, /Original source.*<details class="report-details">\s*<summary>Declaration details/s);
     assert.match(source, /&lt;script&gt;unsafe/);
     assert.doesNotMatch(source, /<script>unsafe/);
 });
@@ -82,6 +125,8 @@ test('XML report keeps its JSON and HTML links when the combined export exceeds 
     assert.deepEqual(readXmlJson(file), expected);
     const {requests, ...summary} = expected;
     assert.deepEqual(readXmlJson(file, {omit: ['requests']}), summary);
+    const paths = readXmlJson(file, {omit: ['requests'], mapRecords: {files: entry => entry.path}});
+    assert.deepEqual(paths.files, summary.files.map(entry => entry.path));
     assert.deepEqual(parse(fs.readFileSync(file, 'utf8')), expected);
     assert.match(fs.readFileSync(path.join(root, 'index.html'), 'utf8'), /href="coverage\.json"/);
     assert.match(fs.readFileSync(path.join(root, 'app/code/Acme/Blog/etc/index.html'), 'utf8'), /href="config\.xml\.html"/);
@@ -203,7 +248,7 @@ test('plugin counts use declaration areas and count each measured source line on
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-xml-plugin-report-'));
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
     writeReport(report, sources, root);
-    assert.match(fs.readFileSync(path.join(root, 'index.html'), 'utf8'), /Plugin registrations by area<\/th><td>1\/2 \(50\.00%\)/);
+    assert.match(fs.readFileSync(path.join(root, 'index.html'), 'utf8'), /Plugin registrations by area<\/th>\s*<td class="">1\/2 \(50\.00%\)/);
     const html = fs.readFileSync(path.join(root, file + '.html'), 'utf8');
     assert.match(html, /#L3.*Acme\\Concrete::save · before · covered/s);
     assert.match(html, /Acme\\Concrete::stream · around · unmeasured · Generator callback bodies execute on iteration/);
@@ -256,10 +301,10 @@ test('preference reports validate effective routes and publish healthy zero-hit 
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-xml-preference-report-'));
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
     writeReport(result, sources, root);
-    assert.match(fs.readFileSync(path.join(root, 'index.html'), 'utf8'), /Preferences by area<\/th><td>1\/2 \(50\.00%\)/);
+    assert.match(fs.readFileSync(path.join(root, 'index.html'), 'utf8'), /Preferences by area<\/th>\s*<td class="">1\/2 \(50\.00%\)/);
     assert.match(fs.readFileSync(path.join(root, file + '.html'), 'utf8'), /id="L3" class="line covered"/);
     writeReport(zero, sources, root);
-    assert.match(fs.readFileSync(path.join(root, 'index.html'), 'utf8'), /Preferences by area<\/th><td>0\/2 \(0\.00%\)/);
+    assert.match(fs.readFileSync(path.join(root, 'index.html'), 'utf8'), /Preferences by area<\/th>\s*<td class="">0\/2 \(0\.00%\)/);
 });
 
 test('virtual and constructor usage require live evidence and preserve independent totals and source highlights', t => {
@@ -308,9 +353,9 @@ test('virtual and constructor usage require live evidence and preserve independe
     t.after(() => fs.rmSync(output, {recursive: true, force: true}));
     writeReport(report, sources, output);
     const index = fs.readFileSync(path.join(output, 'index.html'), 'utf8');
-    assert.match(index, /Virtual type usage by area<\/th><td>1\/1 \(100\.00%\)/);
-    assert.match(index, /Constructor argument usage by area<\/th><td>0\/2 \(0\.00%\)/);
-    assert.match(index, /Object lifetime usage by area<\/th><td>0\/1 \(0\.00%\)/);
+    assert.match(index, /Virtual type usage by area<\/th>\s*<td class="">1\/1 \(100\.00%\)/);
+    assert.match(index, /Constructor argument usage by area<\/th>\s*<td class="">0\/2 \(0\.00%\)/);
+    assert.match(index, /Object lifetime usage by area<\/th>\s*<td class="">0\/1 \(0\.00%\)/);
     const html = fs.readFileSync(path.join(output, file + '.html'), 'utf8');
     assert.match(html, /\$items\[&quot;nested&quot;\]\[&quot;key&quot;\]/);
     assert.match(html, /New instance/);
@@ -389,8 +434,8 @@ test('creation and template selection remain facts without granting rendering cr
     t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
     writeReport(unrendered, sources, directory);
     const html = fs.readFileSync(path.join(directory, file + '.html'), 'utf8');
-    assert.match(html, /uncovered<small>block created · observed fact/);
-    assert.match(html, /uncovered<small>template selected · observed fact/);
+    assert.match(html, /uncovered\s*<small>block created · observed fact/);
+    assert.match(html, /uncovered\s*<small>template selected · observed fact/);
     const replaced = collect([...facts, event('template', 'layout-template-replaced')]);
     assert.equal(replaced.files[1].declarations[1].state, 'unmeasured');
     assert.equal(replaced.files[1].declarations[1].hits, 0);
@@ -426,9 +471,26 @@ test('XML reporting rejects a symlink to an otherwise identical layout source', 
         run: 'fresh', files: [{path: file, sourceHash: createHash('sha256').update(bytes).digest('hex')}]
     }));
     const {spawnSync} = require('node:child_process');
-    const result = spawnSync(process.execPath, [require.resolve('../bin/report-xml.cjs')], {cwd: root, encoding: 'utf8'});
+    const result = spawnSync(process.execPath, [projectFile('bin/report-xml.cjs')], {cwd: root, encoding: 'utf8'});
     assert.equal(result.status, 1);
     assert.match(result.stderr, /Symlinked XML source/);
+});
+
+test('XML reporting refuses a run in which a request kept its PHP coverage but failed XML collection', t => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-xml-failed-request-'));
+    t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+    const raw = path.join(root, 'coverage/raw/php/fresh');
+    fs.mkdirSync(raw, {recursive: true});
+    fs.writeFileSync(path.join(root, 'coverage/run.json'), JSON.stringify({id: 'fresh'}));
+    fs.writeFileSync(path.join(root, 'coverage/xml-manifest.json'), JSON.stringify({run: 'fresh', files: []}));
+    fs.writeFileSync(path.join(raw, 'request.pcov'), 'pcov');
+    fs.writeFileSync(path.join(raw, 'request.json'), JSON.stringify({run: 'fresh', xml: null}));
+    fs.writeFileSync(path.join(raw, 'request.xml-error'), 'Cannot attribute configuration read');
+    const {spawnSync} = require('node:child_process');
+    const result = spawnSync(process.execPath, [projectFile('bin/report-xml.cjs')], {cwd: root, encoding: 'utf8'});
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Failed XML collection\. The PHP report printed the reasons/);
+    assert.equal(fs.existsSync(path.join(root, 'coverage/xml')), false);
 });
 
 test('reference target observations retain zero hits and require independent native effects', () => {
@@ -1142,9 +1204,9 @@ test('a multiline layout attribute anchors and highlights only its lexical lines
     assert.match(fs.readFileSync(asset, 'utf8'), /\.covered\s*\{/);
     const index = fs.readFileSync(output + '/index.html', 'utf8');
     assert.match(index, /<link rel="stylesheet" href="report.css">/);
-    assert.match(index, /3\/4 \(75\.00%\)<\/td><td>1<\/td><td>2<\/td>/);
+    assert.match(index, /75\.00%<\/td><td class="count" data-level="warning">3 \/ 4<\/td>\s*<td class="">1<\/td><td class="">2<\/td>/);
     const directory = fs.readFileSync(require('node:path').join(output, require('node:path').dirname(path), 'index.html'), 'utf8');
-    assert.match(directory, /range\.xml\.html.*2\/3 \(66\.67%\)<\/td><td>1<\/td><td>1<\/td>/);
+    assert.match(directory, /range\.xml\.html.*?66\.67%<\/td><td class="count" data-level="warning">2 \/ 3<\/td>\s*<td class="">1<\/td><td class="">1<\/td>/s);
     assert.match(html, /Line coverage<\/strong> 2\/3 \(66\.67%\) · 1 uncovered · 1 unmeasured/);
     assert.doesNotMatch(html, /Internal file selection diagnostic|href="#L1">\/layout/);
     assert.match(fs.readFileSync(output + '/coverage.json', 'utf8'), /Internal file selection diagnostic/);

@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Copyright (c)  MageLens
+# SPDX-License-Identifier: Elastic-2.0
+# License: see LICENSE in the repository root.
+
+# Deliberately accept only the documented flat YAML string mapping. No eval,
+# shell expansion, host YAML package, or bootstrapping container is needed.
+load_dependencies() {
+    local file=$1 line key value seen=' ' number=0 required series
+    local double='^([A-Z][A-Z0-9_]*):[[:space:]]+"([a-zA-Z0-9_./:@+-]+)"[[:space:]]*(#.*)?$'
+    local single="^([A-Z][A-Z0-9_]*):[[:space:]]+'([a-zA-Z0-9_./:@+-]+)'[[:space:]]*(#.*)?$"
+    [[ -f "$file" ]] || { printf 'Missing dependency configuration: %s\n' "$file" >&2; return 1; }
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        number=$((number + 1))
+        line=${line%$'\r'}
+        [[ "$line" =~ ^[[:space:]]*(#.*)?$ ]] && continue
+        if [[ "$line" =~ $double || "$line" =~ $single ]]; then
+            key=${BASH_REMATCH[1]} value=${BASH_REMATCH[2]}
+        else
+            printf '%s:%s: expected KEY: "value" (a flat YAML string mapping).\n' "$file" "$number" >&2
+            return 1
+        fi
+        case "$key" in
+            MAGENTO_VERSION|MAGEOS_VERSION|MARKSHUST_DOCKER_MAGENTO_VERSION|COMPOSER_VERSION|PCOV_VERSION|OPENTELEMETRY_VERSION|BLACKFIRE_VERSION|PIE_VERSION|MAGERUN_VERSION|CYPRESS_VERSION|CYPRESS_GLOBBY_VERSION|PLAYWRIGHT_VERSION|HYVA_VERSION|TEMPLATE_COVERAGE_VERSION|CYPRESS_CODE_COVERAGE_VERSION|ISTANBUL_LIB_COVERAGE_VERSION|ISTANBUL_LIB_INSTRUMENT_VERSION|ISTANBUL_LIB_REPORT_VERSION|ISTANBUL_REPORTS_VERSION|NYC_VERSION|HTML_VALIDATE_VERSION|MUSTACHE_VERSION)
+                [[ "$value" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$ ]] || {
+                    printf '%s: %s must be an exact release version.\n' "$file" "$key" >&2; return 1;
+                } ;;
+            CORE_VERSION)
+                [[ "$value" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]] || {
+                    printf '%s: CORE_VERSION must be an exact Core tag version.\n' "$file" >&2; return 1;
+                } ;;
+            CORE_SHA512)
+                [[ "$value" =~ ^[a-f0-9]{128}$ ]] || {
+                    printf '%s: CORE_SHA512 must be a SHA-512 checksum.\n' "$file" >&2; return 1;
+                } ;;
+            CHROME_VERSION)
+                [[ "$value" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+                    printf '%s: CHROME_VERSION must be an exact four-part release version.\n' "$file" >&2; return 1;
+                } ;;
+            BLACKFIRE_AMD64_SHA256|BLACKFIRE_ARM64_SHA256|CHROME_LINUX_X64_SHA256|CHROME_LINUX_ARM64_SHA256|MAGERUN_SHA256|OPENTELEMETRY_SHA256)
+                [[ "$value" =~ ^[a-f0-9]{64}$ ]] || {
+                    printf '%s: %s must be a SHA-256 checksum.\n' "$file" "$key" >&2; return 1;
+                } ;;
+            PHP_IMAGE|PHP_IMAGE_84)
+                series=8.5
+                [[ "$key" != PHP_IMAGE_84 ]] || series=8.4
+                [[ "$value" =~ ^php:([0-9]+\.[0-9]+\.[0-9]+)-fpm-bookworm(@sha256:[a-f0-9]{64})?$ && "${BASH_REMATCH[1]%.*}" == "$series" ]] || {
+                    printf '%s: %s must be an exact official php:%s.Z-fpm-bookworm image, optionally pinned by sha256 digest.\n' "$file" "$key" "$series" >&2; return 1;
+                } ;;
+            RUNNER_IMAGE|PLAYWRIGHT_RUNNER_IMAGE)
+                [[ "$value" =~ ^[a-zA-Z0-9][a-zA-Z0-9./:_-]*:[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] || {
+                    printf '%s: %s must be an image:tag.\n' "$file" "$key" >&2; return 1;
+                } ;;
+            *) printf '%s: unknown dependency key %s.\n' "$file" "$key" >&2; return 1 ;;
+        esac
+        [[ "$seen" != *" $key "* ]] || { printf '%s: duplicate key %s.\n' "$file" "$key" >&2; return 1; }
+        seen+="$key "
+        export "$key=$value"
+        if [[ ${2:-} == --print-pins && "$key" != *_SHA256 && "$key" != *_SHA512 ]]; then printf '%s=%s\n' "$key" "$value"; fi
+    done < "$file"
+    for required in MAGENTO_VERSION MAGEOS_VERSION MARKSHUST_DOCKER_MAGENTO_VERSION PHP_IMAGE PHP_IMAGE_84 COMPOSER_VERSION PCOV_VERSION OPENTELEMETRY_VERSION OPENTELEMETRY_SHA256 BLACKFIRE_VERSION BLACKFIRE_AMD64_SHA256 BLACKFIRE_ARM64_SHA256 PIE_VERSION MAGERUN_VERSION MAGERUN_SHA256 CYPRESS_VERSION CYPRESS_GLOBBY_VERSION PLAYWRIGHT_VERSION CHROME_VERSION CHROME_LINUX_X64_SHA256 CHROME_LINUX_ARM64_SHA256 HYVA_VERSION TEMPLATE_COVERAGE_VERSION CYPRESS_CODE_COVERAGE_VERSION ISTANBUL_LIB_COVERAGE_VERSION ISTANBUL_LIB_INSTRUMENT_VERSION ISTANBUL_LIB_REPORT_VERSION ISTANBUL_REPORTS_VERSION NYC_VERSION HTML_VALIDATE_VERSION MUSTACHE_VERSION CORE_VERSION CORE_SHA512 RUNNER_IMAGE PLAYWRIGHT_RUNNER_IMAGE; do
+        [[ "$seen" == *" $required "* ]] || { printf '%s: missing dependency %s.\n' "$file" "$required" >&2; return 1; }
+    done
+    PHP_IMAGE_85=$PHP_IMAGE
+    select_php 8.5
+}
+
+valid_php_series() {
+    [[ "$1" == 8.4 || "$1" == 8.5 ]]
+}
+
+select_php() {
+    local series=$1 image
+    case "$series" in
+        8.4) image=$PHP_IMAGE_84 ;;
+        8.5) image=$PHP_IMAGE_85 ;;
+        *) printf 'Unsupported PHP version: %s. Choose 8.4 or 8.5.\n' "$series" >&2; return 1 ;;
+    esac
+    PHP_VERSION=${image#php:}
+    PHP_VERSION=${PHP_VERSION%%-*}
+    APPLICATION_PHP_IMAGE="magelens-php-base:${PHP_VERSION}-markshust${MARKSHUST_DOCKER_MAGENTO_VERSION}"
+    export PHP_IMAGE="$image" PHP_VERSION MAGELENS_PHP_SERIES="$series"
+}

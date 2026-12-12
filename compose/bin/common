@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+# Copyright (c)  MageLens
+# SPDX-License-Identifier: Elastic-2.0
+# License: see LICENSE in the repository root.
+
+set -euo pipefail
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$ROOT"
+source "$ROOT/bin/dependencies"
+load_dependencies "$ROOT/dependencies.yaml"
+export LOCAL_UID=$(id -u) LOCAL_GID=$(id -g)
+MAGELENS_THEME=luma MAGELENS_RUNNER=cypress MAGELENS_PLATFORM=magento
+unsupported_legacy_hyva() {
+    printf '%s\n' 'Legacy non-CSP Hyva (--nocsp / hyva-legacy) is no longer supported.' \
+        'Back up the existing application and database. Migrate customizations to Hyva CSP in a separate checkout using --hyva, the same platform flag, and a different Docker project, domain and ports.' \
+        'Keep the existing profile, Docker project and data unchanged; use the previous MageLens release to manage that installation. See README.md.' >&2
+    exit 1
+}
+legacy_php_version() (
+    command -v docker >/dev/null || return 1
+    source "$ROOT/bin/compose-project"
+    # Identify the saved project's existing service, including a stopped one.
+    local container version checkout format
+    format='{{range .Config.Env}}{{if eq (index (split . "=") 0) "PHP_VERSION"}}{{println .}}{{end}}{{end}}'
+    unset COMPOSE_PROJECT_NAME
+    if resolve_compose_project; then
+        checkout=$(pwd -P)
+        if container=$(docker ps -a --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" \
+            --filter "label=com.docker.compose.project.working_dir=$checkout" --filter "label=com.docker.compose.service=phpfpm" \
+            --filter "label=com.docker.compose.oneoff=False" --format '{{.ID}}') && [[ "${container%%$'\n'*}" =~ ^[a-f0-9]{12}$ ]] && \
+            version=$(docker container inspect --format "$format" "${container%%$'\n'*}") && [[ "$version" =~ ^PHP_VERSION=8\.[45]\.[0-9]+$ ]]; then
+            printf '%s\n' "$version"
+            return
+        fi
+    fi
+    # The saved portable image can still identify a prebuilt installation
+    # after its service container has been removed.
+    [[ -n "$1" ]] || return 1
+    docker image inspect --format "$format" "$1"
+)
+
+legacy_php_series() {
+    local version line image=''
+    if [[ -f .runtime/compose.images.yaml ]]; then
+        image=$(awk '$1 == "PHP_IMAGE:" {print $2; exit}' .runtime/compose.images.yaml)
+        [[ "$image" =~ ^ghcr\.io/magelens/php@sha256:[a-f0-9]{64}$ ]] || image=''
+    fi
+    if version=$(legacy_php_version "$image" 2>/dev/null) && [[ "$version" =~ ^PHP_VERSION=(8\.[45])\.[0-9]+$ ]]; then
+        printf '%s\n' "${BASH_REMATCH[1]}"
+        return
+    fi
+    # Source builds record the official base pin before Docker starts.
+    if [[ -z "$image" && -f .runtime/php-base.Dockerfile ]]; then
+        while IFS= read -r line; do
+            if [[ "$line" =~ ^FROM[[:space:]]php:(8\.[45])\.[0-9]+-fpm-bookworm(@sha256:[a-f0-9]{64})?[[:space:]]AS[[:space:]]base$ ]]; then
+                printf '%s\n' "${BASH_REMATCH[1]}"
+                return
+            fi
+        done < .runtime/php-base.Dockerfile
+    fi
+    printf '%s\n' 8.4
+}
+
+if [[ -f .runtime/install-profile ]]; then
+    read -r MAGELENS_THEME MAGELENS_RUNNER MAGELENS_PLATFORM saved_php extra < .runtime/install-profile
+    # Profiles created before Mage-OS support contain just the theme and runner.
+    MAGELENS_PLATFORM=${MAGELENS_PLATFORM:-magento}
+    [[ "$MAGELENS_THEME" != hyva-legacy ]] || unsupported_legacy_hyva
+    [[ "$MAGELENS_THEME" == luma || "$MAGELENS_THEME" == hyva ]] && [[ "$MAGELENS_RUNNER" == cypress || "$MAGELENS_RUNNER" == playwright ]] && [[ "$MAGELENS_PLATFORM" == magento || "$MAGELENS_PLATFORM" == mageos ]] && [[ -z "${extra:-}" ]] && { [[ -z "$saved_php" ]] || valid_php_series "$saved_php"; } \
+        || { printf 'Invalid .runtime/install-profile.\n' >&2; exit 1; }
+    if [[ -n "$saved_php" ]]; then
+        select_php "$saved_php"
+    elif [[ "${MAGELENS_DEFER_LEGACY_PHP:-}" != 1 ]]; then
+        select_php "$(legacy_php_series)"
+    fi
+fi
+select_platform() {
+    case "$MAGELENS_PLATFORM" in
+        magento) MAGELENS_PLATFORM_VERSION=$MAGENTO_VERSION; MAGELENS_PLATFORM_NAME='Magento Open Source' ;;
+        mageos) MAGELENS_PLATFORM_VERSION=$MAGEOS_VERSION; MAGELENS_PLATFORM_NAME='Mage-OS' ;;
+        *) printf 'Invalid platform: %s\n' "$MAGELENS_PLATFORM" >&2; return 1 ;;
+    esac
+    export MAGELENS_PLATFORM MAGELENS_PLATFORM_VERSION MAGELENS_PLATFORM_NAME
+}
+select_platform
+export MAGELENS_THEME MAGELENS_RUNNER
+dc() {
+    source "$ROOT/bin/compose-project"
+    resolve_compose_command_project "$@" || return 1
+    # PHP is rebuilt from the upstream recipe on the pinned official security
+    # release. Other service images are inherited directly by Compose.
+    local sources=() images=()
+    [[ ! -f "$ROOT/.runtime/compose.sources.json" ]] || sources=(-f "$ROOT/.runtime/compose.sources.json")
+    [[ ! -f "$ROOT/.runtime/compose.images.yaml" ]] || images=(-f "$ROOT/.runtime/compose.images.yaml")
+    MAGELENS_PHP_IMAGE="$APPLICATION_PHP_IMAGE" docker compose --project-directory "$ROOT" -f "$ROOT/compose.yaml" ${sources[@]+"${sources[@]}"} ${images[@]+"${images[@]}"} "$@"
+}
+say() { printf '\n==> %s\n' "$*"; }
+fail() { printf '\nError: %s\n' "$*" >&2; exit 1; }
+download_with_retry() {
+    local magelens_download_attempt magelens_download_status
+    for magelens_download_attempt in 1 2 3 4; do
+        if "$@"; then return 0; else magelens_download_status=$?; fi
+        # An interrupted command must not start another download.
+        [[ "$magelens_download_status" != 130 && "$magelens_download_status" != 143 ]] || return "$magelens_download_status"
+        (( magelens_download_attempt < 4 )) || return "$magelens_download_status"
+        printf 'Download failed (status %s); retrying in %s seconds (%s/4).\n' "$magelens_download_status" "$((magelens_download_attempt * 5))" "$((magelens_download_attempt + 1))" >&2
+        sleep "$((magelens_download_attempt * 5))"
+    done
+}
+start_dependencies() {
+    if ! dc up -d --wait --wait-timeout 180 db redis opensearch runner; then
+        dc ps -a >&2 || true
+        dc logs --tail 80 db redis opensearch runner >&2 || true
+        fail 'A required service could not start. See its logs above, then rerun the command.'
+    fi
+}
+start_php_for_setup() {
+    # An earlier install may leave a running, unhealthy container or stale source
+    # mounts. Stop web traffic and give setup a fresh FPM process and health state.
+    dc stop -t 60 app phpfpm
+    # Fresh named volumes belong to root. Initialize them before non-root PHP starts.
+    dc run --rm --no-deps --user root phpfpm chown "$LOCAL_UID:$LOCAL_GID" /sock /var/www/.composer /bootstrap
+    if ! dc up -d --no-deps --force-recreate --wait --wait-timeout 60 phpfpm; then
+        dc ps -a phpfpm >&2 || true
+        dc logs --tail 50 phpfpm >&2 || true
+        local container
+        container=$(dc ps -a -q phpfpm) || container=''
+        if [[ -n "$container" ]]; then
+            docker inspect --format '{{json .State.Health}}' "$container" >&2 || true
+        fi
+        fail 'PHP-FPM could not start. See its health-check results and container logs above.'
+    fi
+}
+preflight() {
+    command -v docker >/dev/null || fail 'Install Docker with Compose v2.24.4 or newer, then rerun ./install.sh.'
+    docker info >/dev/null 2>&1 || fail 'Docker is unavailable. Start Docker and ensure your user can run docker info.'
+    local version
+    version=$(docker compose version --short | sed 's/^v//')
+    [[ "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+) ]] || fail 'Cannot determine Docker Compose version.'
+    (( BASH_REMATCH[1] > 2 || (BASH_REMATCH[1] == 2 && (BASH_REMATCH[2] > 24 || (BASH_REMATCH[2] == 24 && BASH_REMATCH[3] >= 4))) )) || fail 'Docker Compose v2.24.4+ is required for upstream service overrides.'
+}
+lock_workflow() {
+    mkdir -p .runtime
+    mkdir .runtime/workflow.lock 2>/dev/null || fail 'Another install/coverage run is active. If interrupted, remove .runtime/workflow.lock after checking Docker.'
+    trap 'rmdir "$ROOT/.runtime/workflow.lock"' EXIT
+}

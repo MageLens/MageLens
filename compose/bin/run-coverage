@@ -1,0 +1,338 @@
+#!/usr/bin/env bash
+# Copyright (c)  MageLens
+# SPDX-License-Identifier: Elastic-2.0
+# License: see LICENSE in the repository root.
+
+source "$(dirname "$0")/common"
+source "$ROOT/bin/coverage-cleanup"
+if [[ -n ${MAGELENS_STORE_ADAPTER:-} ]]; then
+    [[ $MAGELENS_STORE_ADAPTER == warden || $MAGELENS_STORE_ADAPTER == ddev ]] || fail "Unknown store adapter: $MAGELENS_STORE_ADAPTER"
+    source "$ROOT/docker/$MAGELENS_STORE_ADAPTER/adapter.sh"
+    export MAGELENS_RUNNER=playwright
+else
+    source "$ROOT/bin/environment"
+fi
+start_services=0
+refresh_cache=0
+refresh_assets=0
+restart_php=0
+measure=0
+readme_options=()
+report_options=()
+runner=${MAGELENS_RUNNER:-cypress}
+for option in "$@"; do
+    case "$option" in
+        --start) start_services=1 ;;
+        --refresh-cache) refresh_cache=1 ;;
+        --refresh-assets) refresh_assets=1 ;;
+        --restart-php) restart_php=1 ;;
+        --update-readme) readme_options=(--update-readme) ;;
+        --include-machine-report) report_options=(--include-machine-report) ;;
+        --measure) measure=1 ;;
+        --runner=cypress) runner=cypress ;;
+        --runner=playwright) runner=playwright ;;
+        --help|-h)
+            cat <<'HELP'
+Usage: ./bin/run-coverage [options]
+
+Run the selected browser suite and shared CLI tests, then create fresh coverage reports using the running environment.
+
+  --start           Start stopped application services before the run
+  --refresh-cache   Clean Magento caches (for example after layout/config changes)
+  --refresh-assets  Clear published static assets and Magento caches
+  --restart-php     Restart PHP-FPM before the run
+  --update-readme   Mark README badges pending, then update them after the reports are validated
+  --include-machine-report Also write the SQLite coverage database (coverage/report.sqlite)
+  --measure         Also record stage durations, the environment and data sizes in that database
+                    (requires --include-machine-report)
+  --runner=cypress|playwright Assert the installed runner (defaults to saved selection)
+  --help            Show this help
+
+Source edits and theme selections are picked up automatically. Options can be combined.
+HELP
+            exit 0 ;;
+        *) fail "Unknown option: $option. Use --help for available refresh options." ;;
+    esac
+done
+(( !measure || ${#report_options[@]} )) \
+    || fail '--measure requires --include-machine-report: measurements are stored in coverage/report.sqlite.'
+(( measure )) && report_options+=(--measure)
+[[ "$runner" == "${MAGELENS_RUNNER:-cypress}" ]] || fail 'This runner is not installed. Rerun ./install.sh with the required runner selection.'
+preflight
+if [[ -z ${MAGELENS_STORE_ADAPTER:-} ]]; then
+    [[ -f .runtime/installed ]] || fail 'Run ./install.sh first.'
+    installed_runtime=$(cat .runtime/installed)
+    [[ "$installed_runtime" == 6 ]] \
+        || fail 'Rerun ./install.sh with your saved platform, theme and runner flags to install the current browser runner and PHP coverage hooks.'
+fi
+case ${MAGELENS_STORE_ADAPTER:-} in
+    warden) [[ .runtime/workflow.lock -ef .runtime/warden-session/workflow.lock ||
+                .runtime/workflow.lock -ef .runtime/warden-session/workflow ]] || fail 'Start Warden coverage through bin/warden-coverage.' ;;
+    ddev)   [[ .runtime/workflow.lock -ef .runtime/ddev-session/workflow.lock ]] || fail 'Start DDEV coverage through bin/ddev-coverage.' ;;
+    '')     lock_workflow ;;
+esac
+# Discover specs before checking fixtures, starting coverage or replacing the previous report.
+discovery=(runner_exec)
+if (( start_services )); then discovery=(dc run --rm --no-deps -T runner); fi
+selection_file=.runtime/browser-spec-selection.json
+rm -f -- "$selection_file"
+"${discovery[@]}" node bin/project.cjs "$runner" --write-selection "$selection_file" || {
+    status=$?
+    (( status != 3 && ! start_services )) || exit "$status"
+    fail 'Cannot discover tests on the browser runner. If services are stopped, use ./bin/run-coverage --start.'
+}
+demo_selected=0
+if "${discovery[@]}" node bin/project.cjs "$runner" --read-selection "$selection_file"; then
+    demo_selected=1
+else
+    (( $? == 4 )) || fail 'Cannot read the selected browser specs.'
+fi
+if (( demo_selected )); then
+    demo_variant=Cypress
+    [[ "$runner" != playwright ]] || demo_variant=Playwright
+    [[ -f "${MAGELENS_STORE_SOURCE:-src}/app/code/Magefan/Blog/Test/$demo_variant/fixtures.cjs" ]] ||
+        fail 'Rerun ./install.sh --demo with your saved platform, theme and runner flags to upgrade the demo fixtures.'
+    if [[ -s .runtime/demo-install.json ]]; then
+        say "Demo revisions: $(cat .runtime/demo-install.json)"
+    fi
+    [[ -s .runtime/demo-fixtures.json ]] ||
+        fail 'Prepare the sample data using docs/coverage.md before running demo coverage.'
+fi
+report_link=src/pub/media/coverage
+[[ -z ${MAGELENS_STORE_ADAPTER:-} ]] || report_link=''
+report_target=../../../coverage/.site
+if [[ -L "$report_link" ]]; then
+    case "$(readlink "$report_link")" in
+        "$report_target"|../../../coverage) rm "$report_link" ;;
+    esac
+fi
+if [[ -e "$report_link" || -L "$report_link" ]]; then
+    fail "Cannot publish coverage: $report_link already exists and is not the MageLens report symlink. Move it aside first."
+fi
+if (( start_services )); then
+    start_environment || fail 'A required service could not start. See its logs above.'
+fi
+if (( restart_php )); then
+    restart_php_process
+fi
+runner_exec true || fail 'Cannot access the browser runner. Check the diagnostics above; if services are stopped, use ./bin/run-coverage --start.'
+# A suite left running by an interrupted run would add its records to this run's coverage.
+if [[ -f .runtime/runner-suite ]]; then
+    runner_exec bash bin/runner-suite check || fail 'Coverage did not start. See the message above.'
+fi
+if [[ "$runner" == playwright ]]; then
+    runner_exec node -e "require.resolve('@magelens/magento-template-coverage/playwright')" >/dev/null \
+        || fail 'Playwright coverage requires template coverage 1.2 or newer. Update dependencies.yaml and rerun ./install.sh --playwright.'
+fi
+php_exec php /application/docker/php/collection.php stop || fail 'Cannot prepare PHP collection. If services are stopped, use --start.'
+report_ready=0
+suite_started=0
+report_url=''
+# With --measure one writer process in the runner records each stage as the run goes on
+# (bin/measure.cjs); events reach it through a FIFO, so a stage costs no extra docker exec.
+measure_pid=''
+start_measuring() {
+    # Measurements must not stop the run: without the FIFOs it goes on unmeasured.
+    if ! measure_directory=$(mktemp -d "${TMPDIR:-/tmp}/magelens-measure.XXXXXX") \
+        || ! mkfifo "$measure_directory/events" "$measure_directory/ready"; then
+        printf 'Measurements are disabled for this run: cannot create the measurement FIFOs.\n' >&2
+        [[ -z "$measure_directory" ]] || rm -rf "$measure_directory"
+        return 0
+    fi
+    runner_exec -e MAGELENS_PLATFORM="${MAGELENS_PLATFORM:-}" -e MAGELENS_THEME="${MAGELENS_THEME:-}" node bin/measure.cjs \
+        < "$measure_directory/events" > "$measure_directory/ready" &
+    measure_pid=$!
+    exec 5>"$measure_directory/events"
+    # Stages start once the writer has loaded, so its start-up is not counted in preparation.
+    local ready=''
+    read -r -t 120 ready < "$measure_directory/ready" || true
+    if [[ "$ready" != ready ]]; then
+        printf 'Measurements are disabled for this run: the measurement writer did not start.\n' >&2
+        exec 5>&-
+        kill "$measure_pid" 2>/dev/null || true
+        wait "$measure_pid" || true
+        rm -rf "$measure_directory"
+        measure_pid=''
+    fi
+}
+measure_event() {
+    [[ -n "$measure_pid" ]] || return 0
+    # A writer that stopped must not stop the run: the write fails with EPIPE instead of SIGPIPE.
+    (trap '' PIPE; printf '%s\n' "$*" >&5) 2>/dev/null || true
+}
+finish_measuring() {
+    [[ -n "$measure_pid" ]] || return 0
+    measure_event finish "$1"
+    exec 5>&-
+}
+# An interrupt also stops the writer's docker exec; the writer records that as an interruption.
+wait_measuring() {
+    [[ -n "$measure_pid" ]] || return 0
+    wait "$measure_pid" || (( $1 == 130 || $1 == 143 )) \
+        || printf 'Measurements are incomplete: the measurement writer failed. See the output above.\n' >&2
+    rm -rf "$measure_directory"
+    measure_pid=''
+}
+publish_report() {
+    if [[ -z "$report_link" ]]; then
+        report_url="$ROOT/coverage/index.html"
+        [[ -s "$report_url" ]]
+        return
+    fi
+    report_url=$(php_exec php /application/docker/php/report-url.php) || return 1
+    [[ "$report_url" == http://* || "$report_url" == https://* ]] || return 1
+    runner_exec node bin/public-report.cjs || return 1
+    web_exec test -r /var/www/coverage/.site/index.html || return 1
+    ln -s "$report_target" "$report_link"
+}
+cleanup() {
+    local result=$?
+    local exit_code=$result
+    # TERM is not trapped, so it does not wait for the running suite; bash then runs this trap with
+    # status 0. Every other early end exits non-zero, so status 0 without a report is a fatal signal.
+    (( exit_code || report_ready )) || exit_code=143
+    # Failed suites do not stop the run, but its outcome is failed.
+    [[ -z "$failed_suites" ]] || (( exit_code )) || exit_code=1
+    trap - EXIT
+    # Stages still running end here, so the cleanup below counts only in the run stage.
+    measure_event stop "$exit_code"
+    # A second Ctrl-C must not skip stopping the suite, the collection and the fixtures.
+    trap '' INT TERM
+    # docker exec does not pass the interrupt on: stop a suite that still runs in the runner,
+    # also when the run ended before the suite wrote its record.
+    if (( suite_started && exit_code )); then
+        cleanup_coverage --stop-suite || result=1
+    else
+        cleanup_coverage || result=1
+    fi
+    trap 'exit 130' INT
+    trap - TERM
+    # A failed cleanup fails the run, so the run stage ends only after it.
+    (( exit_code )) || exit_code=$result
+    finish_measuring "$exit_code"
+    # Publication copies coverage/, so the writer must have closed the database first.
+    wait_measuring "$exit_code"
+    if (( result == 0 && report_ready )); then
+        publish_report || { printf 'Cannot publish the coverage report through pub/media. Local reports remain in coverage/.\n' >&2; result=1; }
+    fi
+    if [[ -z ${MAGELENS_STORE_ADAPTER:-} ]]; then
+        rmdir "$ROOT/.runtime/workflow.lock" || result=1
+    fi
+    local published=0
+    if (( result == 0 && report_ready )); then
+        printf '\nOpen the combined coverage report: %s\n' "$report_url"
+        published=1
+    elif [[ -L "$report_link" && "$(readlink "$report_link")" == "$report_target" ]]; then
+        rm -f "$report_link"
+    fi
+    if [[ -n "$failed_suites" ]]; then
+        if (( published )); then
+            printf '\nTests failed in the %s. The reports include their results.\n' "$failed_suites" >&2
+        else
+            printf '\nThe %s failed. No report was published.\n' "$failed_suites" >&2
+        fi
+        (( result )) || result=1
+    fi
+    exit "$result"
+}
+failed_suites=''
+record_failure() {
+    [[ "$1" != 130 && "$1" != 143 ]] || exit "$1"
+    failed_suites+="${failed_suites:+ and the }$2"
+}
+trap cleanup EXIT
+# An interrupted run publishes nothing, even when a suite exits normally after the signal.
+trap 'exit 130' INT
+cleanup_hooks
+# Older running containers need the new report mount and static location.
+if [[ -n "$report_link" ]]; then
+    web_exec sh -c 'test -d /var/www/coverage && grep -q "location ^~ /media/coverage/" /etc/nginx/conf.d/default.conf' \
+        || fail 'Rerun ./install.sh with your saved platform, theme and runner flags to enable report publication.'
+    mkdir -p src/pub/media
+fi
+if (( refresh_cache && !refresh_assets )); then
+    php_exec php bin/magento cache:clean
+fi
+(( measure )) && start_measuring
+measure_event start preparation
+say 'Preparing fresh coverage'
+php_exec php /application/docker/php/theme-scope.php > .runtime/active-themes.json
+runner_exec -e MAGELENS_RUNNER="$runner" node bin/prepare.cjs --theme-roots .runtime/active-themes.json ${readme_options[@]+"${readme_options[@]}"}
+measure_event prepared
+if (( refresh_assets )); then
+    php_exec bash /application/docker/php/refresh-assets.sh
+fi
+touch .runtime/hooks-active
+php_exec php /application/docker/php/project-hooks.php before
+php_exec php /application/docker/php/project-hooks.php prepare > coverage/project-fixtures.json
+if (( demo_selected )); then
+    runner_exec node -e '
+        const { readFileSync, writeFileSync } = require("node:fs");
+        const output = "coverage/project-fixtures.json";
+        const read = path => JSON.parse(readFileSync(path, "utf8"));
+        const project = read(output);
+        const { Magefan_Blog } = read(".runtime/demo-fixtures.json");
+        if (!Magefan_Blog || !Magefan_Blog.warmupPaths?.length) throw new Error("Prepare the Blog sample data before running coverage.");
+        writeFileSync(output, JSON.stringify({ ...project, Magefan_Blog }) + "\n");
+    '
+fi
+php_exec php /application/docker/php/xml-manifest.php
+measure_event end preparation
+measure_event start warm-up
+say 'Warming the storefront and fixture pages in a separate browser (up to 10 minutes)'
+browser_script=bin/run-browser.cjs
+[[ "$runner" == playwright ]] && browser_script=bin/run-playwright.cjs
+suite_started=1
+if runner_exec bash bin/runner-suite run timeout --signal=TERM --kill-after=10s 600s node "$browser_script" --warmup; then
+    say 'Browser warm-up completed; starting fresh coverage collection'
+else
+    result=$?
+    if [[ "$result" == 124 || "$result" == 137 ]]; then
+        printf 'Browser warm-up exceeded its 10-minute limit.\n' >&2
+    fi
+    printf 'Warm-up failed. Inspect coverage/warmup-results.json, coverage/warmup-diagnostics.json and coverage/warmup-screenshots/.\n' >&2
+    exit "$result"
+fi
+measure_event end warm-up
+php_exec php /application/docker/php/manifest.php
+php_exec php /application/docker/php/collection.php start
+say "Running the full $runner suite (preparation: ${SECONDS}s)"
+# A failed suite does not stop the remaining tests or the reports; the run still exits non-zero.
+browser_status=0
+measure_event start browser-suite
+browser_args=()
+if [[ "$runner" == cypress ]]; then browser_args=(--selection "$selection_file"); fi
+runner_exec bash bin/runner-suite run node "$browser_script" ${browser_args[@]+"${browser_args[@]}"} || browser_status=$?
+measure_event end browser-suite "$browser_status"
+(( browser_status == 0 )) || record_failure "$browser_status" "$runner suite"
+say 'Running shared Magento CLI tests'
+cli_status=0
+measure_event start cli-suite
+"$ROOT/bin/cli-relay" || cli_status=$?
+measure_event end cli-suite "$cli_status"
+(( cli_status == 0 )) || record_failure "$cli_status" 'CLI suite'
+# Finalization checks each suite's published test outcome against its exit status.
+run_id=$(runner_exec node -p "require('./coverage/run.json').id") || run_id=''
+[[ "$run_id" =~ ^[0-9a-f]{32}$ ]] || fail 'Cannot read the current run ID from coverage/run.json.'
+printf '{"run":"%s","%s":%d,"cli":%d}\n' "$run_id" "$runner" "$browser_status" "$cli_status" > coverage/suite-status.json
+say 'Generating coverage reports'
+measure_event start php-report
+php_exec php /application/docker/php/report.php
+measure_event end php-report
+measure_event start xml-check
+php_exec php /application/docker/php/xml-manifest.php check
+measure_event end xml-check
+if (( measure )); then
+    # Separate runner commands give each report step its own stage.
+    for step in browser-report:report-browser xml-report:report-xml attribution-report:report-attribution; do
+        measure_event start "${step%%:*}"
+        runner_exec node "bin/${step#*:}.cjs"
+        measure_event end "${step%%:*}"
+    done
+    measure_event start finalize
+    runner_exec node bin/finalize.cjs ${readme_options[@]+"${readme_options[@]}"} "${report_options[@]}"
+    measure_event end finalize
+else
+    runner_exec sh -c 'node bin/report-browser.cjs && node bin/report-xml.cjs && node bin/report-attribution.cjs && node bin/finalize.cjs "$@"' sh ${readme_options[@]+"${readme_options[@]}"} ${report_options[@]+"${report_options[@]}"}
+fi
+report_ready=1

@@ -2,25 +2,28 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {projectFile} = require('./project-path.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {spawnSync} = require('node:child_process');
+const {DatabaseSync} = require('node:sqlite');
 
+const runId = '0123456789abcdef0123456789abcdef';
 function workflow(t, args = [], failure = '', interrupted = false, runner = 'cypress', installedVersion = '6', setup = () => {}) {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-workflow-'));
+    const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-workflow-')));
     t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
     for (const name of ['bin', '.runtime', 'coverage']) fs.mkdirSync(path.join(directory, name));
-    for (const file of ['run-coverage', 'public-report.cjs']) {
-        fs.copyFileSync(path.resolve(__dirname, '../bin', file), path.join(directory, 'bin', file));
+    for (const file of ['run-coverage', 'coverage-cleanup', 'environment', 'project.cjs', 'public-report.cjs']) {
+        fs.copyFileSync(projectFile('bin', file), path.join(directory, 'bin', file));
     }
     fs.writeFileSync(path.join(directory, '.runtime/installed'), installedVersion + '\n');
     if (interrupted) fs.writeFileSync(path.join(directory, '.runtime/hooks-active'), '');
     fs.writeFileSync(path.join(directory, 'bin/cli-relay'), `#!/usr/bin/env bash
 echo cli-relay >> calls
-[[ "$TEST_FAILURE" != cli ]]
+[[ "$TEST_FAILURE" != cli && "$TEST_FAILURE" != both ]]
 `, {mode: 0o755});
     fs.writeFileSync(path.join(directory, 'bin/common'), `
 set -euo pipefail
@@ -30,40 +33,255 @@ preflight() { :; }
 say() { printf '%s\\n' \"$*\"; }
 fail() { echo "$*" >&2; exit 1; }
 lock_workflow() { mkdir .runtime/workflow.lock; trap 'rmdir .runtime/workflow.lock' EXIT; }
+[[ "$TEST_FAILURE" != mkfifo ]] || mkfifo() { return 1; }
 dc() {
     printf '%s\\n' "$*" >> calls
     case "$*" in
+        *project.cjs*)
+            if [[ "$TEST_FAILURE" == empty-suite ]]; then
+                echo "No ${runner === "playwright" ? "Playwright" : "Cypress"} tests available"; return 3
+            fi
+            if [[ "$1" == run ]]; then shift 5; else shift 3; fi
+            if [[ "$4" == --write-selection && ! -f src/app/code/Magefan/Blog/.magelens-demo ]]; then
+                if [[ "$TEST_FAILURE" == invalid-selection ]]; then
+                    printf '{"runner":"%s","specs":[]}' "$3" > "$5"
+                else
+                    printf '{"runner":"%s","specs":["custom-spec.js"]}' "$3" > "$5"
+                fi
+                return
+            fi
+            NODE_PATH="$DISCOVERY_NODE_PATH" "$@" ;;
         *report-url.php) [[ "$TEST_FAILURE" != url ]] || return 1; echo 'http://custom.test:8080/shop/media/coverage/index.html' ;;
         *public-report.cjs) [[ "$TEST_FAILURE" != staging ]] || return 1; node bin/public-report.cjs ;;
-        *project-hooks.php\\ cleanup) [[ "$TEST_FAILURE" != cleanup ]] || return 1 ;;
-        *prepare.cjs*) rm -rf coverage; mkdir coverage; test ! -L src/pub/media/coverage ;;
-        *report-browser.cjs*) [[ "$TEST_FAILURE" != browser-report && "$TEST_FAILURE" != xml-report && "$TEST_FAILURE" != finalize ]] || return 1
+        *project-hooks.php\\ cleanup) [[ "$TEST_FAILURE" != cleanup ]] || return 1; [[ "$TEST_FAILURE" != slow-cleanup ]] || sleep 1 ;;
+        *refresh-assets.sh) [[ "$TEST_FAILURE" != refresh-assets ]] || return 1 ;;
+        *prepare.cjs*) rm -rf coverage; mkdir coverage; test ! -L src/pub/media/coverage
+            printf '{"runner":"${runner}","sources":{},"id":"%s"}' "$RUN_ID" > coverage/run.json ;;
+        exec\\ -T\\ runner\\ node\\ -p\\ *) [[ "$TEST_FAILURE" != run-id ]] || return 1; shift 3; "$@" ;;
+        # Like docker exec, cat forwards the FIFO through a pipe: on macOS Node misses the end of a FIFO read directly.
+        *measure.cjs) [[ "$TEST_FAILURE" != writer ]] || return 1; cat | node "$MEASURE_SCRIPT" ;;
+        *report-browser.cjs*) [[ "$TEST_FAILURE" != browser-report && "$TEST_FAILURE" != xml-report && "$TEST_FAILURE" != finalize && "$TEST_FAILURE" != tests+finalize ]] || return 1
             printf '<html>current</html>' > coverage/index.html; echo '{}' > coverage/summary.json ;;
         *theme-scope.php) echo '[]' ;;
+        # These fakes stand in for bin/runner-suite, whose own behaviour tests/verify-runner-suite.cjs checks in the runner:
+        # check fails while a suite still runs and removes a stale record; stop removes the record.
+        *runner-suite\\ check) [[ "$TEST_FAILURE" != leftover ]] || { printf 'A suite from an earlier run is still running in the runner container:\\n  process 7: node bin/run-browser.cjs\\n' >&2; return 1; }
+            rm -f .runtime/runner-suite ;;
+        *runner-suite\\ stop) [[ "$TEST_FAILURE" != stop ]] || return 1
+            [[ "$TEST_FAILURE" != second-interrupt ]] || kill -INT $$
+            rm -f .runtime/runner-suite ;;
         *project-hooks.php\\ prepare) echo '{}' ;;
+        *".runtime/demo-fixtures.json"*) shift 3; "$@" ;;
         *collection.php\\ start) touch coverage/.active-run ;;
         *collection.php\\ stop) rm -f coverage/.active-run ;;
         *report.php) [[ "$TEST_FAILURE" != php-report ]] || return 1 ;;
         *xml-manifest.php\\ check) [[ "$TEST_FAILURE" != xml-provenance ]] || return 1 ;;
-        *app\\ test*) [[ "$TEST_FAILURE" != publish ]] || return 1 ;;
+        *app\\ test*) [[ "$TEST_FAILURE" != publish && "$TEST_FAILURE" != tests+publish ]] || return 1 ;;
         *app\\ sh*) [[ "$TEST_FAILURE" != mount ]] || return 1 ;;
         *run-browser.cjs\\ --warmup|*run-playwright.cjs\\ --warmup) [[ "$TEST_FAILURE" != warmup ]] || return 124 ;;
-        *run-browser.cjs|*run-playwright.cjs) [[ "$TEST_FAILURE" != tests ]] || return 23 ;;
+        *run-browser.cjs\\ --selection\\ *|*run-playwright.cjs)
+            # docker exec returns on an interrupt while the suite and its record stay in the runner;
+            # an early interrupt can return before the record exists.
+            case "$TEST_FAILURE" in interrupt|terminate|signal|slow-cleanup|term-signal|stop|second-interrupt) echo '7 1' > .runtime/runner-suite ;; esac
+            case "$TEST_FAILURE" in
+            tests|both|tests+finalize|tests+publish) return 23 ;;
+            interrupt|stop|early-interrupt|second-interrupt) return 130 ;;
+            terminate) return 143 ;;
+            signal|slow-cleanup) kill -INT $$; return 1 ;;
+            term-signal) sh -c 'echo $$ > term-child; sleep 0.2; kill -TERM $PPID; exec sleep 30' </dev/null >/dev/null 2>&1; return 1 ;;
+        esac ;;
     esac
 }
 `);
     setup(directory);
+    const started = Date.now();
     const result = spawnSync('bash', ['bin/run-coverage', ...args], {
-        cwd: directory, encoding: 'utf8', env: {...process.env, TEST_FAILURE: failure},
+        cwd: directory, encoding: 'utf8', env: {...process.env, TEST_FAILURE: failure, RUN_ID: runId, MAGELENS_PLATFORM: 'mageos', MAGELENS_THEME: 'hyva',
+            MEASURE_SCRIPT: projectFile('bin/measure.cjs'),
+            DISCOVERY_NODE_PATH: path.dirname(path.dirname(require.resolve('playwright/package.json')))},
     });
+    const child = path.join(directory, 'term-child');
+    // The suite child outlives a script ended by TERM; stop it.
+    if (fs.existsSync(child)) try { process.kill(Number(fs.readFileSync(child, 'utf8'))); } catch {}
     const calls = fs.existsSync(path.join(directory, 'calls')) ? fs.readFileSync(path.join(directory, 'calls'), 'utf8') : '';
     assert.equal(fs.existsSync(path.join(directory, '.runtime/workflow.lock')), false);
     assert.equal(fs.existsSync(path.join(directory, 'coverage/.active-run')), false);
-    if (result.status !== 0) assert.doesNotMatch(result.stdout, /Open the combined coverage report:|http:\/\/custom/);
-    return {...result, calls, directory};
+    // The success URL is printed exactly when the report is published, including after failed tests.
+    const link = path.join(directory, 'src/pub/media/coverage');
+    const published = fs.lstatSync(link, {throwIfNoEntry: false})?.isSymbolicLink() === true && fs.readlinkSync(link) === '../../../coverage/.site';
+    assert.equal(/Open the combined coverage report:|http:\/\/custom/.test(result.stdout), published);
+    if (published) assert.ok(result.status === 0 || /Tests failed in the/.test(result.stderr), result.stderr);
+    return {...result, calls, directory, duration: Date.now() - started};
 }
 
+function demoInstallation(directory, runner, sample = true) {
+    const module = path.join(directory, 'src/app/code/Magefan/Blog');
+    const variant = runner === 'playwright' ? 'Playwright' : 'Cypress';
+    const sampleSpec = runner === 'playwright' ? 'blog.spec.js' : 'blog.cy.js';
+    fs.mkdirSync(path.join(module, 'Test', variant), {recursive: true});
+    fs.mkdirSync(path.join(module, 'etc'), {recursive: true});
+    fs.writeFileSync(path.join(module, 'etc/module.xml'), '<config><module name="Magefan_Blog"/></config>');
+    fs.writeFileSync(path.join(module, '.magelens-demo'), '');
+    fs.writeFileSync(path.join(module, 'Test', variant, 'fixtures.cjs'), 'throw new Error("Seeding ran inside coverage");');
+    if (sample) fs.writeFileSync(path.join(module, 'Test', variant, sampleSpec), 'throw new Error("Discovery loaded a spec");');
+    if (runner === 'playwright') {
+        fs.mkdirSync(path.join(directory, 'playwright'), {recursive: true});
+        fs.copyFileSync(projectFile('playwright/reporter.cjs'), path.join(directory, 'playwright/reporter.cjs'));
+        const config = fs.readFileSync(projectFile('playwright.config.cjs'), 'utf8');
+        fs.writeFileSync(path.join(directory, 'playwright.config.cjs'), config +
+            "\nprocess.once('beforeExit', () => console.log('Late Playwright config log'));\n");
+    } else {
+        fs.copyFileSync(projectFile('cypress.config.cjs'), path.join(directory, 'cypress.config.cjs'));
+    }
+    return module;
+}
+
+test('a late Playwright config log leaves prepared demo data available alongside other fixtures', t => {
+    const demo = {path: '/blog', warmupPaths: ['/blog']};
+    const result = workflow(t, [], '', false, 'playwright', '6', directory => {
+        demoInstallation(directory, 'playwright');
+        fs.writeFileSync(path.join(directory, '.runtime/demo-fixtures.json'), JSON.stringify({Magefan_Blog: demo}));
+        const pins = require(projectFile('docker/demo.lock.json'));
+        const install = {magelens: {repository: 'MageLens/MageLens', commit: 'a'.repeat(40)}, pins};
+        fs.writeFileSync(path.join(directory, '.runtime/demo-install.json'), JSON.stringify(install));
+        const common = path.join(directory, 'bin/common');
+        fs.writeFileSync(common, fs.readFileSync(common, 'utf8').replace("echo '{}' ;;", "echo '{\"Other_Module\":{\"id\":12}}' ;;"));
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Late Playwright config log/);
+    assert.match(result.stdout, /Demo revisions.*"repository":"MageLens\/MageLens"/);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, 'coverage/project-fixtures.json'))), {
+        Other_Module: {id: 12}, Magefan_Blog: demo
+    });
+    assert.ok(result.calls.indexOf('.runtime/demo-fixtures.json') < result.calls.indexOf('--warmup'));
+    assert.doesNotMatch(result.calls, /n98-magerun2|Test\/Playwright\/fixtures\.cjs/);
+});
+
+test('Playwright discovers project and installed module specs without their maintainer fixture copies', t => {
+    const specs = ['playwright/e2e/project.spec.ts', 'src/app/code/Magefan/Blog/Test/Playwright/custom.spec.js'];
+    const result = workflow(t, [], '', false, 'playwright', '6', directory => {
+        demoInstallation(directory, 'playwright', false);
+        for (const spec of specs) {
+            const installed = path.join(directory, spec);
+            fs.mkdirSync(path.dirname(installed), {recursive: true});
+            fs.writeFileSync(installed, '');
+            const fixture = path.join(directory, 'tests/fixtures/blog', spec);
+            fs.mkdirSync(path.dirname(fixture), {recursive: true});
+            fs.writeFileSync(fixture, 'throw new Error("Maintainer fixture cannot run directly");');
+        }
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const selection = JSON.parse(fs.readFileSync(path.join(result.directory, '.runtime/browser-spec-selection.json')));
+    assert.equal(selection.runner, 'playwright');
+    assert.deepEqual(selection.specs.sort(), specs.map(spec => path.join(result.directory, spec)).sort());
+});
+
+function excludeCypressSample(directory) {
+    demoInstallation(directory, 'cypress');
+    fs.appendFileSync(path.join(directory, 'cypress.config.cjs'),
+        "\nmodule.exports.e2e.excludeSpecPattern = '**/Test/Cypress/blog.cy.js';\n");
+}
+
+test('Cypress runs the configured custom spec while excluding the installed sample', t => {
+    const result = workflow(t, [], '', false, 'cypress', '6', directory => {
+        excludeCypressSample(directory);
+        const custom = 'custom-tests/shop.cypress.js';
+        fs.mkdirSync(path.join(directory, 'custom-tests'));
+        fs.writeFileSync(path.join(directory, custom), '');
+        fs.appendFileSync(path.join(directory, 'cypress.config.cjs'),
+            "module.exports.e2e.specPattern.push('custom-tests/*.cypress.js');\n");
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, '.runtime/browser-spec-selection.json'))), {
+        runner: 'cypress', specs: ['custom-tests/shop.cypress.js']
+    });
+    assert.match(result.calls, /run-browser\.cjs --selection \.runtime\/browser-spec-selection\.json/);
+    assert.doesNotMatch(result.calls, /\.runtime\/demo-fixtures\.json/);
+});
+
+test('Cypress negated specPattern skips the installed sample and needs no demo fixtures', t => {
+    const result = workflow(t, [], '', false, 'cypress', '6', directory => {
+        demoInstallation(directory, 'cypress');
+        fs.mkdirSync(path.join(directory, 'cypress/e2e'), {recursive: true});
+        fs.writeFileSync(path.join(directory, 'cypress/e2e/custom.cy.js'), '');
+        fs.appendFileSync(path.join(directory, 'cypress.config.cjs'),
+            "module.exports.e2e.specPattern = ['**/*.cy.js', '!**/Magefan/Blog/Test/Cypress/blog.cy.js'];\n");
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, '.runtime/browser-spec-selection.json'))), {
+        runner: 'cypress', specs: ['cypress/e2e/custom.cy.js']
+    });
+    assert.match(result.calls, /run-browser\.cjs --selection \.runtime\/browser-spec-selection\.json/);
+    assert.doesNotMatch(result.calls, /\.runtime\/demo-fixtures\.json/);
+});
+
+test('Cypress keeps the previous report when its config excludes every spec', t => {
+    const result = workflow(t, ['--start'], '', false, 'cypress', '6', directory => {
+        excludeCypressSample(directory);
+        fs.writeFileSync(path.join(directory, 'coverage/index.html'), 'previous report');
+    });
+    assert.equal(result.status, 3, result.stderr);
+    assert.match(result.stdout, /No Cypress tests available/);
+    assert.equal(fs.readFileSync(path.join(result.directory, 'coverage/index.html'), 'utf8'), 'previous report');
+    assert.doesNotMatch(result.calls, /up --wait|prepare\.cjs|collection\.php/);
+});
+
+test('an invalid browser spec selection is rejected before touching coverage', t => {
+    const result = workflow(t, [], 'invalid-selection', false, 'playwright', '6', directory => {
+        fs.writeFileSync(path.join(directory, 'coverage/index.html'), 'previous report');
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /Invalid browser spec selection/);
+    assert.equal(fs.readFileSync(path.join(result.directory, 'coverage/index.html'), 'utf8'), 'previous report');
+    assert.doesNotMatch(result.calls, /prepare\.cjs|collection\.php/);
+});
+
 for (const runner of ['cypress', 'playwright']) {
+
+test(`${runner}: demo install with a removed sample reports an empty suite`, t => {
+    const result = workflow(t, ['--start'], '', false, runner, '6', directory => {
+        demoInstallation(directory, runner, false);
+        const otherRunner = runner === 'playwright' ? 'cypress' : 'playwright';
+        demoInstallation(directory, otherRunner);
+        fs.writeFileSync(path.join(directory, 'coverage/index.html'), 'previous report');
+    });
+    assert.equal(result.status, 3, result.stderr);
+    assert.match(result.stdout, new RegExp(`No ${runner === 'playwright' ? 'Playwright' : 'Cypress'} tests available`));
+    assert.equal(fs.readFileSync(path.join(result.directory, 'coverage/index.html'), 'utf8'), 'previous report');
+    assert.doesNotMatch(result.calls, /up --wait|prepare\.cjs|collection\.php/);
+});
+
+test(`${runner}: demo install with only a custom spec runs without sample data`, t => {
+    const result = workflow(t, [], '', false, runner, '6', directory => {
+        const module = demoInstallation(directory, runner, false);
+        const custom = runner === 'playwright' ? 'Playwright/custom.spec.js' : 'Cypress/custom.cy.js';
+        fs.writeFileSync(path.join(module, 'Test', custom), 'throw new Error("Discovery loaded a spec");');
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.calls, /collection\.php start/);
+    assert.doesNotMatch(result.calls, /\.runtime\/demo-fixtures\.json/);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, 'coverage/project-fixtures.json'))), {});
+});
+
+test(`${runner}: selecting the demo sample requires prepared data before coverage starts`, t => {
+    const result = workflow(t, ['--start'], '', false, runner, '6', directory => {
+        demoInstallation(directory, runner);
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Prepare the sample data/);
+    assert.match(result.calls, /project\.cjs/);
+    assert.doesNotMatch(result.calls, /prepare\.cjs|collection\.php/);
+});
+
+test(`${runner}: an empty selected suite preserves the previous report and leaves services alone`, t => {
+    const result = workflow(t, ['--start', '--refresh-assets'], 'empty-suite', false, runner, '6', directory => {
+        fs.writeFileSync(path.join(directory, 'coverage/index.html'), 'previous report');
+    });
+    assert.equal(result.status, 3, result.stderr);
+    assert.match(result.stdout, new RegExp(`No ${runner === 'playwright' ? 'Playwright' : 'Cypress'} tests available`));
+    assert.equal(fs.readFileSync(path.join(result.directory, 'coverage/index.html'), 'utf8'), 'previous report');
+    assert.doesNotMatch(result.calls, /up --wait|prepare\.cjs|collection\.php/);
+});
 
 test(`${runner}: README flag reaches preparation and finalization only when requested`, t => {
     const defaultRun = workflow(t, [], '', false, runner);
@@ -73,6 +291,123 @@ test(`${runner}: README flag reaches preparation and finalization only when requ
     assert.equal(optedIn.status, 0, optedIn.stderr);
     assert.match(optedIn.calls, /prepare\.cjs --theme-roots \.runtime\/active-themes\.json --update-readme/);
     assert.match(optedIn.calls, /finalize\.cjs "\$@".* sh --update-readme/);
+});
+
+test(`${runner}: the coverage database is requested from finalization only with its flag`, t => {
+    const defaultRun = workflow(t, [], '', false, runner);
+    assert.equal(defaultRun.status, 0, defaultRun.stderr);
+    assert.doesNotMatch(defaultRun.calls, /--include-machine-report/);
+    const optedIn = workflow(t, ['--include-machine-report', '--update-readme'], '', false, runner);
+    assert.equal(optedIn.status, 0, optedIn.stderr);
+    assert.match(optedIn.calls, /finalize\.cjs "\$@".* sh --update-readme --include-machine-report/);
+    assert.doesNotMatch(optedIn.calls, /prepare\.cjs.*--include-machine-report/);
+});
+
+const stages = ['run', 'preparation', 'warm-up', 'browser-suite', 'cli-suite', 'php-report', 'xml-check', 'browser-report', 'xml-report', 'attribution-report', 'finalize'];
+function measurements(result) {
+    const database = new DatabaseSync(path.join(result.directory, 'coverage/report.sqlite'), {readOnly: true});
+    try {
+        return {
+            stages: database.prepare('SELECT stage, outcome, duration_ms IS NOT NULL AS timed FROM measurement_stages ORDER BY sequence').all().map(row => ({...row})),
+            manifest: Object.fromEntries(database.prepare('SELECT collector, status FROM manifest').all().map(row => [row.collector, row.status])),
+            environment: Object.fromEntries(database.prepare('SELECT name, value FROM measurement_environment').all().map(row => [row.name, row.value])),
+            sizes: database.prepare('SELECT name, bytes > 0 AS measured FROM measurement_sizes ORDER BY name').all().map(row => ({...row}))
+        };
+    } finally {
+        database.close();
+    }
+}
+
+test(`${runner}: --measure requires the coverage database and changes nothing without it`, t => {
+    const refused = workflow(t, ['--measure'], '', false, runner);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /--measure requires --include-machine-report/);
+    assert.equal(refused.calls, '');
+    const plain = workflow(t, ['--include-machine-report'], '', false, runner);
+    assert.equal(plain.status, 0, plain.stderr);
+    assert.doesNotMatch(plain.calls, /measure/);
+    assert.match(plain.calls, /sh -c node bin\/report-browser\.cjs && node bin\/report-xml\.cjs && node bin\/report-attribution\.cjs && node bin\/finalize\.cjs/);
+    assert.equal(fs.existsSync(path.join(plain.directory, 'coverage/report.sqlite')), false);
+});
+
+test(`${runner}: --measure records every stage of a passing run in order`, t => {
+    const result = workflow(t, ['--include-machine-report', '--measure'], '', false, runner);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.calls, /runner node bin\/finalize\.cjs --include-machine-report --measure\n/);
+    assert.doesNotMatch(result.calls, /sh -c node bin\/report-browser/);
+    const measured = measurements(result);
+    assert.deepEqual(measured.stages, stages.map(stage => ({stage, outcome: 'passed', timed: 1})));
+    // The stub finalization writes no coverage, so every coverage collector is marked as not collected.
+    assert.deepEqual(measured.manifest, {measurements: 'collected', php: 'not_collected', js: 'not_collected', template: 'not_collected',
+        xml: 'not_collected', 'test-attribution': 'not_collected'});
+    assert.equal(measured.environment.platform, 'mageos');
+    assert.equal(measured.environment.theme, 'hyva');
+    assert.equal(measured.environment.runner, runner);
+    assert.equal(measured.environment.commit, null);
+    assert.deepEqual(measured.sizes, [{name: 'coverage', measured: 1}, {name: 'raw-collection', measured: null}]);
+    assert.ok(result.calls.indexOf('measure.cjs') < result.calls.indexOf('prepare.cjs'));
+});
+
+test(`${runner}: --measure keeps the stages of a failed run and marks the failed one`, t => {
+    const result = workflow(t, ['--include-machine-report', '--measure'], 'tests', false, runner);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stdout, /Open the combined coverage report/);
+    assert.deepEqual(measurements(result).stages, stages.map(stage => ({stage,
+        outcome: stage === 'run' || stage === 'browser-suite' ? 'failed' : 'passed', timed: 1})));
+});
+
+// interrupt: the suite exits 130; signal: INT reaches the script; term-signal: an untrapped TERM ends it at once.
+for (const [failure, status] of [['interrupt', 130], ['signal', 130], ['term-signal', 143]]) {
+    test(`${runner}: --measure marks a run ended by ${failure} as interrupted and still cleans up`, t => {
+        const result = workflow(t, ['--include-machine-report', '--measure'], failure, false, runner);
+        assert.ok(result.status === status || (failure === 'term-signal' && result.signal === 'SIGTERM'), `${result.status} ${result.signal} ${result.stderr}`);
+        assert.doesNotMatch(result.stderr, /Measurements are incomplete/);
+        assert.match(result.calls, /collection\.php stop\n(.|\n)*project-hooks\.php cleanup/);
+        assert.deepEqual(measurements(result).stages, [{stage: 'run', outcome: 'interrupted', timed: 1},
+            {stage: 'preparation', outcome: 'passed', timed: 1}, {stage: 'warm-up', outcome: 'passed', timed: 1}, {stage: 'browser-suite', outcome: 'interrupted', timed: 1}]);
+    });
+}
+
+// A failed report step stops the run there; a failed cleanup fails the run after every stage passed.
+for (const [failure, last] of [['php-report', 'php-report'], ['cleanup', 'finalize']]) {
+    test(`${runner}: --measure fails the run stage when ${failure} fails`, t => {
+        const result = workflow(t, ['--include-machine-report', '--measure'], failure, false, runner);
+        assert.equal(result.status, 1, result.stderr);
+        assert.deepEqual(measurements(result).stages, stages.slice(0, stages.indexOf(last) + 1).map(stage => ({stage,
+            outcome: stage === 'run' || (stage === failure) ? 'failed' : 'passed', timed: 1})));
+    });
+}
+
+test(`${runner}: a measurement writer that does not start leaves the coverage run unchanged`, t => {
+    const result = workflow(t, ['--include-machine-report', '--measure'], 'writer', false, runner);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /Measurements are disabled for this run/);
+    assert.match(result.stdout, /Open the combined coverage report/);
+    assert.equal(fs.existsSync(path.join(result.directory, 'coverage/report.sqlite')), false);
+});
+
+test(`${runner}: FIFOs that cannot be created leave the coverage run unchanged`, t => {
+    const result = workflow(t, ['--include-machine-report', '--measure'], 'mkfifo', false, runner);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /Measurements are disabled for this run: cannot create the measurement FIFOs/);
+    assert.match(result.stdout, /Open the combined coverage report/);
+    assert.doesNotMatch(result.calls, /measure\.cjs/);
+});
+
+test(`${runner}: --measure ends an interrupted stage before the cleanup`, t => {
+    const result = workflow(t, ['--include-machine-report', '--measure'], 'slow-cleanup', false, runner);
+    assert.equal(result.status, 130, result.stderr);
+    const database = new DatabaseSync(path.join(result.directory, 'coverage/report.sqlite'), {readOnly: true});
+    t.after(() => database.close());
+    const duration = Object.fromEntries(database.prepare('SELECT stage, duration_ms FROM measurement_stages').all().map(row => [row.stage, row.duration_ms]));
+    assert.ok(duration.run >= 1000, `run ${duration.run}`);
+    assert.ok(duration['browser-suite'] < 1000, `browser-suite ${duration['browser-suite']}`);
+});
+
+test(`${runner}: --measure keeps the measurements of a run whose asset refresh fails`, t => {
+    const result = workflow(t, ['--include-machine-report', '--measure', '--refresh-assets'], 'refresh-assets', false, runner);
+    assert.equal(result.status, 1, result.stderr);
+    assert.deepEqual(measurements(result).stages, [{stage: 'run', outcome: 'failed', timed: 1}, {stage: 'preparation', outcome: 'failed', timed: 1}]);
 });
 
 test(`${runner}: publishes complete reports after cleanup`, t => {
@@ -87,9 +422,10 @@ test(`${runner}: publishes complete reports after cleanup`, t => {
     assert.match(result.stdout, /Open the combined coverage report: http:\/\/custom.test:8080\/shop\/media\/coverage\/index.html/);
     assert.doesNotMatch(result.stdout, /Local report:/);
     assert.ok(result.calls.lastIndexOf('project-hooks.php cleanup') < result.calls.indexOf('report-url.php'));
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, 'coverage/suite-status.json'))), {run: runId, [runner]: 0, cli: 0});
 });
 
-for (const failure of ['mount', 'warmup', 'tests', 'cli', 'php-report', 'xml-provenance', 'browser-report', 'xml-report', 'finalize', 'cleanup', 'url', 'staging', 'publish']) {
+for (const failure of ['mount', 'warmup', 'interrupt', 'terminate', 'signal', 'term-signal', 'run-id', 'php-report', 'xml-provenance', 'browser-report', 'xml-report', 'finalize', 'cleanup', 'url', 'staging', 'publish']) {
     test(`${runner}: ${failure} failure leaves no public report or success URL`, t => {
         const result = workflow(t, [], failure, false, runner, '6', directory => {
             fs.mkdirSync(path.join(directory, 'src/pub/media'), {recursive: true});
@@ -103,7 +439,17 @@ for (const failure of ['mount', 'warmup', 'tests', 'cli', 'php-report', 'xml-pro
             assert.ok(fs.existsSync(path.join(result.directory, '.runtime/hooks-active')), 'Failed cleanup must retain the recovery marker');
             assert.doesNotMatch(result.calls, /report-url.php/, 'Failed cleanup must prevent publication');
         }
-        if (failure === 'cli') assert.doesNotMatch(result.calls, /report.php|finalize.cjs/);
+        if (['interrupt', 'terminate', 'signal', 'term-signal'].includes(failure)) {
+            // TERM is not trapped: it ends the run through the EXIT cleanup without waiting for the running suite.
+            if (failure === 'term-signal') assert.ok(result.duration < 15000 && (result.status === 143 || result.signal === 'SIGTERM'), `${result.status} ${result.signal} ${result.duration}ms`);
+            else assert.equal(result.status, failure === 'terminate' ? 143 : 130, result.stderr);
+            assert.doesNotMatch(result.calls, /cli-relay|report.php|finalize.cjs/, 'An interrupted run must not continue');
+            // The suite keeps running in the runner after docker exec returned; cleanup stops it before collection stops.
+            assert.ok(result.calls.includes('exec -T runner bash bin/runner-suite stop\n'), 'An interrupted run must stop its suite');
+            assert.ok(result.calls.indexOf('runner-suite stop') < result.calls.lastIndexOf('collection.php stop'));
+            assert.equal(fs.existsSync(path.join(result.directory, '.runtime/runner-suite')), false);
+        }
+        if (failure === 'run-id') assert.match(result.stderr, /Cannot read the current run ID/);
         if (failure === 'url') assert.doesNotMatch(result.calls, /app test -r/, 'Invalid URL must stop publication');
     });
 }
@@ -132,6 +478,7 @@ for (const kind of ['file', 'directory', 'symlink']) test(`${runner}: preserves 
 });
 
 const browserScript = runner === 'cypress' ? 'run-browser.cjs' : 'run-playwright.cjs';
+const browserSelection = runner === 'cypress' ? ' --selection .runtime/browser-spec-selection.json' : '';
 test(`${runner}: default run preserves running services, configuration and caches`, t => {
     const result = workflow(t, [], '', false, runner);
     assert.equal(result.status, 0, result.stderr);
@@ -141,9 +488,10 @@ test(`${runner}: default run preserves running services, configuration and cache
     assert.match(result.calls, /finalize.cjs/);
     const ordered = ['prepare.cjs', 'project-hooks.php before', 'project-hooks.php prepare', 'xml-manifest.php\n',
         `timeout --signal=TERM --kill-after=10s 600s node bin/${browserScript} --warmup`,
-        '/php/manifest.php', 'collection.php start', `runner node bin/${browserScript}\n`, 'cli-relay', 'report.php',
+        '/php/manifest.php', 'collection.php start', `runner bash bin/runner-suite run node bin/${browserScript}${browserSelection}\n`, 'cli-relay', 'report.php',
         'xml-manifest.php check', 'report-xml.cjs', 'finalize.cjs', 'project-hooks.php cleanup', 'report-url.php'];
     for (const command of ordered) assert.ok(result.calls.includes(command), `Missing command: ${command}`);
+    assert.doesNotMatch(result.calls, /runner-suite (check|stop)/, 'A run without a leftover suite needs no extra runner commands');
     for (let index = 1; index < ordered.length; index++) {
         assert.ok(result.calls.indexOf(ordered[index - 1]) < result.calls.indexOf(ordered[index]), `${ordered[index - 1]} must precede ${ordered[index]}`);
     }
@@ -163,13 +511,84 @@ test(`${runner}: refreshes run only when requested`, t => {
     assert.doesNotMatch(cache.calls, /refresh-assets.sh/);
 });
 
-test(`${runner}: failed tests close collection and clean fixtures without publishing reports`, t => {
-    const result = workflow(t, [], 'tests', true, runner);
-    assert.equal(result.status, 23, result.stderr);
-    assert.equal((result.calls.match(/project-hooks.php cleanup/g) || []).length, 2, 'Recover interrupted fixtures and clean current fixtures');
-    assert.equal((result.calls.match(/collection.php stop/g) || []).length, 2);
-    assert.doesNotMatch(result.calls, /report.php|finalize.cjs/);
+for (const [failure, suites] of [['tests', `the ${runner} suite`], ['cli', 'the CLI suite'], ['both', `the ${runner} suite and the CLI suite`]]) {
+    test(`${runner}: failed tests in ${suites} still run every suite and publish reports, then fail the run`, t => {
+        const result = workflow(t, ['--update-readme'], failure, true, runner);
+        assert.equal(result.status, 1, result.stderr);
+        assert.equal((result.calls.match(/project-hooks.php cleanup/g) || []).length, 2, 'Recover interrupted fixtures and clean current fixtures');
+        assert.equal((result.calls.match(/collection.php stop/g) || []).length, 2);
+        const ordered = [`runner bash bin/runner-suite run node bin/${runner === 'cypress' ? 'run-browser' : 'run-playwright'}.cjs\n`, 'cli-relay', 'report.php',
+            'finalize.cjs "$@" sh --update-readme', 'project-hooks.php cleanup', 'report-url.php'];
+        for (let index = 1; index < ordered.length; index++) {
+            assert.ok(result.calls.lastIndexOf(ordered[index - 1]) < result.calls.lastIndexOf(ordered[index]), `${ordered[index - 1]} must precede ${ordered[index]}`);
+        }
+        assert.equal(fs.readlinkSync(path.join(result.directory, 'src/pub/media/coverage')), '../../../coverage/.site');
+        assert.match(result.stdout, /Open the combined coverage report: http:\/\/custom.test:8080/);
+        assert.match(result.stderr, new RegExp(`Tests failed in ${suites}\\. The reports include their results\\.`));
+        assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, 'coverage/suite-status.json'))),
+            {run: runId, [runner]: failure === 'cli' ? 0 : 23, cli: failure === 'tests' ? 0 : 1});
+        assert.equal(fs.existsSync(path.join(result.directory, '.runtime/hooks-active')), false);
+    });
+}
+
+for (const failure of ['tests+finalize', 'tests+publish']) test(`${runner}: ${failure} failure after failed tests says that no report was published`, t => {
+    const result = workflow(t, [], failure, false, runner);
+    assert.equal(result.status, 1, result.stderr);
+    assert.equal(fs.existsSync(path.join(result.directory, 'src/pub/media/coverage')), false);
+    assert.match(result.stderr, /The (cypress|playwright) suite failed\. No report was published\./);
+    assert.doesNotMatch(result.stderr, /include their results/);
+});
+
+test(`${runner}: a suite still running from an interrupted run blocks a new run before coverage is touched`, t => {
+    const result = workflow(t, [], 'leftover', false, runner, '6', directory => {
+        fs.writeFileSync(path.join(directory, '.runtime/runner-suite'), '7 1\n');
+        fs.writeFileSync(path.join(directory, 'coverage/index.html'), 'old report');
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Coverage did not start\. See the message above\./);
+    assert.match(result.calls, /exec -T runner bash bin\/runner-suite check\n/);
+    assert.doesNotMatch(result.calls, /prepare.cjs|collection.php start|runner-suite stop|project-hooks.php/);
+    assert.equal(fs.readFileSync(path.join(result.directory, 'coverage/index.html'), 'utf8'), 'old report');
+    assert.ok(fs.existsSync(path.join(result.directory, '.runtime/runner-suite')), 'The record of the running suite stays');
+});
+
+test(`${runner}: a stale suite record does not block the run`, t => {
+    const result = workflow(t, [], '', false, runner, '6', directory => {
+        fs.writeFileSync(path.join(directory, '.runtime/runner-suite'), '7 1\n');
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(result.calls.indexOf('runner-suite check') < result.calls.indexOf('prepare.cjs'));
+    assert.doesNotMatch(result.calls, /runner-suite stop/);
+});
+
+test(`${runner}: an interrupt before the suite wrote its record still stops the suite`, t => {
+    const result = workflow(t, [], 'early-interrupt', false, runner);
+    assert.equal(result.status, 130, result.stderr);
+    assert.ok(result.calls.indexOf('runner-suite stop') > result.calls.indexOf('runner-suite run node'));
+    assert.ok(result.calls.indexOf('runner-suite stop') < result.calls.lastIndexOf('collection.php stop'));
+});
+
+test(`${runner}: a run that fails before the warm-up does not touch the runner suites`, t => {
+    const result = workflow(t, [], 'mount', false, runner);
+    assert.notEqual(result.status, 0);
+    assert.doesNotMatch(result.calls, /runner-suite/);
+});
+
+test(`${runner}: a second interrupt during the cleanup still stops collection and cleans fixtures`, t => {
+    const result = workflow(t, [], 'second-interrupt', false, runner);
+    assert.equal(result.status, 130, result.stderr);
+    const stop = result.calls.indexOf('runner-suite stop');
+    assert.ok(stop > 0);
+    assert.ok(result.calls.indexOf('collection.php stop', stop) > stop, 'Collection must stop after the second interrupt');
+    assert.ok(result.calls.indexOf('project-hooks.php cleanup', stop) > stop, 'Fixtures must be cleaned after the second interrupt');
     assert.equal(fs.existsSync(path.join(result.directory, '.runtime/hooks-active')), false);
+});
+
+test(`${runner}: a suite that cannot be stopped fails the cleanup and keeps its record`, t => {
+    const result = workflow(t, [], 'stop', false, runner);
+    assert.equal(result.status, 1, result.stderr);
+    assert.ok(fs.existsSync(path.join(result.directory, '.runtime/runner-suite')), 'The next run must still see the suite');
+    assert.match(result.calls, /collection.php stop\n(.|\n)*project-hooks.php cleanup/, 'The remaining cleanup still runs');
 });
 
 test(`${runner}: warm-up timeout cleans hooks before collection and does not run tests or reports`, t => {
@@ -203,6 +622,8 @@ test('help and invalid options do not touch the environment', t => {
     const help = workflow(t, ['--help']);
     assert.equal(help.calls, '');
     assert.match(help.stdout, /--update-readme/);
+    assert.match(help.stdout, /--include-machine-report/);
+    assert.match(help.stdout, /--measure +Also record stage durations/);
     const result = workflow(t, ['--unknown']);
     assert.equal(result.status, 1);
     assert.equal(result.calls, '');
@@ -213,7 +634,7 @@ test('coverage uses the installed Playwright runner without a command-line overr
     const result = workflow(t, [], '', false, 'playwright');
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.calls, /run-playwright.cjs --warmup/);
-    assert.match(result.calls, /runner node bin\/run-playwright.cjs\n/);
+    assert.match(result.calls, /runner bash bin\/runner-suite run node bin\/run-playwright.cjs\n/);
     assert.doesNotMatch(result.calls, /run-browser.cjs/);
 });
 
@@ -226,14 +647,41 @@ test('coverage refuses an uninstalled runner before touching services or collect
     }
 });
 
+test('Cypress keeps JavaScript counters without writing competing HTML pages', t => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-cypress-report-'));
+    t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+    fs.copyFileSync(projectFile('package.json'), path.join(root, 'package.json'));
+    const source = path.join(root, 'src/app/code/Application/Blog/view/example.js');
+    fs.mkdirSync(path.dirname(source), {recursive: true});
+    fs.writeFileSync(source, 'const covered = true;\n');
+    const result = spawnSync(process.execPath, ['-e', `
+        const [instrumentPath, taskPath, source] = process.argv.slice(1);
+        const instrumenter = require(instrumentPath).createInstrumenter();
+        instrumenter.instrumentSync('const covered = true;', source);
+        const coverage = instrumenter.lastFileCoverage();
+        coverage.s[0] = 1;
+        require(taskPath)((event, tasks) => {
+            if (event !== 'task') return;
+            tasks.combineCoverage(JSON.stringify({[source]: coverage}));
+            tasks.coverageReport().catch(error => { console.error(error); process.exitCode = 1; });
+        }, {expose: {}});
+    `, require.resolve('istanbul-lib-instrument'), require.resolve('@cypress/code-coverage/task'), source],
+    {cwd: root, encoding: 'utf8'});
+    assert.equal(result.status, 0, result.stderr);
+    const counters = JSON.parse(fs.readFileSync(path.join(root, '.nyc_output/out.json'), 'utf8'));
+    assert.equal(counters[source].s[0], 1);
+    assert.deepEqual(fs.readdirSync(path.join(root, 'coverage/js')).sort(), ['coverage-final.json', 'coverage-summary.json']);
+});
+
 test('local web report stages only presentation files and never follows input symlinks', t => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-public-report-'));
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
     const coverage = path.join(root, 'coverage');
-    const expected = ['index.html', 'summary.json', 'php/clover.xml', 'php/_js/source-view.js',
-        'js/base.css', 'js-application/index.html', 'templates/files/view.html', 'xml/coverage.json', 'badges/php.svg',
+    const expected = ['index.html', 'overview.js', 'report.css', 'tests/attempt-1.html', 'combined/index.html', 'combined/source-1.html', 'combined/tree.js', 'combined/report.css',
+        'report.sqlite', 'schema.sql', 'summary.json', 'php/clover.xml', 'php/_js/source-view.js',
+        'js/report.css', 'js-application/index.html', 'templates/files/view.html', 'xml/coverage.json', 'badges/php.svg', 'badges/xml.svg',
         'html-validation/index.html', 'html-validation/results.json'];
-    const privateFiles = ['raw/php/private.json', 'raw/templates/private.html', 'raw/html-validation/private.json', 'project-fixtures.json',
+    const privateFiles = ['attribution/index.json', 'raw/php/private.json', 'raw/templates/private.html', 'raw/html-validation/private.json', 'project-fixtures.json',
         'php/coverage-summary.json', 'playwright-artifacts/trace.zip', 'share-with-source.html'];
     for (const file of [...expected, ...privateFiles]) {
         const fullPath = path.join(coverage, file);
@@ -242,7 +690,7 @@ test('local web report stages only presentation files and never follows input sy
     }
     fs.symlinkSync('../project-fixtures.json', path.join(coverage, 'js/leak.html'));
     fs.symlinkSync('../raw', path.join(coverage, 'php/linked'));
-    const run = spawnSync(process.execPath, [path.resolve(__dirname, '../bin/public-report.cjs')], {cwd: root, encoding: 'utf8'});
+    const run = spawnSync(process.execPath, [projectFile('bin/public-report.cjs')], {cwd: root, encoding: 'utf8'});
     assert.equal(run.status, 0, run.stderr);
     for (const file of expected) assert.equal(fs.readFileSync(path.join(coverage, '.site', file), 'utf8'), file);
     for (const file of [...privateFiles, 'js/leak.html', 'php/linked']) {

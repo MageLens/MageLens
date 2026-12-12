@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {projectFile, projectRoot} = require('../project-path.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -10,7 +11,7 @@ const {browserTitles, cliTitles, verifyScenarios} = require('../verify-scenarios
 const {cases} = require('./cases.cjs');
 const {validateSnapshot, compareThemes} = require('./report-equivalence.cjs');
 const {snapshotFile, xmlFile, readProjection} = require('./report-artifact.cjs');
-const {provenance} = require('../../docker/runner/cypress-source/provenance.cjs');
+const {provenance} = require(projectFile('docker/runner/cypress-source/provenance.cjs'));
 const {configuration: previewConfiguration, verifyEvidence: verifyPreviewEvidence} = require('./dependency-previews.cjs');
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 function verifyCase(entry, evidence, directory, context) {
@@ -35,7 +36,7 @@ function verifyCase(entry, evidence, directory, context) {
     assert.equal(results.run, run.id);
     assert.equal(summary.run, run.id);
     for (const key of ['platform', 'theme', 'runner']) assert.equal(installation[key], entry[key]);
-    const pins = Object.fromEntries([...fs.readFileSync('dependencies.yaml', 'utf8').matchAll(/^(\w+): "([^"]+)"$/gm)].map(m => [m[1], m[2]]));
+    const pins = Object.fromEntries([...fs.readFileSync(path.join(projectRoot(process.cwd()), 'dependencies.yaml'), 'utf8').matchAll(/^(\w+): "([^"]+)"$/gm)].map(m => [m[1], m[2]]));
     assert.deepEqual(evidence.dependencies, pins, 'Dependency provenance differs');
     assert.deepEqual(results.browser, {name: entry.runner === 'cypress' ? 'chrome-for-testing' : 'chrome', version: pins.CHROME_VERSION}, 'Wrong or missing Chrome browser');
     assert.deepEqual(evidence.browser, results.browser, 'Browser evidence differs');
@@ -46,6 +47,8 @@ function verifyCase(entry, evidence, directory, context) {
             cypressVersion: pins.CYPRESS_VERSION, totalTests: 11, totalPassed: 11, totalFailed: 0, totalSkipped: 0, totalPending: 0,
             build: installation.runnerBuild}, 'Incomplete runner regressions or stale source build');
     }
+    const phpImage = pins[entry.php === '8.4' ? 'PHP_IMAGE_84' : 'PHP_IMAGE'];
+    assert.equal(installation.phpVersion, phpImage.match(/^php:([^-]+)-fpm-bookworm/)[1], 'Wrong PHP runtime');
     assert.equal(installation.version, pins[entry.platform === 'mageos' ? 'MAGEOS_VERSION' : 'MAGENTO_VERSION']);
     for (const type of ['php', 'js', 'templates', 'xml']) {
         const percent = summary.metrics[type]?.percent;
@@ -64,7 +67,7 @@ function gate() {
     const root = process.argv[2] || 'ci-artifacts';
     const needs = JSON.parse(process.env.CI_NEEDS);
     const errors = [];
-    for (const name of ['static', 'integration', 'copyright', 'e2e', 'magento', 'images']) {
+    for (const name of ['static', 'integration', 'copyright', 'e2e', 'magento', 'images', 'warden', 'ddev']) {
         if (needs[name]?.result !== 'success') errors.push(`${name}: ${needs[name]?.result || 'missing'}`);
     }
     const reports = [], themeReports = [], runIds = new Set();

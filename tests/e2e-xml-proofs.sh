@@ -5,7 +5,8 @@
 
 # Native XML proof entry points and their helpers live alongside the host tests.
 stage_xml_proofs() {
-    cp tests/xml-*.php "$1/"
+    cp "$TESTS_ROOT"/xml-*.php "$1/"
+    cp "$TESTS_ROOT/project-root.php" "$1/"
 }
 
 xml_proof() {
@@ -62,6 +63,192 @@ prove_stock_admin_layout() (
     find coverage -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
 )
 
+# A request whose XML collection fails must not lose its PHP coverage (#139).
+# A theme selection write still fails XML collection because it also decides
+# layout and source scope. The fixture writes it for a store ID that does not
+# exist, so the shop and the deployment stay unchanged. The XML report still
+# refuses the run.
+prove_xml_failure_keeps_php_coverage() (
+    local token report
+    sql() { ./bin/application-compose exec -T db mariadb --user=magento --password=magento magento --batch --skip-column-names --execute "$1"; }
+    local row="scope = 'stores' AND scope_id = 999999 AND path = 'design/theme/theme_id'"
+    cleanup_xml_failure() {
+        local result=$?
+        ./bin/application-compose exec -T phpfpm php /application/docker/php/collection.php stop || result=1
+        sql "DELETE FROM core_config_data WHERE $row" || result=1
+        ./bin/application-compose exec -T phpfpm php bin/magento cache:clean config || result=1
+        find coverage -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + || result=1
+        exit "$result"
+    }
+    [[ "$(sql "SELECT COUNT(*) FROM store WHERE store_id = 999999") $(sql "SELECT COUNT(*) FROM core_config_data WHERE $row")" == '0 0' ]]
+    trap cleanup_xml_failure EXIT
+    ./bin/application-compose exec -T phpfpm php bin/magento cache:clean config
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/theme-scope.php > .runtime/active-themes.json
+    ./bin/runner node bin/prepare.cjs --theme-roots .runtime/active-themes.json
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/xml-manifest.php
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/manifest.php
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/collection.php start
+    token=$(cat coverage/.active-run)
+    request_case() {
+        ./bin/application-compose exec -T -e TOKEN="$token" -e CASE="$1" -e EXPECTED="$2" phpfpm bash -c '
+            set -euo pipefail
+            shop=$(bash /application/docker/php/base-url.sh --print)
+            body=$(curl --fail --silent --show-error --insecure --header "X-Application-Coverage: $TOKEN" \
+                "${shop%/}/blog/index/configuration?case=$CASE")
+            [[ "$body" == *"$EXPECTED"* ]] || { printf "Unexpected configuration response: %s\n" "$body" >&2; exit 1; }
+        '
+    }
+    # Control: the unchanged XML value is collected without a failure.
+    request_case default-read '"heading":"Journal"'
+    # A fixture writes the theme selection during collection.
+    request_case theme-write '"theme":"written"'
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/collection.php stop
+    ./bin/application-compose exec -T -e TOKEN="$token" phpfpm bash -c '
+        set -euo pipefail
+        cd "/coverage/raw/php/$TOKEN"
+        trap '\''printf "Unexpected raw PHP records:\n" >&2; ls -1 >&2'\'' ERR
+        failed=(*.xml-error)
+        # The control request and the theme write each keep a PHP record; only the write failed XML.
+        records=(*.json)
+        [[ ${#records[@]} == 2 && ${#failed[@]} == 1 && -f "${failed[0]}" ]]
+        record=${failed[0]%.xml-error}
+        grep -qF "Configuration changed during collection" "$record.xml-error"
+        [[ -s "$record.pcov" && -s "$record.json" ]]
+        ! compgen -G "*.error" > /dev/null
+    '
+    report=$(./bin/application-compose exec -T phpfpm php /application/docker/php/report.php 2>&1) || { printf '%s\n' "$report" >&2; return 1; }
+    grep -qF 'XML collection failed: 1 failed request records: Configuration changed during collection' <<< "$report" \
+        || { printf 'Unexpected PHP report output:\n%s\n' "$report" >&2; return 1; }
+    if report=$(./bin/runner node bin/report-xml.cjs 2>&1); then
+        printf 'The XML report accepted a run with failed XML collection.\n' >&2
+        return 1
+    fi
+    grep -qF 'Failed XML collection.' <<< "$report"
+    printf 'Verified that a request with failed XML collection keeps its PHP coverage and the XML report refuses the run.\n'
+)
+
+# Prime each native cache generation in one HTTP request, then collect later
+# requests after restoring the input. Verify the raw evidence and both exports.
+prove_native_configuration_cache() (
+    local path=application_blog/display/heading code=magelens_added_store token
+    sql() { ./bin/application-compose exec -T db mariadb --user=magento --password=magento magento --batch --skip-column-names --execute "$1"; }
+    clean_config() { ./bin/application-compose exec -T phpfpm php bin/magento cache:clean config; }
+    cache_proof() { xml_proof xml-config-cache-native-proof.php "$@"; }
+    cleanup_cache_proof() {
+        local result=$?
+        ./bin/application-compose exec -T phpfpm php /application/docker/php/collection.php stop || result=1
+        cache_proof restore-deployment || result=1
+        sql "DELETE FROM core_config_data WHERE scope = 'default' AND scope_id = 0 AND path = '$path'" || result=1
+        sql "DELETE FROM store WHERE code = '$code'" || result=1
+        clean_config || result=1
+        find coverage -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + || result=1
+        exit "$result"
+    }
+    [[ "$(sql "SELECT COUNT(*) FROM core_config_data WHERE path = '$path'")" == 0 ]]
+    [[ "$(sql "SELECT COUNT(*) FROM store WHERE code = '$code'")" == 0 ]]
+    trap cleanup_cache_proof EXIT
+    clean_config
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/theme-scope.php > .runtime/active-themes.json
+    ./bin/runner node bin/prepare.cjs --theme-roots .runtime/active-themes.json
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/xml-manifest.php
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/manifest.php
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/collection.php start
+    token=$(cat coverage/.active-run)
+    sql "INSERT INTO store (code, website_id, group_id, name, sort_order, is_active) SELECT '$code', website_id, group_id, 'Added during collection', 0, 1 FROM store WHERE store_id = (SELECT MIN(store_id) FROM store WHERE store_id > 0)"
+    request_heading() {
+        ./bin/application-compose exec -T -e TOKEN="${3:-}" -e CASE="$1" -e STEP="$2" phpfpm bash -c '
+            set -euo pipefail
+            shop=$(bash /application/docker/php/base-url.sh --print)
+            headers=()
+            [[ -z "$TOKEN" ]] || headers=(--header "X-Application-Coverage: $TOKEN")
+            body=$(curl --fail --silent --show-error --insecure "${headers[@]}" \
+                "${shop%/}/blog/index/configuration?case=$CASE&proof=$STEP")
+            [[ "$body" == *"\"heading\":\"Journal\""* ]]
+            if [[ "$CASE" == added-store-read ]]; then
+                for alias in numeric object current; do [[ "$body" == *"\"$alias\":\"Journal\""* ]]; done
+            fi
+        '
+    }
+    both_scopes() {
+        request_heading default-read "$1" "${2:-}"
+        request_heading added-store-read "$1" "${2:-}"
+    }
+
+    clean_config
+    both_scopes prime-xml
+    both_scopes xml "$token"
+    sql "INSERT INTO core_config_data (scope, scope_id, path, value) VALUES ('default', 0, '$path', 'Journal')"
+    clean_config
+    both_scopes prime-database
+    sql "DELETE FROM core_config_data WHERE scope = 'default' AND scope_id = 0 AND path = '$path'"
+    both_scopes database "$token"
+    cache_proof override-deployment
+    clean_config
+    # The storefront requires config import while the deployment file differs.
+    # Prime through the native getter in its own PHP process, then restore the file.
+    cache_proof prime-deployment
+    cache_proof restore-deployment
+    both_scopes deployment "$token"
+    cache_proof remove-evidence
+    both_scopes uncertain "$token"
+    clean_config
+    both_scopes fresh "$token"
+    ./bin/application-compose exec -T -e TOKEN="$token" phpfpm bash -c '
+        set -euo pipefail
+        shop=$(bash /application/docker/php/base-url.sh --print)
+        curl --fail --silent --show-error --insecure --output /dev/null --header "X-Application-Coverage: $TOKEN" "${shop%/}/checkout/cart/"
+    '
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/collection.php stop
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/report.php
+    cache_proof check-php "$token"
+    sql "INSERT INTO core_config_data (scope, scope_id, path, value) VALUES ('default', 0, '$path', 'Journal')"
+    if check=$(./bin/application-compose exec -T phpfpm php /application/docker/php/xml-manifest.php check 2>&1); then
+        printf 'Finalization accepted an unrestored configuration value.\n' >&2
+        return 1
+    fi
+    grep -qF 'XML configuration, scope or provenance changed during collection' <<< "$check"
+    sql "DELETE FROM core_config_data WHERE scope = 'default' AND scope_id = 0 AND path = '$path'"
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/xml-manifest.php check
+    ./bin/runner node bin/report-xml.cjs > /dev/null
+    ./bin/runner node -e '
+        const assert = require("node:assert/strict");
+        const fs = require("node:fs");
+        const read = path => JSON.parse(fs.readFileSync(path, "utf8"));
+        const run = read("coverage/run.json").id;
+        const directory = `coverage/raw/php/${run}`;
+        const report = read("coverage/xml/coverage.json");
+        const php = read("coverage/php/coverage-summary.json");
+        const leaf = "application_blog/display/heading";
+        const heading = report.files.flatMap(file => file.declarations).find(item => item.family === "config"
+            && item.path === leaf && item.declaredScope.type === "default");
+        assert.equal(heading?.state, "covered");
+        const proofs = new Set();
+        for (const file of fs.readdirSync(directory).filter(name => name.endsWith(".json"))) {
+            const record = read(`${directory}/${file}`);
+            const url = new URL(record.uri, "https://application.invalid");
+            const step = url.searchParams.get("proof");
+            if (!step) continue;
+            const type = url.searchParams.get("case") === "default-read" ? "default" : "stores";
+            const code = type === "default" ? "" : "magelens_added_store";
+            proofs.add(`${step}/${type}`);
+            assert.ok(fs.statSync(`${directory}/${file.replace(/\.json$/, ".pcov")}`).size);
+            assert.ok(php.requests.some(request => request.uri === record.uri), `${step}/${type} is missing from the PHP export`);
+            const hits = record.xml.events.filter(event => event.id === heading.id && event.type === "config-read"
+                && event.requestedScope.type === type && event.requestedScope.code === code);
+            assert.equal(hits.length > 0, ["xml", "fresh"].includes(step), `${step}/${type} has incorrect XML credit`);
+            const uncertain = (record.xml.cacheReads || []).some(entry => entry.path === leaf
+                && entry.scope.type === type && entry.scope.code === code);
+            assert.equal(uncertain, step === "uncertain", `${step}/${type} has incorrect uncertainty`);
+            const external = (record.xml.externalReads || []).some(entry => entry.path === leaf
+                && entry.scope.type === type && entry.scope.code === code);
+            assert.equal(external, ["database", "deployment"].includes(step), `${step}/${type} has incorrect external provenance`);
+        }
+        assert.deepEqual([...proofs].sort(), ["database", "deployment", "fresh", "uncertain", "xml"].flatMap(step => [`${step}/default`, `${step}/stores`]));
+        assert.ok(report.warnings.some(warning => warning.declaration === heading.id && /provenance/.test(warning.reason)));
+    '
+    printf 'Verified XML, database, deployment and uncertain cache generations across native PHP requests.\n'
+)
+
 run_xml_proofs() {
     local theme=$1 platform=$2 mode=$3
     mkdir -p coverage
@@ -106,6 +293,8 @@ run_xml_proofs() {
         xml_proof xml-plugins.test.php inline stale-inline
     fi
     xml_proof xml-layout-bounds.test.php
+    xml_proof xml-config-added-scope.test.php
+    xml_proof xml-config-changed-value.test.php
     for registry_case in native missing-import missing-attribute missing-cdata stale limit; do
         xml_proof xml-layout-registry-hook-proof.php "$registry_case"
     done
@@ -457,6 +646,8 @@ run_xml_proofs() {
             provider_proof "$provider_missing"
         done
     )
+    prove_xml_failure_keeps_php_coverage
+    prove_native_configuration_cache
 }
 
 run_ui_component_proofs() (

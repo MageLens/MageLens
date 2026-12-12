@@ -5,8 +5,8 @@
  * License: see LICENSE in the repository root.
  */
 declare(strict_types=1);
-require __DIR__ . '/../docker/php/xml-manifest.php';
-require_once __DIR__ . '/../docker/php/xml-routing-runtime.php';
+require (require __DIR__ . '/project-root.php') . '/docker/php/xml-manifest.php';
+require_once (require __DIR__ . '/project-root.php') . '/docker/php/xml-routing-runtime.php';
 use MageLens\XmlCoverage\{FamilyEvidence, LayoutManifest, RoutingRuntime, Xml};
 function checkXml(bool $condition, string $message): void { if (!$condition) throw new RuntimeException($message); }
 $themeRoots = Xml::registeredThemeAreas([
@@ -61,12 +61,46 @@ $cycle['self'] = &$cycle;
 set_error_handler(static function ($severity, $message): never { throw new RuntimeException($message); });
 try {
     checkXml(Xml::scalarTreeSignature($cycle) === null, 'Recursive runtime data has no scalar signature');
+    $routing = new RoutingRuntime(['routes' => [], 'webapi' => ['GET' => []]]);
+    $requestOutsideRest = new stdClass();
+    foreach ($routing->hooks() as [$class, $method, , $after]) {
+        if ($class === \Magento\Framework\ObjectManagerInterface::class && $method === 'get') {
+            $after($requestOutsideRest, ['service'], new stdClass(), null);
+            $restHookChecked = true;
+        }
+    }
+    checkXml($restHookChecked ?? false, 'Object Manager calls outside REST leave routing evidence untouched');
+    require_once (require __DIR__ . '/project-root.php') . '/docker/php/xml-layout-page-values.php';
+    $pageValues = new \MageLens\XmlCoverage\LayoutPageValuesCoverage(static fn() => null);
+    foreach ($pageValues->hooks() as [$class, $method, $before, $after]) {
+        if ($class !== \Magento\Framework\View\Page\Config::class || $method !== 'getContentType') continue;
+        $before($requestOutsideRest, [], $class, $method);
+        $after($requestOutsideRest, [], 'text/html', null, $class, $method);
+        $metadataHookChecked = true;
+    }
+    checkXml($metadataHookChecked ?? false, 'Metadata calls outside rendering leave evidence untouched');
+    $pageValues->finish();
 } finally {
     restore_error_handler();
 }
 checkXml(Xml::scalarTreeSignature(['value' => ['false' => false, 'null' => null]]) !== null,
     'Runtime signatures preserve nested scalar types');
-require_once __DIR__ . '/../docker/php/xml-layout.php';
+require_once (require __DIR__ . '/project-root.php') . '/docker/php/xml-layout.php';
+$layout = (new ReflectionClass(\MageLens\XmlCoverage\LayoutCoverage::class))->newInstanceWithoutConstructor();
+$unnamedNode = new class {
+    public function getAttribute(string $name): ?string { return null; }
+};
+$schedule = new class {
+    public function getStructureElementData(string $name, array $default): array
+    {
+        checkXml($name === '', 'An unnamed layout element uses Magento’s empty schedule key');
+        return ['arguments' => ['retained' => true]];
+    }
+};
+(new ReflectionMethod($layout, 'beginArgumentSchedule'))->invoke($layout, null, [$schedule, $unnamedNode],
+    \Magento\Framework\View\Layout\Reader\Block::class);
+checkXml((new ReflectionProperty($layout, 'argumentSchedules'))->getValue($layout) === [['retained' => true]],
+    'The block reader retains the scheduled arguments for an unnamed element');
 $fingerprint = new ReflectionMethod(\MageLens\XmlCoverage\LayoutCoverage::class, 'valueFingerprint');
 $matches = new ReflectionMethod(\MageLens\XmlCoverage\LayoutCoverage::class, 'matchesFingerprint');
 $objectIdentity = $fingerprint->invoke(null, $unsafe);
@@ -85,7 +119,7 @@ checkXml($matches->invoke(null, $streamIdentity, $stream), 'Open resource identi
 fclose($stream);
 checkXml(!$matches->invoke(null, $streamIdentity, $stream) && $fingerprint->invoke(null, $stream) === null,
     'Closed resources cannot retain a live argument identity');
-$config = __DIR__ . '/../src/app/code/Application/Blog/Test/Configuration/fixtures/etc/config.xml';
+$config = __DIR__ . '/fixtures/blog/src/app/code/Application/Blog/Test/Configuration/fixtures/etc/config.xml';
 $source = file_get_contents($config);
 $items = Xml::declarations('app/code/Application/Blog/etc/config.xml', $source, 'config');
 checkXml(count($items) === 13, 'Inventory all default, website and store leaves');
@@ -102,7 +136,7 @@ foreach (['<!DOCTYPE x [<!ENTITY x SYSTEM "file:///etc/passwd">]><x>&x;</x>', '<
     try { Xml::document($invalid); throw new LogicException('Invalid input accepted'); }
     catch (RuntimeException $expected) {}
 }
-$system = file_get_contents(__DIR__ . '/../src/app/code/Application/Blog/Test/Configuration/fixtures/etc/adminhtml/system.xml');
+$system = file_get_contents(__DIR__ . '/fixtures/blog/src/app/code/Application/Blog/Test/Configuration/fixtures/etc/adminhtml/system.xml');
 $fields = Xml::declarations('app/code/Application/Blog/etc/adminhtml/system.xml', $system, 'system');
 checkXml(count($fields) === 5, 'Inventory hidden and unopened fields as well as rendered fields');
 checkXml(count(array_unique(array_column($fields, 'id'))) === 5, 'Shared config_path does not collapse fields');
@@ -131,6 +165,8 @@ checkXml($maskedThemes['default']['design'] === $themeData['default']['design']
 $fields[1]['supported'] = false;
 $shared = ['run' => 'test', 'observers' => ['global' => ['event' => ['hash' => 'observer-hash']]]];
 $path = $headings[0]['path'];
+$shared['modularOrigins'] = ["default/$path" => 'default-id'];
+$shared['configProviders'] = 'configuration-provider-digest';
 [$report, $collector] = xmlManifestPayloads($shared, [
     'files' => [['declarations' => $headings], ['declarations' => $fields]],
     'origins' => ["default/$path" => 'default-id', "stores/reading/$path" => 'store-id'],
@@ -148,9 +184,57 @@ checkXml(Xml::configurationAffects($collector['paths'], 'admin/system_admin_desi
     'The Mage-OS Admin theme source is guarded without an inventoried declaration, including ancestor writes');
 checkXml($collector['fields'][$fields[0]['path']] === [$fields[0]['id']] && !isset($collector['fields'][$fields[1]['path']]),
     'Collector includes supported fields only');
-checkXml($collector['originScopes'] === ['default' => [$path => 'default-id'], 'stores/reading' => [$path => 'store-id']]
-    && $collector['valueHashes'] === ['default' => [$path => 'default-hash'], 'stores/reading' => [$path => 'store-hash']],
-    'Collector indexes matching origin IDs and hashes by scope and path');
+checkXml($collector['modularOrigins'] === $shared['modularOrigins'] && $collector['configProviders'] === $shared['configProviders'],
+    'The collector indexes XML declarations by their declaring scope and configuration source digest');
+// Finalization permits new scopes while protecting XML evidence for run-start scopes (#139).
+$start = ['id' => 'start', 'run' => 'test', 'scopes' => ['default' => ['' => ''], 'stores' => ['1' => 'default'], 'websites' => ['1' => 'base']],
+    'storeWebsites' => ['1' => '1'], 'scopeCodes' => ['stores' => ['default' => true]], 'origins' => ["default/$path" => 'default-id', "stores/default/$path" => 'default-id'],
+    'valueHashes' => ["default/$path" => 'default-hash', "stores/default/$path" => 'default-hash'],
+    'files' => [['declarations' => [['family' => 'config', 'id' => 'config-id', 'effective' => false],
+        ['family' => 'system', 'id' => 'system-id', 'effective' => true]]]],
+    'configuration' => ['deployment' => 'deployment', 'theme' => ['default/0' => 'default-theme', 'stores/1' => 'store-theme'], 'themes' => ['1', '2'],
+        'scopes' => ['store' => ['1' => 'store-row'], 'store_website' => ['1' => 'website-row']],
+        'values' => ['websites/1' => 'existing-override']]];
+$added = array_replace_recursive($start, ['id' => 'now', 'scopes' => ['stores' => ['2' => 'added'], 'websites' => ['2' => 'new_website']],
+    'storeWebsites' => ['2' => '2'],
+    'scopeCodes' => ['stores' => ['added' => true]], 'origins' => ["stores/added/$path" => 'default-id', "stores/2/$path" => 'default-id', "websites/2/$path" => 'default-id'],
+    'valueHashes' => ["stores/added/$path" => 'added-hash', "stores/2/$path" => 'added-hash', "websites/2/$path" => 'new-website-hash'],
+    'configuration' => ['scopes' => ['store' => ['2' => 'added-row'], 'store_website' => ['2' => 'added-website']],
+        'values' => ['stores/2' => 'added-store-override', 'websites/2' => 'added-website-override'],
+        'theme' => ['stores/2' => 'added-store-theme'],
+        'themes' => ['2']]]);
+$added['files'][0]['declarations'][0]['effective'] = true;
+checkXml(xmlManifestUnchanged($start, $start) && xmlManifestUnchanged($start, $added),
+    'New stores and websites can have their own stored values and XML origins');
+$changed = static function (callable $change) use ($added): array { $change($added); return $added; };
+foreach ([
+    'deployment' => static function (array &$m) { $m['configuration']['deployment'] = 'other'; },
+    'default theme selection' => static function (array &$m) { $m['configuration']['theme']['default/0'] = 'other'; },
+    'run-start store theme selection' => static function (array &$m) { unset($m['configuration']['theme']['stores/1']); },
+    'run-start website theme selection' => static function (array &$m) { $m['configuration']['theme']['websites/1'] = 'new'; },
+    'theme an active store selects' => static function (array &$m) { $m['configuration']['themes'][] = '3'; },
+    'run-start store' => static function (array &$m) { $m['configuration']['scopes']['store']['1'] = 'moved'; },
+    'removed run-start website' => static function (array &$m) { unset($m['configuration']['scopes']['store_website']['1']); },
+    'default override with the same value hash' => static function (array &$m) { $m['configuration']['values']['default/0'] = 'equal-value-override'; },
+    'run-start store override' => static function (array &$m) { $m['configuration']['values']['stores/1'] = 'new-override'; },
+    'run-start website override' => static function (array &$m) { $m['configuration']['values']['websites/1'] = 'changed-override'; },
+    'removed run-start website override' => static function (array &$m) { unset($m['configuration']['values']['websites/1']); },
+    'run-start store XML origin' => static function (array &$m) use ($path) { unset($m['origins']["stores/default/$path"]); },
+    'run-start default value hash' => static function (array &$m) use ($path) { $m['valueHashes']["default/$path"] = 'different'; },
+    'Admin field' => static function (array &$m) { $m['files'][0]['declarations'][1]['effective'] = false; },
+    'declaration inventory' => static function (array &$m) { $m['files'][0]['declarations'][] = ['family' => 'config', 'id' => 'new']; },
+] as $name => $change) {
+    checkXml(!xmlManifestUnchanged($start, $changed($change)), "A changed $name invalidates the run-start manifest");
+}
+$previouslyReadable = $start;
+$previouslyReadable['scopeCodes']['stores']['added'] = true;
+checkXml(!xmlManifestUnchanged($previouslyReadable, $added),
+    'A new store ID does not exempt stored configuration for a code the recorder could already attribute');
+$recognizedAlias = $start;
+$recognizedAlias['scopeCodes']['stores'][2] = true;
+$recognizedAlias['origins']["stores/2/$path"] = 'old-origin';
+checkXml(!xmlManifestUnchanged($recognizedAlias, $added),
+    'A new numeric ID must not hide a changed XML origin if its alias was readable before collection');
 $layoutDirectory = __DIR__ . '/fixtures/compatibility/module/view/frontend/layout/';
 $originFile = 'app/code/MageLens/Compatibility/view/frontend/layout/coverageprobe_layout_base.xml';
 $layoutSource = file_get_contents($layoutDirectory . basename($originFile));
@@ -307,8 +391,8 @@ foreach ([[], ['id' => 'new-scalar']] as $newOrigin) {
 }
 echo "Programmatic argument overlays preserve displaced and surviving XML origins.\n";
 
-require_once __DIR__ . '/../docker/php/xml-layout-references.php';
-require_once __DIR__ . '/../docker/php/xml-layout-ownership.php';
+require_once (require __DIR__ . '/project-root.php') . '/docker/php/xml-layout-references.php';
+require_once (require __DIR__ . '/project-root.php') . '/docker/php/xml-layout-ownership.php';
 $lazyCalls = 0;
 $lazyType = new ReflectionClass(new class { public $value = 'same'; });
 $lazyObject = $lazyType->newLazyGhost(static function ($object) use (&$lazyCalls): void {
@@ -346,7 +430,7 @@ foreach (['references' => 8193, 'effect origins' => 32769] as $limit => $count) 
 }
 echo "Reference inventory bounds reject incomplete attribution.\n";
 
-require_once __DIR__ . '/../docker/php/xml-layout-argument-names.php';
+require_once (require __DIR__ . '/project-root.php') . '/docker/php/xml-layout-argument-names.php';
 $targets = [];
 for ($index = 0; $index < 32769; $index++) $targets[] = ['ids' => ['argument' => 'value-' . $index, 'argument-name' => 'name-' . $index]];
 try {
@@ -378,7 +462,7 @@ checkXml($guard['supported'] && $guard['layout']['kind'] === 'action-ifconfig',
     'Action scope guards have an independent original operand identity');
 echo "Action guards retain independent original inventory identities.\n";
 
-require_once __DIR__ . '/../docker/php/xml-layout-positions.php';
+require_once (require __DIR__ . '/project-root.php') . '/docker/php/xml-layout-positions.php';
 $positionTargets = [];
 for ($index = 0; $index <= 32768; $index++) {
     $positionTargets[] = ['element' => '0', 'ids' => ['position-name' => 'defaulted-name-' . $index]];

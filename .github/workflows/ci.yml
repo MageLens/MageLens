@@ -10,7 +10,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: ci-${{ github.event.pull_request.number }}
+  group: ci-${{ github.event.pull_request.number }}-${{ github.event.label.name }}
   cancel-in-progress: true
 jobs:
   static:
@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           package-manager-cache: false
@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           package-manager-cache: false
@@ -71,7 +71,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           package-manager-cache: false
@@ -91,24 +91,29 @@ jobs:
             platform: mageos
             theme: luma
             runner: cypress
+            php: '8.4'
           - os: ubuntu-latest
             platform: mageos
             theme: luma
             runner: playwright
+            php: '8.4'
           - os: ubuntu-latest
             platform: mageos
             theme: hyva
             runner: cypress
+            php: '8.5'
           - os: ubuntu-latest
             platform: mageos
             theme: hyva
             runner: playwright
+            php: '8.4'
     uses: ./.github/workflows/e2e-case.yml
     with:
       os: ${{ matrix.os }}
       platform: ${{ matrix.platform }}
       theme: ${{ matrix.theme }}
       runner: ${{ matrix.runner }}
+      php: ${{ matrix.php }}
       sha: ${{ github.sha }}
   magento:
     if: github.event.label.name == 'run-ci'
@@ -117,8 +122,19 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        theme: [luma, hyva]
-        runner: [cypress, playwright]
+        include:
+          - theme: luma
+            runner: cypress
+            php: '8.4'
+          - theme: luma
+            runner: playwright
+            php: '8.5'
+          - theme: hyva
+            runner: cypress
+            php: '8.4'
+          - theme: hyva
+            runner: playwright
+            php: '8.4'
     uses: ./.github/workflows/e2e-case.yml
     secrets:
       COMPOSER_AUTH: ${{ vars.COMPOSER_AUTH }}
@@ -127,6 +143,7 @@ jobs:
       platform: magento
       theme: ${{ matrix.theme }}
       runner: ${{ matrix.runner }}
+      php: ${{ matrix.php }}
       sha: ${{ github.sha }}
   images:
     if: github.event.label.name == 'run-ci'
@@ -141,24 +158,90 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           package-manager-cache: false
       - run: bash tests/ci/prepare-disk.sh
-      - name: Build and validate all three native images without publishing
+      - name: Build and validate both PHP variants and both browser runner images without publishing
         run: bash tests/release/build-images.sh test
+  warden:
+    if: github.event.label.name == 'run-ci'
+    name: Warden · Mage-OS · Luma · Playwright
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out Warden 0.16.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: wardenenv/warden
+          ref: c627ecc815c3d9c648e618f20af4cb1188b99a15
+          path: .warden-cli
+          persist-credentials: false
+      - name: Run coverage on an existing Warden store
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture=$(mktemp -d)
+          mkdir -p "$fixture/tests/fixtures" "$fixture/home" "$fixture/composer"
+          cp -R compose .warden-cli "$fixture/"
+          cp -R tests/warden "$fixture/tests/"
+          cp -R tests/fixtures/todo "$fixture/tests/fixtures/"
+          # Stock Warden PHP writes the native project bind mount as uid 1000.
+          owner=$(id -nu 1000)
+          sudo chown -R "$owner" "$fixture"
+          sudo usermod -aG docker "$owner"
+          sudo sysctl -w vm.max_map_count=262144
+          sudo -Hu "$owner" env PATH="$fixture/.warden-cli/bin:$PATH" \
+            WARDEN_HOME_DIR="$fixture/home" WARDEN_COMPOSER_DIR="$fixture/composer" \
+            bash "$fixture/tests/warden/e2e.sh"
+
+  ddev:
+    if: github.event.label.name == 'run-ci'
+    name: DDEV · Mage-OS · Luma · Playwright
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install DDEV 1.25.6
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive=ddev_linux-amd64.v1.25.6.tar.gz
+          curl -fsSL --retry 3 "https://github.com/ddev/ddev/releases/download/v1.25.6/$archive" -o "$RUNNER_TEMP/$archive"
+          echo "6bb2e9f136f34d13c1a2b3d96d2e52e9cadc76c10e6962ec5f65ec9db4570f4f  $RUNNER_TEMP/$archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/ddev-cli"
+          tar xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/ddev-cli"
+          echo "$RUNNER_TEMP/ddev-cli" >> "$GITHUB_PATH"
+      - name: Run coverage on an existing DDEV store
+        shell: bash
+        env:
+          DDEV_NO_INSTRUMENTATION: 'true'
+          # ddev add-on get reads the add-on release through the GitHub API.
+          DDEV_GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sudo sysctl -w vm.max_map_count=262144
+          mkcert -install
+          ddev config global --instrumentation-opt-in=false
+          DDEV_E2E_DIR=$(mktemp -d) bash tests/ddev/e2e.sh
+
   gate:
     name: Required CI gate
     if: always() && github.event.label.name == 'run-ci'
-    needs: [static, integration, copyright, e2e, magento, images]
+    needs: [static, integration, copyright, e2e, magento, images, warden, ddev]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           package-manager-cache: false

@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: Private Entrepreneur Vitalii Boiko
+# Copyright (c)  MageLens
 # SPDX-License-Identifier: Elastic-2.0
 # License: see LICENSE in the repository root.
 
@@ -24,6 +24,9 @@ on:
       runner:
         required: true
         type: string
+      php:
+        required: true
+        type: string
       sha:
         required: true
         type: string
@@ -32,9 +35,9 @@ permissions:
   actions: read
 jobs:
   case:
-    name: ${{ inputs.os }} / ${{ inputs.platform }} / ${{ inputs.theme }} / ${{ inputs.runner }}
+    name: ${{ inputs.os }} / ${{ inputs.platform }} / ${{ inputs.theme }} / ${{ inputs.runner }} / PHP ${{ inputs.php }}
     runs-on: ${{ inputs.os }}
-    timeout-minutes: 150
+    timeout-minutes: ${{ inputs.os == 'windows-latest' && 180 || 150 }}
     defaults:
       run:
         shell: bash
@@ -45,28 +48,29 @@ jobs:
       MAGELENS_E2E_PLATFORM: ${{ inputs.platform }}
       MAGELENS_E2E_THEME: ${{ inputs.theme }}
       MAGELENS_E2E_RUNNER: ${{ inputs.runner }}
+      MAGELENS_E2E_PHP: ${{ inputs.php }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           package-manager-cache: false
       - name: Prepare Windows WSL2 Linux engine
         if: runner.os == 'Windows'
         id: windows
-        timeout-minutes: 12
+        # Docker package downloads can keep progressing beyond the earlier limit.
+        timeout-minutes: 25
         shell: pwsh
         env:
           REPOSITORY: ${{ github.repository }}
         run: |
           wsl --install --distribution Ubuntu-24.04 --no-launch --location "$env:RUNNER_TEMP/magelens-wsl"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $setup = (wsl --distribution Ubuntu-24.04 --exec wslpath -u "$env:GITHUB_WORKSPACE/tests/ci/setup-windows.sh").Trim()
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          wsl --distribution Ubuntu-24.04 --user root --exec bash "$setup" "$env:REPOSITORY" "$env:CI_SHA"
+          Write-Host "Launching the installed Ubuntu distribution as root"
+          wsl --distribution Ubuntu-24.04 --user root --cd "$env:GITHUB_WORKSPACE" --exec bash tests/ci/setup-windows.sh "$env:REPOSITORY" "$env:CI_SHA"
           exit $LASTEXITCODE
       - name: Prepare macOS local VM tools
         id: macos

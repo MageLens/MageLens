@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {projectFile} = require('./project-path.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -13,10 +14,11 @@ const {cases} = require('./ci/cases.cjs');
 const {verifyCase} = require('./ci/gate.cjs');
 const {sanitizedCoverage} = require('./ci/evidence.cjs');
 const {writeCoverage} = require('./ci-coverage-fixture.cjs');
-const {provenance} = require('../docker/runner/cypress-source/provenance.cjs');
+const {provenance} = require(projectFile('docker/runner/cypress-source/provenance.cjs'));
 const {snapshot, validateSnapshot, compareThemes} = require('./ci/report-equivalence.cjs');
 const {snapshotFile, xmlFile, readProjection, writeProjection} = require('./ci/report-artifact.cjs');
-const pins = Object.fromEntries([...fs.readFileSync(path.join(__dirname, '../dependencies.yaml'), 'utf8').matchAll(/^(\w+): "([^"]+)"$/gm)].map(m => [m[1], m[2]]));
+const pins = Object.fromEntries([...fs.readFileSync(projectFile('dependencies.yaml'), 'utf8').matchAll(/^(\w+): "([^"]+)"$/gm)].map(m => [m[1], m[2]]));
+const expectedPhp = entry => pins[entry.php === '8.4' ? 'PHP_IMAGE_84' : 'PHP_IMAGE'].match(/^php:([^-]+)/)[1];
 const {browserTitles, cliTitles} = require('./verify-scenarios.cjs');
 const counts = {totalTests: 8, totalPassed: 8, totalFailed: 0, totalSkipped: 0, totalPending: 0};
 function fixture(t) {
@@ -25,7 +27,7 @@ function fixture(t) {
     const write = (file, data) => {fs.mkdirSync(path.dirname(`${directory}/${file}`), {recursive: true}); fs.writeFileSync(`${directory}/${file}`, JSON.stringify(data));};
     const entry = cases[0];
     write('run.json', {id: 'fresh', runner: entry.runner, sources: {private: 'SECRET'}});
-    write('installation.json', {...entry, version: pins.MAGENTO_VERSION, credential: 'SECRET', runnerBuild: provenance('x64')});
+    write('installation.json', {...entry, version: pins.MAGENTO_VERSION, phpVersion: expectedPhp(entry), credential: 'SECRET', runnerBuild: provenance('x64')});
     write('cypress-runner-results.json', {browserName: 'chrome-for-testing', browserVersion: pins.CHROME_VERSION,
         cypressVersion: pins.CYPRESS_VERSION, totalTests: 11, totalPassed: 11, totalFailed: 0, totalSkipped: 0, totalPending: 0,
         build: provenance('x64')});
@@ -48,12 +50,29 @@ test('required matrix runs each mode once, with seven Linux cases and Mage-OS/Lu
     ]);
     const workflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/ci.yml'), 'utf8');
     const mageos = workflow.split('  e2e:')[1].split('  magento:')[0];
-    const declared = [...mageos.matchAll(/- os: ([\w-]+)\s+platform: (\w+)\s+theme: (\w+)\s+runner: (\w+)/g)]
-        .map(([, os, platform, theme, runner]) => `${os}/${platform}/${theme}/${runner}`).sort();
-    assert.deepEqual(declared, cases.filter(entry => entry.platform === 'mageos')
-        .map(entry => `${entry.os}/${entry.platform}/${entry.theme}/${entry.runner}`).sort(), 'Workflow and qualification must require the same cases');
+    const magento = workflow.split('  magento:')[1].split('  images:')[0];
+    const declared = [
+        ...[...mageos.matchAll(/- os: ([\w-]+)\s+platform: (\w+)\s+theme: (\w+)\s+runner: (\w+)\s+php: '([\d.]+)'/g)]
+            .map(([, os, platform, theme, runner, php]) => `${os}/${platform}/${theme}/${runner}/${php}`),
+        ...[...magento.matchAll(/- theme: (\w+)\s+runner: (\w+)\s+php: '([\d.]+)'/g)]
+            .map(([, theme, runner, php]) => `ubuntu-latest/magento/${theme}/${runner}/${php}`)
+    ].sort();
+    assert.deepEqual(declared, cases.map(entry => `${entry.os}/${entry.platform}/${entry.theme}/${entry.runner}/${entry.php}`).sort(),
+        'Workflow and qualification must require the same cases and PHP versions');
+    assert.equal(cases.filter(entry => entry.php === '8.5').length, 2);
     const release = fs.readFileSync(path.join(__dirname, '../.github/workflows/release.yml'), 'utf8');
     assert.match(release, /\.expectedCases == 8 and \.completedCases == 8 and \.expectedAcceptanceTests == 64/);
+});
+test('Warden and DDEV run with the full CI label and are required by the gate', () => {
+    const workflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/ci.yml'), 'utf8');
+    const jobs = workflow.split(/^  (?=[\w-]+:$)/m);
+    const gate = jobs.find(job => job.startsWith('gate:'));
+    const needs = gate.match(/^    needs: \[(.+)\]$/m)[1].split(', ');
+    for (const name of ['warden', 'ddev']) {
+        const job = jobs.find(section => section.startsWith(name + ':'));
+        assert.match(job, /^    if: github\.event\.label\.name == 'run-ci'$/m);
+        assert.ok(needs.includes(name), name + ' must pass for qualification');
+    }
 });
 test('artifact projection removes credentials, source, private packages and arbitrary test errors', t => {
     const {directory} = fixture(t);
@@ -64,7 +83,7 @@ test('artifact projection removes credentials, source, private packages and arbi
 });
 test('a large sanitized report preserves its complete inventory within the artifact limit', t => {
     const {directory, entry, evidence, context} = fixture(t);
-    fs.copyFileSync(path.join(__dirname, '../dependencies.yaml'), path.join(directory, 'dependencies.yaml'));
+    fs.copyFileSync(projectFile('dependencies.yaml'), path.join(directory, 'dependencies.yaml'));
     fs.writeFileSync(path.join(directory, 'magelens-result'), directory);
     const rawXml = path.join(directory, 'xml/coverage.json');
     const xml = JSON.parse(fs.readFileSync(rawXml));
@@ -96,11 +115,17 @@ test('case gate accepts complete evidence and rejects stale, skipped, canceled a
         assert.throws(() => verifyCase(entry, {...evidence, ...patch}, directory, context));
     }
 });
+test('case gate rejects a PHP version different from the one assigned to the case', t => {
+    const {directory, entry, evidence, context} = fixture(t);
+    const file = path.join(directory, 'installation.json');
+    fs.writeFileSync(file, JSON.stringify({...JSON.parse(fs.readFileSync(file)), phpVersion: expectedPhp({php: '8.5'})}));
+    assert.throws(() => verifyCase(entry, evidence, directory, context), /Wrong PHP runtime/);
+});
 test('final gate fails when reports are missing even if all job results claim success', t => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-ci-gate-'));
     t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
     const result = spawnSync(process.execPath, [path.join(__dirname, 'ci/gate.cjs'), 'absent'], {cwd: directory, encoding: 'utf8', env: {...process.env,
-        CI_SHA: 'candidate', GITHUB_STEP_SUMMARY: '', CI_NEEDS: JSON.stringify(Object.fromEntries(['static', 'integration', 'copyright', 'e2e', 'magento', 'images'].map(job => [job, {result: 'success'}])))}});
+        CI_SHA: 'candidate', GITHUB_STEP_SUMMARY: '', CI_NEEDS: JSON.stringify(Object.fromEntries(['static', 'integration', 'copyright', 'e2e', 'magento', 'images', 'warden', 'ddev'].map(job => [job, {result: 'success'}])))}});
     assert.equal(result.status, 1);
     const report = JSON.parse(fs.readFileSync(`${directory}/ci-gate/qualification.json`));
     assert.equal(report.passed, false);
@@ -114,7 +139,7 @@ test('complete qualification uses the Windows report for the eighth mode and sti
     const {directory, evidence} = fixture(t);
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-ci-complete-'));
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
-    fs.copyFileSync(path.join(__dirname, '../dependencies.yaml'), path.join(root, 'dependencies.yaml'));
+    fs.copyFileSync(projectFile('dependencies.yaml'), path.join(root, 'dependencies.yaml'));
     const artifacts = new Map();
     for (const entry of cases) {
         const artifact = path.join(root, 'ci-artifacts', `case-${entry.id}-attempt-1`);
@@ -127,7 +152,7 @@ test('complete qualification uses the Windows report for the eighth mode and sti
         }
         write('run.json', {...read('run.json'), id: entry.id, runner: entry.runner});
         write('cli-results.json', {...read('cli-results.json'), run: entry.id});
-        write('installation.json', {...read('installation.json'), ...entry, version: pins[entry.platform === 'mageos' ? 'MAGEOS_VERSION' : 'MAGENTO_VERSION']});
+        write('installation.json', {...read('installation.json'), ...entry, phpVersion: expectedPhp(entry), version: pins[entry.platform === 'mageos' ? 'MAGEOS_VERSION' : 'MAGENTO_VERSION']});
         write('project-fixtures.json', {Application_Blog: {themePaths: [entry.theme === 'hyva' ? 'Hyva/default-csp' : 'Magento/luma']}});
         const browser = {name: entry.runner === 'cypress' ? 'chrome-for-testing' : 'chrome', version: pins.CHROME_VERSION};
         const results = {...read('cypress-results.json'), run: entry.id, browser};
@@ -166,7 +191,7 @@ test('complete qualification uses the Windows report for the eighth mode and sti
     }
     const run = () => spawnSync(process.execPath, [path.join(__dirname, 'ci/gate.cjs')], {cwd: root, encoding: 'utf8', env: {...process.env,
         CI_SHA: 'candidate', GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '1', GITHUB_STEP_SUMMARY: '',
-        CI_NEEDS: JSON.stringify(Object.fromEntries(['static', 'integration', 'copyright', 'e2e', 'magento', 'images'].map(job => [job, {result: 'success'}])))}});
+        CI_NEEDS: JSON.stringify(Object.fromEntries(['static', 'integration', 'copyright', 'e2e', 'magento', 'images', 'warden', 'ddev'].map(job => [job, {result: 'success'}])))}});
     const complete = run();
     assert.equal(complete.status, 0, complete.stdout + complete.stderr);
     const qualification = JSON.parse(fs.readFileSync(path.join(root, 'ci-gate/qualification.json')));
@@ -284,7 +309,7 @@ test('final gate consumes only artifacts from the current workflow attempt', t =
     const {directory, entry, evidence} = fixture(t);
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-ci-attempt-'));
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
-    fs.copyFileSync(path.join(__dirname, '../dependencies.yaml'), path.join(root, 'dependencies.yaml'));
+    fs.copyFileSync(projectFile('dependencies.yaml'), path.join(root, 'dependencies.yaml'));
     const install = attempt => {
         const artifact = path.join(root, 'ci-artifacts', `case-${entry.id}-attempt-${attempt}`);
         fs.cpSync(directory, path.join(artifact, 'coverage'), {recursive: true});
@@ -293,7 +318,7 @@ test('final gate consumes only artifacts from the current workflow attempt', t =
     const run = () => {
         const result = spawnSync(process.execPath, [path.join(__dirname, 'ci/gate.cjs')], {cwd: root, encoding: 'utf8', env: {...process.env,
             CI_SHA: 'candidate', GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '2', GITHUB_STEP_SUMMARY: '',
-            CI_NEEDS: JSON.stringify(Object.fromEntries(['static', 'integration', 'copyright', 'e2e', 'magento', 'images'].map(job => [job, {result: 'success'}])))}});
+            CI_NEEDS: JSON.stringify(Object.fromEntries(['static', 'integration', 'copyright', 'e2e', 'magento', 'images', 'warden', 'ddev'].map(job => [job, {result: 'success'}])))}});
         assert.equal(result.status, 1, 'A single report must never qualify the full matrix');
         return JSON.parse(fs.readFileSync(path.join(root, 'ci-gate/qualification.json')));
     };
@@ -328,7 +353,7 @@ for (const file of ['php/line-coverage.json', 'js/coverage-final.json', 'templat
 test('failed harness uploads sanitized failing test counts without completed report pointers', t => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-ci-failed-'));
     t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
-    fs.copyFileSync(path.join(__dirname, '../dependencies.yaml'), path.join(directory, 'dependencies.yaml'));
+    fs.copyFileSync(projectFile('dependencies.yaml'), path.join(directory, 'dependencies.yaml'));
     const project = 'magelens-e2e-fixture';
     const coverage = path.join(directory, '.runtime/e2e', project, 'coverage');
     fs.mkdirSync(coverage, {recursive: true});
@@ -361,7 +386,7 @@ test('failed harness uploads sanitized failing test counts without completed rep
 
 test('invalid full report fails its case while retaining safe acceptance and legacy coverage diagnostics', t => {
     const {directory, entry} = fixture(t);
-    fs.copyFileSync(path.join(__dirname, '../dependencies.yaml'), path.join(directory, 'dependencies.yaml'));
+    fs.copyFileSync(projectFile('dependencies.yaml'), path.join(directory, 'dependencies.yaml'));
     fs.writeFileSync(path.join(directory, 'magelens-result'), directory);
     fs.writeFileSync(path.join(directory, 'javascript-summary.json'), JSON.stringify({run: 'fresh', groups: {private: 'SECRET'}}));
     const result = spawnSync(process.execPath, [path.join(__dirname, 'ci/evidence.cjs')], {cwd: directory, encoding: 'utf8', env: {...process.env,
