@@ -106,11 +106,23 @@ Dependabot checks GitHub Actions, npm and the PHP report Composer manifest weekl
 
 ## Demo reports
 
-For pull requests targeting `main`, the [demo preview workflow](../.github/workflows/demo-reports.yml) runs both sample journeys in four fresh Mage-OS installations, covering Cypress and Playwright on Luma and Hyvä CSP. The `run-ci` label controls qualification independently. Each demo case uploads its validated HTML coverage report and test summary. The case fails when a journey fails or either targeted storefront controller is missing from the PHP report. The reported coverage describes which lines the journeys exercised.
+For pull requests targeting `main`, the [demo preview workflow](../.github/workflows/demo-reports.yml) runs the sample journeys in four fresh Mage-OS installations, covering Cypress and Playwright on Luma and Hyvä CSP. The `run-ci` label controls qualification independently. Each demo case uploads its validated HTML coverage report and test summary. The case fails when a journey fails or either targeted storefront controller is missing from the PHP report. The reported coverage describes which lines the journeys exercised.
 
 On updates to `main`, [Publish demo reports](../.github/workflows/demo-publish.yml) builds the merged commit and deploys validated HTML reports to [GitHub Pages](https://magelens.github.io/MageLens/). A successful matrix must provide all four reports from the same attempt. If a browser case fails, the workflow remains failed and publishes the validated reports available from that attempt. Re-run all jobs when retrying so the bundle can include all four cases.
 
 The first deployment requires **Settings → Pages → Source → GitHub Actions**. The `github-pages` environment must allow deployments from `main`.
+
+### Qualify a demo combination
+
+1. Select a [published SampleTests release](https://github.com/MageLens/SampleTests/releases). Update `compose/docker/demo.lock.json` in a MageLens PR with its tag, the exact commit the tag resolves to, and the expected journeys. Review any Magefan Blog and companion version changes with their exact commits.
+2. Push the MageLens candidate to a `demo-qualification/*` branch. **Prepare demo reports** checks the published tag against the pinned commit, then installs the pinned revisions and runs the Cypress and Playwright journeys on Luma and Hyvä CSP. Retain the qualified MageLens commit in branch history when merging the pin update.
+3. Download `demo-qualification-attempt-N` from the successful [MageLens Actions run](https://github.com/MageLens/MageLens/actions/workflows/demo-reports.yml). Its `demo-combination.json` records the MageLens commit, lockfile pins, run and attempt, and the four results. The `demo-report-*-attempt-N` artifacts contain the four detailed reports. Download the artifacts within seven days.
+
+For SampleTests v1.0.0, use the [qualification runs for the independent release](https://github.com/MageLens/MageLens/actions/workflows/demo-reports.yml?query=branch%3Ademo-qualification%2Fsampletests-v1.0.0-independent).
+
+Use **Re-run all jobs** to retry the same candidate with the same SampleTests release. Each attempt writes its own MageLens artifacts. Push a fresh candidate when any pin changes. [GitHub Actions rerun instructions](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs#re-running-all-the-jobs-in-a-workflow)
+
+To reproduce a run, check out `magelens.commit` from `demo-combination.json` in a separate MageLens project. From `compose/`, run `./install.sh --mageos --demo --php PHP_SERIES` with `pins.qualificationPhp` from the manifest. Add `--hyva` for Hyvä CSP and `--playwright` for Playwright. Follow the [fixture setup instructions](../compose/docs/coverage.md#prepare-browser-fixtures), include `-e SAMPLE_HTML_VALIDATION=1` in the fixture command, then run `./bin/run-coverage`.
 
 ## Existing harness
 

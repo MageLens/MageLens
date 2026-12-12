@@ -10,6 +10,7 @@ const path = require('node:path');
 const {test} = require('node:test');
 const {projectFile} = require('./project-path.cjs');
 const {controllerFiles} = require('./demo/coverage.cjs');
+const {verifySampleRelease} = require('./demo/verify-sample-release.cjs');
 
 const commit = 'a'.repeat(40);
 const cases = ['luma-cypress', 'luma-playwright', 'hyva-cypress', 'hyva-playwright'];
@@ -34,7 +35,8 @@ function report(directory, name, attempt, status = 'passed') {
     fs.writeFileSync(path.join(source, 'index.html'), '<h1>Coverage</h1>');
     const coverage = {covered: 0, total: 8, percent: '0.00',
         controllers: controllerFiles.map(file => ({file, covered: 0, total: 4}))};
-    fs.writeFileSync(path.join(source, 'demo-result.json'), JSON.stringify({commit, theme, runner, run: name, coverage, revisions, tests: journeys(status)}));
+    fs.writeFileSync(path.join(source, 'demo-result.json'), JSON.stringify({commit, theme, runner, run: name,
+        browser: 'chrome', coverage, revisions, tests: journeys(status)}));
     fs.writeFileSync(path.join(source, 'summary.json'), JSON.stringify({run: name}));
     return source;
 }
@@ -68,6 +70,60 @@ test('a successful matrix cannot publish a failed journey', t => {
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /All demo journeys must pass/);
     assert.equal(fs.existsSync(path.join(directory, 'site')), false);
+});
+
+test('verification reads an existing release and resolves both lightweight and annotated tags', () => {
+    const {repository, commit, tag} = pins.samples;
+    const ref = `refs/tags/${tag}`;
+    const release = {tagName: tag, isDraft: false, publishedAt: '2026-12-12T12:00:00Z'};
+    function verify(refs, metadata = release) {
+        verifySampleRelease(pins.samples, (command, args) => {
+            if (command === 'gh') {
+                assert.deepEqual(args, ['release', 'view', tag, '--repo', repository, '--json', 'tagName,isDraft,publishedAt']);
+                return JSON.stringify(metadata);
+            }
+            assert.equal(command, 'git');
+            assert.deepEqual(args, ['ls-remote', '--exit-code', '--tags', `https://github.com/${repository}.git`, ref, `${ref}^{}`]);
+            return refs;
+        });
+    }
+    verify(`${commit}\t${ref}\n`);
+    verify(`${'b'.repeat(40)}\t${ref}\n${commit}\t${ref}^{}\n`);
+    assert.throws(() => verify(`${'b'.repeat(40)}\t${ref}\n`), /resolves to .* expected/);
+    assert.throws(() => verify(`${commit}\t${ref}\n`, {...release, isDraft: true}), /Publish .* before qualifying/);
+    assert.throws(() => verifySampleRelease(pins.samples, () => { throw new Error('release not found'); }), /release not found/);
+});
+
+test('a qualification retry records the same pinned release using only the new attempt reports', t => {
+    const directory = workspace(t);
+    function qualify(attempt) {
+        const output = path.join(directory, `demo-combination-${attempt}.json`);
+        const result = spawnSync(process.execPath, [path.join(__dirname, 'demo/qualify.cjs'),
+            directory, output, commit, '42', String(attempt)], {encoding: 'utf8'});
+        return {...result, output};
+    }
+    for (const name of cases) report(directory, name, 1);
+    const initial = qualify(1);
+    assert.equal(initial.status, 0, initial.stderr);
+    const original = fs.readFileSync(initial.output, 'utf8');
+    const manifest = JSON.parse(original);
+    assert.deepEqual(manifest, {...revisions, qualification: {run: '42', attempt: 1, cases: cases.map(name => {
+        const [theme, runner] = name.split('-');
+        return {theme, runner, browser: 'chrome', passed: pins.journeys.length};
+    })}});
+
+    report(directory, 'hyva-cypress', 2);
+    const partial = qualify(2);
+    assert.notEqual(partial.status, 0);
+    assert.match(partial.stderr, /missing reports from attempt 2/);
+    assert.equal(fs.existsSync(partial.output), false);
+
+    for (const name of cases.filter(name => name !== 'hyva-cypress')) report(directory, name, 2);
+    const retry = qualify(2);
+    assert.equal(retry.status, 0, retry.stderr);
+    assert.deepEqual(JSON.parse(fs.readFileSync(retry.output, 'utf8')),
+        {...manifest, qualification: {...manifest.qualification, attempt: 2}});
+    assert.equal(fs.readFileSync(initial.output, 'utf8'), original);
 });
 
 test('a failed journey with zero coverage can be staged and published for the current attempt', t => {
@@ -132,6 +188,11 @@ test('demo workflows verify failed runs without making CI successful', () => {
     assert.doesNotMatch(coverageStep, /continue-on-error/);
     assert.match(reports, /if: .*steps\.coverage\.outcome == 'failure'/);
     assert.match(reports, /if: .*steps\.verify\.outcome == 'success'/);
+    assert.match(reports, /\npermissions:\n  contents: read\n/);
+    const qualificationJob = reports.split('\n  qualify:\n')[1];
+    assert.match(qualificationJob, /needs: report/);
+    assert.match(qualificationJob, /pattern: demo-report-\*-attempt-\$\{\{ github\.run_attempt \}\}/);
+    assert.match(qualificationJob, /name: demo-qualification-attempt-\$\{\{ github\.run_attempt \}\}/);
 
     const publisher = fs.readFileSync(path.join(__dirname, '../.github/workflows/demo-publish.yml'), 'utf8');
     assert.match(publisher, /if: .*needs\.reports\.result == 'failure'/);
@@ -177,8 +238,9 @@ test('demo report trigger writes its decision for the report jobs', t => {
     assert.doesNotMatch(on, /paths/, 'a path filter would skip mandatory runs for pull requests to main');
     const triggerJob = workflow.split('\n  trigger:\n')[1].split('\n  report:\n')[0];
     assert.match(triggerJob, /outputs:\n\s+run: \$\{\{ steps\.decide\.outputs\.run \}\}/);
-    assert.match(triggerJob, /sparse-checkout: tests\/demo\n/, 'the trigger job checks out its script');
+    assert.match(triggerJob, /sparse-checkout: \|\n\s+\/tests\/demo\/\n/, 'the trigger job checks out its script');
     assert.match(triggerJob, /- id: decide\n\s+run: node tests\/demo\/trigger\.cjs/);
+    assert.match(triggerJob, /if: steps\.decide\.outputs\.run == 'true'[\s\S]*run: node tests\/demo\/verify-sample-release\.cjs/);
     const reportJob = workflow.split('\n  report:\n')[1];
     assert.match(reportJob, /needs: trigger\n\s+if: \$\{\{ needs\.trigger\.outputs\.run == 'true' \}\}/);
     // Only jobs that run may cancel a running preparation, and matrix jobs must not cancel each other.

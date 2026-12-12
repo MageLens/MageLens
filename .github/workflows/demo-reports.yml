@@ -25,13 +25,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: tests/demo
+          sparse-checkout: |
+            /tests/demo/
+            /tests/project-path.cjs
+            /compose/install.sh
+            /compose/docker/demo.lock.json
+          sparse-checkout-cone-mode: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           package-manager-cache: false
       - id: decide
         run: node tests/demo/trigger.cjs
+      - name: Verify the published SampleTests pin
+        if: steps.decide.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tests/demo/verify-sample-release.cjs
   report:
     name: Mage-OS · ${{ matrix.theme }} · ${{ matrix.runner }}
     needs: trigger
@@ -109,5 +119,31 @@ jobs:
         with:
           name: demo-report-${{ env.DEMO_CASE }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/demo-report/
+          if-no-files-found: error
+          retention-days: 7
+  qualify:
+    name: Record the qualified demo combination
+    needs: report
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/demo-qualification/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: demo-report-*-attempt-${{ github.run_attempt }}
+          path: demo-reports
+      - name: Verify all four reports and write the manifest
+        run: node tests/demo/qualify.cjs demo-reports demo-combination.json "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: demo-qualification-attempt-${{ github.run_attempt }}
+          path: demo-combination.json
           if-no-files-found: error
           retention-days: 7
