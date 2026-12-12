@@ -4,7 +4,7 @@
   "samples": {
     "repository": "MageLens/SampleTests",
     "tag": "v1.0.0",
-    "commit": "fa28c24fe410a6f9940d1dbcbe5e27193672aee2"
+    "commit": "683af384afc5e150f5a253cbf58762c1b3d6c824"
   },
   "blog": {
     "repository": "magefan/module-blog",
