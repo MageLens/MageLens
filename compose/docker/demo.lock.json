@@ -1,9 +1,10 @@
 {
   "schema": 1,
+  "qualificationPhp": "8.4",
   "samples": {
     "repository": "MageLens/SampleTests",
     "tag": "v1.0.0",
-    "commit": "7b3614b5247c314c2f150e51dfcacb59a0df206d"
+    "commit": "fa28c24fe410a6f9940d1dbcbe5e27193672aee2"
   },
   "blog": {
     "repository": "magefan/module-blog",

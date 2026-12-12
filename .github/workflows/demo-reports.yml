@@ -65,10 +65,13 @@ jobs:
         working-directory: compose
         shell: bash
         run: |
-          options=(--mageos --demo --container-only --project-name "magelens-demo-$DEMO_CASE")
+          php_series=$(jq -er .qualificationPhp docker/demo.lock.json)
+          options=(--mageos --demo --php "$php_series" --container-only --project-name "magelens-demo-$DEMO_CASE")
           if [[ "$DEMO_THEME" == hyva ]]; then options+=(--hyva); fi
           if [[ "$DEMO_RUNNER" == playwright ]]; then options+=(--playwright); fi
           ./install.sh "${options[@]}" magelens-demo.test
+          read -r theme runner platform installed_php < .runtime/install-profile
+          [[ "$installed_php" == "$php_series" ]]
       - name: Prepare the SampleTests data
         working-directory: compose
         shell: bash
