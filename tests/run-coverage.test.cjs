@@ -141,11 +141,15 @@ test('a late Playwright config log leaves prepared demo data available alongside
     const result = workflow(t, [], '', false, 'playwright', '6', directory => {
         demoInstallation(directory, 'playwright');
         fs.writeFileSync(path.join(directory, '.runtime/demo-fixtures.json'), JSON.stringify({Magefan_Blog: demo}));
+        const pins = require(projectFile('docker/demo.lock.json'));
+        const install = {magelens: {repository: 'MageLens/MageLens', commit: 'a'.repeat(40)}, pins};
+        fs.writeFileSync(path.join(directory, '.runtime/demo-install.json'), JSON.stringify(install));
         const common = path.join(directory, 'bin/common');
         fs.writeFileSync(common, fs.readFileSync(common, 'utf8').replace("echo '{}' ;;", "echo '{\"Other_Module\":{\"id\":12}}' ;;"));
     });
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /Late Playwright config log/);
+    assert.match(result.stdout, /Demo revisions.*"repository":"MageLens\/MageLens"/);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, 'coverage/project-fixtures.json'))), {
         Other_Module: {id: 12}, Magefan_Blog: demo
     });
