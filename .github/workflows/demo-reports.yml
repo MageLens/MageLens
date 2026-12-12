@@ -89,6 +89,7 @@ jobs:
           if [[ "$DEMO_RUNNER" == playwright ]]; then options+=(--playwright); fi
           ./install.sh "${options[@]}" magelens-demo.test
           read -r theme runner platform installed_php < .runtime/install-profile
+          [[ "$theme" == "$DEMO_THEME" && "$runner" == "$DEMO_RUNNER" && "$platform" == mageos ]]
           [[ "$installed_php" == "$php_series" ]]
       - name: Prepare the SampleTests data
         working-directory: compose
