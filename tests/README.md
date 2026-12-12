@@ -112,6 +112,18 @@ On updates to `main`, [Publish demo reports](../.github/workflows/demo-publish.y
 
 The first deployment requires **Settings → Pages → Source → GitHub Actions**. The `github-pages` environment must allow deployments from `main`.
 
+### Publish a SampleTests demo release
+
+Configure `SAMPLETESTS_RELEASE_TOKEN` in the MageLens Actions secrets with Contents write access to `MageLens/SampleTests`. Include Workflows write access if GitHub requires it to create a tag at the pinned SampleTests commit. The workflow reads MageLens qualification reports with its own `GITHUB_TOKEN`. [GitHub tag permissions](https://docs.github.com/en/rest/git/refs#create-a-reference)
+
+1. Merge the reviewed sample changes into SampleTests `main`. Open a MageLens PR updating `compose/docker/demo.lock.json` with the next SampleTests tag, its exact commit and expected journeys. Review any Blog and companion version changes with their commit SHAs.
+2. Push the exact MageLens candidate to a `demo-qualification/*` branch to run **Prepare demo reports**. Its four Mage-OS jobs install with `--demo`, prepare fixtures and verify all sample journeys. Keep the qualified commit in reviewed MageLens history when merging the pin update. A changed candidate needs a fresh run. Use **Re-run all jobs** when retrying the same candidate so all four reports come from one attempt.
+3. Run [Publish SampleTests demo release](https://github.com/MageLens/MageLens/actions/workflows/publish-sample-tests.yml) on the MageLens default branch with the successful qualification run ID. The workflow queues publication by the tag from the pins. It verifies the reports and both commits, then records the attempt and manifest SHA-256 in the SampleTests draft before uploading `demo-combination.json`. GitHub lets a newer request replace a pending request for the same tag while the active publisher finishes. Retry a canceled request if needed.
+
+If publication stops after the upload, retry with the original run ID. The recorded SHA-256 verifies the uploaded manifest after the reports expire. An older draft without a checksum still needs its original reports to verify an uploaded manifest.
+
+If the upload is incomplete and the original reports have expired, rerun all qualification jobs and submit the same run ID, or qualify the exact same MageLens commit in a fresh run and submit the new ID. The workflow checks all four reports against the original pins before updating the draft. The reports expire after seven days.
+
 ## Existing harness
 
 The workflow reuses `tests/e2e-isolated.sh` unchanged in its acceptance behavior. `npm run test:e2e` is available for focused local investigation; the full `npm run test:e2e:matrix` belongs in CI unless explicitly requested locally. Magento uses `MAGELENS_COMPOSER_AUTH_FILE` or `MAGELENS_COMPOSER_AUTH_VOLUME`; Mage-OS never copies those credentials.

@@ -18,7 +18,7 @@ License: see LICENSE in the repository root.
 
 Run the installer, run the tests, and open one report to see which parts of your application executed. PHP, Composer, Node, the selected browser runner, and reporting tools run in containers.
 
-Add `--demo` to install the pinned Magefan Blog and SampleTests suite for the selected runner and storefront. Follow the [demo fixture setup instructions](compose/docs/coverage.md#prepare-browser-fixtures) before `./bin/run-coverage`. For an exact MageLens revision and its qualified demo versions, see the manifest attached to each [SampleTests release](https://github.com/MageLens/SampleTests/releases).
+Add `--demo` to install the pinned Magefan Blog and SampleTests suite for the selected runner and storefront. Follow the [demo fixture setup instructions](compose/docs/coverage.md#prepare-browser-fixtures) before `./bin/run-coverage`. To install the exact versions from a past qualification, see [Reproduce a qualified demo](#reproduce-a-qualified-demo).
 
 <!-- coverage-badges:start -->
 <!-- coverage-badges:end -->
@@ -117,6 +117,24 @@ With the default domain and ports:
 Fresh installations create the Admin account `application` / `ApplicationOnly123456!`.
 
 Open the live runner before starting `./bin/run-coverage` to watch either runner's browser through noVNC. The viewer is read-only. Use your selected domain in these URLs if you changed it during setup.
+
+### Reproduce a qualified demo
+
+Download `demo-combination.json` from the [SampleTests release](https://github.com/MageLens/SampleTests/releases). The manifest records the exact MageLens, SampleTests, Magefan Blog and companion module revisions, along with the qualification run and attempt.
+
+Run these commands from the directory containing the manifest. The example uses its own Docker project, domain and host ports so it can run alongside a default MageLens installation. For each additional checkout, choose a unique directory, project name and domain, and set three unused host ports in `compose/.env`.
+
+```bash
+revision=$(jq -er '.magelens.commit | select(test("^[a-f0-9]{40}$"))' demo-combination.json) &&
+  php_series=$(jq -er '.pins.qualificationPhp' demo-combination.json) &&
+  git clone https://github.com/MageLens/MageLens.git magelens-demo &&
+  git -C magelens-demo checkout --detach "$revision" &&
+  cd magelens-demo/compose &&
+  printf '%s\n' APPLICATION_PORT=8081 APPLICATION_HTTPS_PORT=8444 RUNNER_VIEW_PORT=6081 > .env &&
+  ./install.sh --mageos --demo --php "$php_series" --project-name magelens-demo magelens-demo.test
+```
+
+The shop opens at `https://magelens-demo.test:8444/` and the live runner viewer at `https://magelens-demo.test:6081/`. Add `--hyva` for Hyvä CSP and `--playwright` for Playwright. Follow **Prepare browser fixtures** in `docs/coverage.md` in that checkout, then run `./bin/run-coverage`. To include the qualification's HTML audit journey, pass `-e SAMPLE_HTML_VALIDATION=1` to the fixture command.
 
 ### Use an existing store
 

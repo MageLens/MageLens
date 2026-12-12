@@ -1,0 +1,61 @@
+# Copyright (c)  MageLens
+# SPDX-License-Identifier: Elastic-2.0
+# License: see LICENSE in the repository root.
+
+name: Publish SampleTests demo release
+run-name: Publish SampleTests from qualification ${{ inputs.qualification_run_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      qualification_run_id:
+        description: MageLens qualification run ID
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  resolve:
+    name: Resolve SampleTests tag
+    if: github.repository == 'MageLens/MageLens' && github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.pins.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the qualification pins
+        id: pins
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUALIFICATION_RUN_ID: ${{ inputs.qualification_run_id }}
+        run: |
+          tag=$(bash tests/demo/publish-release.sh resolve "$QUALIFICATION_RUN_ID")
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+
+  publish:
+    name: Publish SampleTests ${{ needs.resolve.outputs.tag }}
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: publish-demo-${{ needs.resolve.outputs.tag }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify qualification and publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAMPLETESTS_RELEASE_TOKEN: ${{ secrets.SAMPLETESTS_RELEASE_TOKEN }}
+          QUALIFICATION_RUN_ID: ${{ inputs.qualification_run_id }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+        run: bash tests/demo/publish-release.sh publish "$QUALIFICATION_RUN_ID" "$RELEASE_TAG"
