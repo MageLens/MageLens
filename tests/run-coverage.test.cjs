@@ -500,7 +500,7 @@ test(`${runner}: default run preserves running services, configuration and cache
 
 for (const [mode, magento, expected] of [['fast', 'production'], ['debug', 'developer'],
     ['fast', 'developer', 'Magento is not in production mode. Run ./bin/deploy-production, or reinstall with --debug for Debug mode.'],
-    ['debug', 'production', 'Magento is not in developer mode. Reinstall with your saved flags and --debug.'],
+    ['debug', 'production', 'Magento is not in developer mode. Run ./bin/deploy-production for Fast mode, or reinstall with your saved flags and --debug.'],
     ['fast', 'default', 'Magento is not in production mode. Run ./bin/deploy-production, or reinstall with --debug for Debug mode.']]) {
     test(`${runner}: ${mode} mode with Magento in ${magento} mode ${expected ? 'fails before coverage' : 'reaches preparation with both modes'}`, t => {
         workflow.env = {TEST_MODE: mode, TEST_MAGENTO_MODE: magento};

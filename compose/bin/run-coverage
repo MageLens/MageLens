@@ -122,7 +122,7 @@ case "$mode:$magento_mode" in
     :*) ;;
     fast:production|debug:developer) ;;
     fast:*) fail 'Magento is not in production mode. Run ./bin/deploy-production, or reinstall with --debug for Debug mode.' ;;
-    *) fail 'Magento is not in developer mode. Reinstall with your saved flags and --debug.' ;;
+    *) fail 'Magento is not in developer mode. Run ./bin/deploy-production for Fast mode, or reinstall with your saved flags and --debug.' ;;
 esac
 # A suite left running by an interrupted run would add its records to this run's coverage.
 if [[ -f .runtime/runner-suite ]]; then
