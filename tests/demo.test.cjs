@@ -196,15 +196,27 @@ test('demo workflows verify failed runs without making CI successful', () => {
 
     const publisher = fs.readFileSync(path.join(__dirname, '../.github/workflows/demo-publish.yml'), 'utf8');
     assert.match(publisher, /if: .*needs\.reports\.result == 'failure'/);
+    assert.match(publisher, /on:\n  workflow_call:/);
+    assert.doesNotMatch(publisher, /^  push:/m);
+    assert.match(publisher, /release-sha: \$\{\{ inputs\.release-sha \}\}/);
+    assert.match(publisher, /Verify the MageLens prerelease before deployment/);
+
+    const release = fs.readFileSync(path.join(__dirname, '../.github/workflows/release.yml'), 'utf8');
+    const demo = release.split('\n  demo:\n')[1];
+    assert.match(demo, /needs: \[prepare, publish\]/);
+    assert.match(demo, /needs\.publish\.outputs\.prerelease == 'true' \|\| needs\.prepare\.outputs\.prerelease == 'true'/);
+    assert.match(demo, /uses: \.\/\.github\/workflows\/demo-publish\.yml/);
 });
 
-test('demo previews run only for pull requests targeting main and ignore run-ci labels', () => {
+test('demo previews run for main and demo pin updates and ignore run-ci labels', () => {
     const {decide} = require('./demo/trigger.cjs');
     const pr = (action, base, extra = {}) => ({action, pull_request: {base: {ref: base}}, ...extra});
-    const run = (event, eventName = 'pull_request') => decide(eventName, event).run;
+    const run = (event, eventName = 'pull_request', releaseSha, hasPinChange) => decide(eventName, event, releaseSha, hasPinChange).run;
     for (const action of ['opened', 'reopened', 'synchronize']) {
         assert.equal(run(pr(action, 'main')), true, `${action} to main`);
-        assert.equal(run(pr(action, 'release/next')), false, `${action} to release/next`);
+        assert.equal(run(pr(action, 'release/next')), false, `${action} to release/next without a pin update`);
+        assert.equal(run(pr(action, 'release/next'), 'pull_request', undefined, () => true), true,
+            `${action} to release/next with a pin update`);
     }
     for (const base of ['main', 'release/next']) {
         assert.equal(run(pr('labeled', base, {label: {name: 'run-ci'}})), false);
@@ -215,31 +227,51 @@ test('demo previews run only for pull requests targeting main and ignore run-ci 
     assert.equal(run(pr('edited', 'main', {changes: {base: {ref: {from: 'release/next'}}}})), true);
     assert.equal(run(pr('edited', 'release/next', {changes: {base: {ref: {from: 'main'}}}})), false);
     assert.equal(run(pr('edited', 'main', {changes: {title: {from: 'Old'}}})), false);
+    assert.equal(run(pr('edited', 'release/next', {changes: {title: {from: 'Old'}}}),
+        'pull_request', undefined, () => true), false);
     assert.equal(run(pr('closed', 'main')), false);
-    assert.equal(run({ref: 'refs/heads/main'}, 'push'), true, 'Keep the separate Pages publisher working');
-    assert.equal(run({ref: 'refs/heads/release/next'}, 'push'), false);
-    assert.equal(run({ref: 'refs/heads/demo-qualification/v1.0.0'}, 'push'), true);
+    assert.equal(run({ref: 'refs/heads/main'}, 'push'), false);
+    assert.equal(run({}, 'workflow_dispatch'), false);
+    assert.equal(run({}, 'workflow_dispatch', commit), true, 'Prepare reports for a published MageLens prerelease');
 });
 
 test('demo report trigger writes its decision for the report jobs', t => {
     const directory = workspace(t);
     const event = path.join(directory, 'event.json'), output = path.join(directory, 'output');
     fs.writeFileSync(event, JSON.stringify({action: 'synchronize', pull_request: {base: {ref: 'release/next'}}}));
-    const result = spawnSync(process.execPath, [path.join(__dirname, 'demo/trigger.cjs')], {encoding: 'utf8',
-        env: {...process.env, GITHUB_EVENT_NAME: 'pull_request', GITHUB_EVENT_PATH: event, GITHUB_OUTPUT: output}});
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(fs.readFileSync(output, 'utf8'), 'run=false\n');
-    assert.match(result.stdout, /Skipping demo reports: the pull request targets release\/next\./);
+    const git = (...args) => execFileSync('git', args, {cwd: directory, stdio: 'pipe'});
+    git('init', '--quiet');
+    git('config', 'user.name', 'MageLens');
+    git('config', 'user.email', 'tests@example.com');
+    git('commit', '--quiet', '--allow-empty', '-m', 'Base');
+    git('commit', '--quiet', '--allow-empty', '-m', 'Unrelated change');
+    const check = (expected, message) => {
+        fs.writeFileSync(output, '');
+        const result = spawnSync(process.execPath, [path.join(__dirname, 'demo/trigger.cjs')], {
+            cwd: directory, encoding: 'utf8',
+            env: {...process.env, GITHUB_EVENT_NAME: 'pull_request', GITHUB_EVENT_PATH: event, GITHUB_OUTPUT: output}
+        });
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(fs.readFileSync(output, 'utf8'), `run=${expected}\n`);
+        assert.match(result.stdout, message);
+    };
+    check(false, /Skipping demo reports: .*without a qualifying change/);
+    fs.mkdirSync(path.join(directory, 'compose/docker'), {recursive: true});
+    fs.writeFileSync(path.join(directory, 'compose/docker/demo.lock.json'), JSON.stringify(pins));
+    git('add', 'compose/docker/demo.lock.json');
+    git('commit', '--quiet', '-m', 'Add demo pins');
+    check(true, /Preparing demo reports: the pull request updates the demo pins/);
 
     const workflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/demo-reports.yml'), 'utf8');
     const on = workflow.split('\non:\n')[1].split('\npermissions:')[0];
-    assert.match(on, /branches: \[main\]/);
+    assert.match(on, /branches: \[main, release\/next\]/);
+    assert.doesNotMatch(on, /^  push:/m);
     assert.match(on, /types: \[opened, reopened, synchronize, edited\]/);
     assert.doesNotMatch(on, /paths/, 'a path filter would skip mandatory runs for pull requests to main');
     const triggerJob = workflow.split('\n  trigger:\n')[1].split('\n  report:\n')[0];
     assert.match(triggerJob, /outputs:\n\s+run: \$\{\{ steps\.decide\.outputs\.run \}\}/);
     assert.match(triggerJob, /sparse-checkout: \|\n\s+\/tests\/demo\/\n/, 'the trigger job checks out its script');
-    assert.match(triggerJob, /- id: decide\n\s+run: node tests\/demo\/trigger\.cjs/);
+    assert.match(triggerJob, /- id: decide\n[\s\S]*run: node tests\/demo\/trigger\.cjs/);
     assert.match(triggerJob, /if: steps\.decide\.outputs\.run == 'true'[\s\S]*run: node tests\/demo\/verify-sample-release\.cjs/);
     const reportJob = workflow.split('\n  report:\n')[1];
     assert.match(reportJob, /needs: trigger\n\s+if: \$\{\{ needs\.trigger\.outputs\.run == 'true' \}\}/);
