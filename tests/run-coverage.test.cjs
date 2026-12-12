@@ -12,7 +12,7 @@ const {spawnSync} = require('node:child_process');
 const {DatabaseSync} = require('node:sqlite');
 
 const runId = '0123456789abcdef0123456789abcdef';
-function workflow(t, args = [], failure = '', interrupted = false, runner = 'cypress', installedVersion = '6', setup = () => {}) {
+function workflow(t, args = [], failure = '', interrupted = false, runner = 'cypress', installedVersion = '7', setup = () => {}) {
     const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-workflow-')));
     t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
     for (const name of ['bin', '.runtime', 'coverage']) fs.mkdirSync(path.join(directory, name));
@@ -143,7 +143,7 @@ function demoInstallation(directory, runner, sample = true) {
 
 test('a late Playwright config log leaves prepared demo data available alongside other fixtures', t => {
     const demo = {path: '/blog', warmupPaths: ['/blog']};
-    const result = workflow(t, [], '', false, 'playwright', '6', directory => {
+    const result = workflow(t, [], '', false, 'playwright', '7', directory => {
         demoInstallation(directory, 'playwright');
         fs.writeFileSync(path.join(directory, '.runtime/demo-fixtures.json'), JSON.stringify({Magefan_Blog: demo}));
         const common = path.join(directory, 'bin/common');
@@ -160,7 +160,7 @@ test('a late Playwright config log leaves prepared demo data available alongside
 
 test('Playwright discovers project and installed module specs without their maintainer fixture copies', t => {
     const specs = ['playwright/e2e/project.spec.ts', 'src/app/code/Magefan/Blog/Test/Playwright/custom.spec.js'];
-    const result = workflow(t, [], '', false, 'playwright', '6', directory => {
+    const result = workflow(t, [], '', false, 'playwright', '7', directory => {
         demoInstallation(directory, 'playwright', false);
         for (const spec of specs) {
             const installed = path.join(directory, spec);
@@ -184,7 +184,7 @@ function excludeCypressSample(directory) {
 }
 
 test('Cypress runs the configured custom spec while excluding the installed sample', t => {
-    const result = workflow(t, [], '', false, 'cypress', '6', directory => {
+    const result = workflow(t, [], '', false, 'cypress', '7', directory => {
         excludeCypressSample(directory);
         const custom = 'custom-tests/shop.cypress.js';
         fs.mkdirSync(path.join(directory, 'custom-tests'));
@@ -201,7 +201,7 @@ test('Cypress runs the configured custom spec while excluding the installed samp
 });
 
 test('Cypress negated specPattern skips the installed sample and needs no demo fixtures', t => {
-    const result = workflow(t, [], '', false, 'cypress', '6', directory => {
+    const result = workflow(t, [], '', false, 'cypress', '7', directory => {
         demoInstallation(directory, 'cypress');
         fs.mkdirSync(path.join(directory, 'cypress/e2e'), {recursive: true});
         fs.writeFileSync(path.join(directory, 'cypress/e2e/custom.cy.js'), '');
@@ -217,7 +217,7 @@ test('Cypress negated specPattern skips the installed sample and needs no demo f
 });
 
 test('Cypress keeps the previous report when its config excludes every spec', t => {
-    const result = workflow(t, ['--start'], '', false, 'cypress', '6', directory => {
+    const result = workflow(t, ['--start'], '', false, 'cypress', '7', directory => {
         excludeCypressSample(directory);
         fs.writeFileSync(path.join(directory, 'coverage/index.html'), 'previous report');
     });
@@ -228,7 +228,7 @@ test('Cypress keeps the previous report when its config excludes every spec', t 
 });
 
 test('an invalid browser spec selection is rejected before touching coverage', t => {
-    const result = workflow(t, [], 'invalid-selection', false, 'playwright', '6', directory => {
+    const result = workflow(t, [], 'invalid-selection', false, 'playwright', '7', directory => {
         fs.writeFileSync(path.join(directory, 'coverage/index.html'), 'previous report');
     });
     assert.equal(result.status, 1, result.stderr);
@@ -240,7 +240,7 @@ test('an invalid browser spec selection is rejected before touching coverage', t
 for (const runner of ['cypress', 'playwright']) {
 
 test(`${runner}: demo install with a removed sample reports an empty suite`, t => {
-    const result = workflow(t, ['--start'], '', false, runner, '6', directory => {
+    const result = workflow(t, ['--start'], '', false, runner, '7', directory => {
         demoInstallation(directory, runner, false);
         const otherRunner = runner === 'playwright' ? 'cypress' : 'playwright';
         demoInstallation(directory, otherRunner);
@@ -253,7 +253,7 @@ test(`${runner}: demo install with a removed sample reports an empty suite`, t =
 });
 
 test(`${runner}: demo install with only a custom spec runs without sample data`, t => {
-    const result = workflow(t, [], '', false, runner, '6', directory => {
+    const result = workflow(t, [], '', false, runner, '7', directory => {
         const module = demoInstallation(directory, runner, false);
         const custom = runner === 'playwright' ? 'Playwright/custom.spec.js' : 'Cypress/custom.cy.js';
         fs.writeFileSync(path.join(module, 'Test', custom), 'throw new Error("Discovery loaded a spec");');
@@ -265,7 +265,7 @@ test(`${runner}: demo install with only a custom spec runs without sample data`,
 });
 
 test(`${runner}: selecting the demo sample requires prepared data before coverage starts`, t => {
-    const result = workflow(t, ['--start'], '', false, runner, '6', directory => {
+    const result = workflow(t, ['--start'], '', false, runner, '7', directory => {
         demoInstallation(directory, runner);
     });
     assert.equal(result.status, 1);
@@ -275,7 +275,7 @@ test(`${runner}: selecting the demo sample requires prepared data before coverag
 });
 
 test(`${runner}: an empty selected suite preserves the previous report and leaves services alone`, t => {
-    const result = workflow(t, ['--start', '--refresh-assets'], 'empty-suite', false, runner, '6', directory => {
+    const result = workflow(t, ['--start', '--refresh-assets'], 'empty-suite', false, runner, '7', directory => {
         fs.writeFileSync(path.join(directory, 'coverage/index.html'), 'previous report');
     });
     assert.equal(result.status, 3, result.stderr);
@@ -428,7 +428,7 @@ test(`${runner}: publishes complete reports after cleanup`, t => {
 
 for (const failure of ['mount', 'warmup', 'interrupt', 'terminate', 'signal', 'term-signal', 'run-id', 'php-report', 'xml-provenance', 'browser-report', 'xml-report', 'finalize', 'cleanup', 'url', 'staging', 'publish']) {
     test(`${runner}: ${failure} failure leaves no public report or success URL`, t => {
-        const result = workflow(t, [], failure, false, runner, '6', directory => {
+        const result = workflow(t, [], failure, false, runner, '7', directory => {
             fs.mkdirSync(path.join(directory, 'src/pub/media'), {recursive: true});
             fs.writeFileSync(path.join(directory, 'coverage/index.html'), 'old report');
             fs.symlinkSync('../../../coverage', path.join(directory, 'src/pub/media/coverage'));
@@ -456,7 +456,7 @@ for (const failure of ['mount', 'warmup', 'interrupt', 'terminate', 'signal', 't
 }
 
 test(`${runner}: a repeated run removes obsolete report files`, t => {
-    const result = workflow(t, [], '', false, runner, '6', directory => {
+    const result = workflow(t, [], '', false, runner, '7', directory => {
         fs.mkdirSync(path.join(directory, 'src/pub/media'), {recursive: true});
         fs.symlinkSync('../../../coverage', path.join(directory, 'src/pub/media/coverage'));
         fs.writeFileSync(path.join(directory, 'coverage/obsolete.html'), 'old');
@@ -466,7 +466,7 @@ test(`${runner}: a repeated run removes obsolete report files`, t => {
 });
 
 for (const kind of ['file', 'directory', 'symlink']) test(`${runner}: preserves conflicting ${kind}`, t => {
-    const result = workflow(t, [], '', false, runner, '6', directory => {
+    const result = workflow(t, [], '', false, runner, '7', directory => {
         const destination = path.join(directory, 'src/pub/media/coverage');
         fs.mkdirSync(path.dirname(destination), {recursive: true});
         if (kind === 'file') fs.writeFileSync(destination, 'keep');
@@ -523,7 +523,7 @@ if (runner === 'playwright') {
             // Existing-store runs have no install profile, so bin/common leaves MAGELENS_MODE unset.
             workflow.env = {TEST_MODE: '', TEST_MAGENTO_MODE: magento, MAGELENS_STORE_ADAPTER: 'ddev'};
             t.after(() => { delete workflow.env; });
-            const result = workflow(t, [], '', false, runner, '6', directory => {
+            const result = workflow(t, [], '', false, runner, '7', directory => {
                 fs.mkdirSync(path.join(directory, 'docker/ddev'), {recursive: true});
                 fs.writeFileSync(path.join(directory, 'docker/ddev/adapter.sh'), 'source "$ROOT/bin/environment"\n');
                 fs.mkdirSync(path.join(directory, '.runtime/workflow.lock'));
@@ -598,7 +598,7 @@ for (const failure of ['tests+finalize', 'tests+publish']) test(`${runner}: ${fa
 });
 
 test(`${runner}: a suite still running from an interrupted run blocks a new run before coverage is touched`, t => {
-    const result = workflow(t, [], 'leftover', false, runner, '6', directory => {
+    const result = workflow(t, [], 'leftover', false, runner, '7', directory => {
         fs.writeFileSync(path.join(directory, '.runtime/runner-suite'), '7 1\n');
         fs.writeFileSync(path.join(directory, 'coverage/index.html'), 'old report');
     });
@@ -611,7 +611,7 @@ test(`${runner}: a suite still running from an interrupted run blocks a new run 
 });
 
 test(`${runner}: a stale suite record does not block the run`, t => {
-    const result = workflow(t, [], '', false, runner, '6', directory => {
+    const result = workflow(t, [], '', false, runner, '7', directory => {
         fs.writeFileSync(path.join(directory, '.runtime/runner-suite'), '7 1\n');
     });
     assert.equal(result.status, 0, result.stderr);
@@ -660,7 +660,7 @@ test(`${runner}: warm-up timeout cleans hooks before collection and does not run
 });
 
 test(`${runner}: old installations require an update before launching a headed browser`, t => {
-    for (const version of runner === 'cypress' ? ['2', '3', '4', '5'] : ['2', '3', '4', '5']) {
+    for (const version of ['2', '3', '4', '5', '6']) {
         const result = workflow(t, [], '', false, runner, version);
         assert.equal(result.status, 1);
         assert.match(result.stderr, /saved platform, theme and runner flags/);

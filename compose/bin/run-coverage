@@ -64,7 +64,7 @@ preflight
 if [[ -z ${MAGELENS_STORE_ADAPTER:-} ]]; then
     [[ -f .runtime/installed ]] || fail 'Run ./install.sh first.'
     installed_runtime=$(cat .runtime/installed)
-    [[ "$installed_runtime" == 6 ]] \
+    [[ "$installed_runtime" == 7 ]] \
         || fail 'Rerun ./install.sh with your saved platform, theme and runner flags to install the current browser runner and PHP coverage hooks.'
 fi
 case ${MAGELENS_STORE_ADAPTER:-} in

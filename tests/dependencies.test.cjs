@@ -511,7 +511,7 @@ if (args.at(-1) === '/application/docker/php/xml-compiled-provenance.php') conso
             'Record the compiled DI provenance after the deployment');
         assert.ok(calls.indexOf(deploy) < calls.indexOf(provenance));
     }
-    assert.equal(fs.readFileSync(path.join(directory, '.runtime/installed'), 'utf8'), '6\n');
+    assert.equal(fs.readFileSync(path.join(directory, '.runtime/installed'), 'utf8'), '7\n');
 });
 }
 }

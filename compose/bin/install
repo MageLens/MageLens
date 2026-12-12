@@ -180,7 +180,7 @@ if [[ "$MAGELENS_MODE" == fast ]]; then
     source "$ROOT/bin/production-deploy"
     deploy_production
 fi
-printf '6\n' > .runtime/installed
+printf '7\n' > .runtime/installed
 say "MageLens is ready. Open $(php_exec bash /application/docker/php/base-url.sh --print)"
 say "Watch tests at $(php_exec bash /application/docker/php/base-url.sh --print-viewer)"
 printf 'Installed %s %s, %s with %s in %s mode.\n' "$MAGELENS_PLATFORM_NAME" "$MAGELENS_PLATFORM_VERSION" "$MAGELENS_THEME" "$MAGELENS_RUNNER" "$MAGELENS_MODE"
