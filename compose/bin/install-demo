@@ -106,8 +106,12 @@ resolve_demo_dependencies() {
         "${composer[@]}" composer update "${packages[@]}" --with-dependencies --minimal-changes --prefer-dist --no-interaction --no-progress ||
             fail 'Could not install the pinned Magefan packages from docker/demo.lock.json.'
     fi
-    if git ls-files --error-unmatch docker/demo.lock.json >/dev/null 2>&1; then
-        revision=$(git rev-parse HEAD)
+    revision=$(tail -n 1 "$ROOT/docker/demo-revision")
+    if [[ ! "$revision" =~ ^[a-f0-9]{40}$ ]]; then
+        revision=''
+        if git ls-files --error-unmatch docker/demo.lock.json >/dev/null 2>&1; then
+            revision=$(git rev-parse HEAD)
+        fi
     fi
     receipt=$("${composer[@]}" php "$helper" --record "$revision")
     printf '%s\n' "$receipt" > .runtime/demo-install.json
