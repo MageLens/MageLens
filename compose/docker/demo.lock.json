@@ -3,7 +3,7 @@
   "samples": {
     "repository": "MageLens/SampleTests",
     "tag": "v1.0.0",
-    "commit": "b03c4511f28de516dd84e79e2fe9f3ace8fb4dec"
+    "commit": "54cfce0e28cfccb042a57d0c92343f908a5800ca"
   },
   "blog": {
     "repository": "magefan/module-blog",
