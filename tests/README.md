@@ -118,7 +118,7 @@ The first deployment requires **Settings → Pages → Source → GitHub Actions
 2. Push the MageLens candidate to a `demo-qualification/*` branch. **Prepare demo reports** checks the published tag against the pinned commit, then installs the pinned revisions and runs the Cypress and Playwright journeys on Luma and Hyvä CSP. Retain the qualified MageLens commit in branch history when merging the pin update.
 3. Download `demo-qualification-attempt-N` from the successful [MageLens Actions run](https://github.com/MageLens/MageLens/actions/workflows/demo-reports.yml). Its `demo-combination.json` records the MageLens commit, lockfile pins, run and attempt, and the four results. The `demo-report-*-attempt-N` artifacts contain the four detailed reports. Download the artifacts within seven days.
 
-For SampleTests v1.0.0, use the [qualification runs for the independent release](https://github.com/MageLens/MageLens/actions/workflows/demo-reports.yml?query=branch%3Ademo-qualification%2Fsampletests-v1.0.0-independent).
+For SampleTests v1.0.0, look for these artifacts on [MageLens qualification run 48986178907](https://github.com/MageLens/MageLens/actions/runs/48986178907).
 
 Use **Re-run all jobs** to retry the same candidate with the same SampleTests release. Each attempt writes its own MageLens artifacts. Push a fresh candidate when any pin changes. [GitHub Actions rerun instructions](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs#re-running-all-the-jobs-in-a-workflow)
 
