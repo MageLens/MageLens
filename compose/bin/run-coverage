@@ -81,11 +81,9 @@ rm -f -- "$selection_file"
     (( status != 3 && ! start_services )) || exit "$status"
     fail 'Cannot discover tests on the browser runner. If services are stopped, use ./bin/run-coverage --start.'
 }
-demo_selected=0
-if "${discovery[@]}" node bin/project.cjs "$runner" --read-selection "$selection_file"; then
-    demo_selected=1
-else
-    (( $? == 4 )) || fail 'Cannot read the selected browser specs.'
+if ! demo_selected=$("${discovery[@]}" node bin/project.cjs "$runner" --read-selection "$selection_file") \
+    || [[ $demo_selected != 0 && $demo_selected != 1 ]]; then
+    fail 'Cannot read the selected browser specs.'
 fi
 if (( demo_selected )); then
     demo_variant=Cypress

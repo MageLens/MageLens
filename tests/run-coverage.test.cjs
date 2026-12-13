@@ -50,6 +50,10 @@ dc() {
                 fi
                 return
             fi
+            if [[ "$4" == --read-selection && "$TEST_FAILURE" == unexpected-output ]]; then
+                echo 'unexpected output'
+                return
+            fi
             NODE_PATH="$DISCOVERY_NODE_PATH" "$@" ;;
         *report-url.php) [[ "$TEST_FAILURE" != url ]] || return 1; echo 'http://custom.test:8080/shop/media/coverage/index.html' ;;
         *public-report.cjs) [[ "$TEST_FAILURE" != staging ]] || return 1; node bin/public-report.cjs ;;
@@ -226,15 +230,18 @@ test('Cypress keeps the previous report when its config excludes every spec', t 
     assert.doesNotMatch(result.calls, /up --wait|prepare\.cjs|collection\.php/);
 });
 
-test('an invalid browser spec selection is rejected before touching coverage', t => {
-    const result = workflow(t, [], 'invalid-selection', false, 'playwright', '6', directory => {
-        fs.writeFileSync(path.join(directory, 'coverage/index.html'), 'previous report');
+for (const failure of ['invalid-selection', 'unexpected-output']) {
+    test(`browser spec selection rejects ${failure} before touching coverage`, t => {
+        const result = workflow(t, [], failure, false, 'playwright', '6', directory => {
+            fs.writeFileSync(path.join(directory, 'coverage/index.html'), 'previous report');
+        });
+        assert.equal(result.status, 1, result.stderr);
+        if (failure === 'invalid-selection') assert.match(result.stderr, /Invalid browser spec selection/);
+        assert.match(result.stderr, /Cannot read the selected browser specs/);
+        assert.equal(fs.readFileSync(path.join(result.directory, 'coverage/index.html'), 'utf8'), 'previous report');
+        assert.doesNotMatch(result.calls, /prepare\.cjs|collection\.php/);
     });
-    assert.equal(result.status, 1, result.stderr);
-    assert.match(result.stderr, /Invalid browser spec selection/);
-    assert.equal(fs.readFileSync(path.join(result.directory, 'coverage/index.html'), 'utf8'), 'previous report');
-    assert.doesNotMatch(result.calls, /prepare\.cjs|collection\.php/);
-});
+}
 
 for (const runner of ['cypress', 'playwright']) {
 
@@ -258,6 +265,10 @@ test(`${runner}: demo install with only a custom spec runs without sample data`,
         fs.writeFileSync(path.join(module, 'Test', custom), 'throw new Error("Discovery loaded a spec");');
     });
     assert.equal(result.status, 0, result.stderr);
+    // DDEV reports any non-zero command status as a failure, even when the caller accepts it.
+    const read = spawnSync(process.execPath, ['bin/project.cjs', runner, '--read-selection', '.runtime/browser-spec-selection.json'],
+        {cwd: result.directory, encoding: 'utf8'});
+    assert.equal(read.status, 0, read.stderr);
     assert.match(result.calls, /collection\.php start/);
     assert.doesNotMatch(result.calls, /\.runtime\/demo-fixtures\.json/);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, 'coverage/project-fixtures.json'))), {});
