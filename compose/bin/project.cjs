@@ -24,6 +24,22 @@ function warmupPaths(fixtures) {
     return [...new Set(paths)];
 }
 
+function readDemoBlog(file) {
+    try {
+        const blog = JSON.parse(fs.readFileSync(file, 'utf8'))?.Magefan_Blog;
+        const paths = blog?.warmupPaths;
+        if (Array.isArray(paths) && paths.includes(blog.path) && paths.includes(blog.invalidMarkup?.path) &&
+            [blog.invalidMarkup.title, blog.invalidMarkup.body, blog.admin?.path, blog.admin?.username, blog.admin?.password]
+                .every(value => typeof value === 'string' && value.trim())) {
+            warmupPaths({Magefan_Blog: blog});
+            return blog;
+        }
+    } catch {
+        // JSON errors can include the fixture's Admin credentials.
+    }
+    throw new Error('Missing or invalid Blog sample data. Rerun ./install.sh --demo with the same installation options.');
+}
+
 function directories(directory) {
     if (!fs.existsSync(directory)) return [];
     return fs.readdirSync(directory, {withFileTypes: true}).sort((a, b) => a.name.localeCompare(b.name)).filter(entry => {
@@ -191,7 +207,7 @@ function nginxConfig(template, environment = process.env) {
     return ports.reduce((config, [key, value]) => config.replaceAll(`__${key}__`, String(Number(value))), template);
 }
 
-module.exports = {discover, files, writeRuntime, writeChanged, nginxConfig, specPatterns, playwrightSpecMatch, cypressSpecFiles, noSpecsMessage, withThemeRoots, isCoverageExcluded, readCoverageConfig, warmupPaths, playwrightSpecFiles, readSpecSelection};
+module.exports = {discover, files, writeRuntime, writeChanged, nginxConfig, specPatterns, playwrightSpecMatch, cypressSpecFiles, noSpecsMessage, withThemeRoots, isCoverageExcluded, readCoverageConfig, warmupPaths, readDemoBlog, playwrightSpecFiles, readSpecSelection};
 
 async function main() {
     const [runner, mode, selectionFile] = process.argv.slice(2);

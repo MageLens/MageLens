@@ -106,7 +106,7 @@ Dependabot checks GitHub Actions, npm and the PHP report Composer manifest weekl
 
 ## Demo reports
 
-For pull requests targeting `main` and pull requests that update the demo lockfile on `release/next`, the [demo preview workflow](../.github/workflows/demo-reports.yml) runs the sample journeys in four fresh Mage-OS installations, covering Cypress and Playwright on Luma and Hyvä CSP. The `run-ci` label controls qualification independently. Each demo case uploads its validated HTML coverage report and test summary. The case fails when a journey fails or either targeted storefront controller is missing from the PHP report. The reported coverage describes which lines the journeys exercised.
+For pull requests targeting `main` and pull requests that update the demo lockfile or `compose/bin/install-demo` on `release/next`, the [demo preview workflow](../.github/workflows/demo-reports.yml) runs the sample journeys in four fresh Mage-OS installations, covering Cypress and Playwright on Luma and Hyvä CSP. The `run-ci` label controls qualification independently. Each demo case uploads its validated HTML coverage report and test summary. The case fails when a journey fails or either targeted storefront controller is missing from the PHP report. The reported coverage describes which lines the journeys exercised.
 
 [Publish prerelease](../.github/workflows/release.yml) deploys validated HTML reports from the MageLens prerelease commit to [GitHub Pages](https://magelens.github.io/MageLens/). A successful matrix must provide all four reports from the same attempt. If a browser case fails, the workflow remains failed and publishes the validated reports available from that attempt. Re-run all jobs when retrying so the bundle can include all four cases.
 
@@ -122,7 +122,7 @@ For SampleTests v1.0.0, open **Prepare demo reports** in the [PR #169 checks](ht
 
 Use **Re-run all jobs** to retry the same candidate with the same SampleTests release. Each attempt writes its own MageLens artifacts. Push a fresh candidate when any pin changes. [GitHub Actions rerun instructions](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs#re-running-all-the-jobs-in-a-workflow)
 
-To reproduce a PR run, fetch its merge candidate from MageLens while it is available and check out `magelens.commit` from `demo-combination.json` in a separate project. For a prerelease run, check out its MageLens tag and confirm it matches `magelens.commit`. From `compose/`, run `./install.sh --mageos --demo --php PHP_SERIES` with `pins.qualificationPhp` from the manifest. Add `--hyva` for Hyvä CSP and `--playwright` for Playwright. Follow the [fixture setup instructions](../compose/docs/coverage.md#prepare-browser-fixtures), include `-e SAMPLE_HTML_VALIDATION=1` in the fixture command, then run `./bin/run-coverage`.
+To reproduce a PR run, fetch its merge candidate from MageLens while it is available and check out `magelens.commit` from `demo-combination.json` in a separate project. For a prerelease run, check out its MageLens tag and confirm it matches `magelens.commit`. From `compose/`, run `./install.sh --mageos --demo --php PHP_SERIES` with `pins.qualificationPhp` from the manifest. Add `--hyva` for Hyvä CSP and `--playwright` for Playwright. Then run `./bin/run-coverage` directly. The installer prepares the Blog data for all 11 pinned journeys, including the HTML audit.
 
 ## Existing harness
 

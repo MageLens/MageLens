@@ -18,7 +18,7 @@ License: see LICENSE in the repository root.
 
 Run the installer, run the tests, and open one report to see which parts of your application executed. PHP, Composer, Node, the selected browser runner, and reporting tools run in containers.
 
-To try Magefan Blog and SampleTests locally, use `./install.sh --demo` or the [v1.11.0 bootstrap one-liner](#docker-compose) ending in `-- --demo`. See the [MageLens demo qualification instructions](https://github.com/MageLens/MageLens/blob/HEAD/tests/README.md#qualify-a-demo-combination) to reproduce an exact combination.
+To try Magefan Blog and SampleTests locally, run `./install.sh --demo` followed by `./bin/run-coverage`. See the [bootstrap one-liner](#docker-compose) or follow the [MageLens demo qualification instructions](https://github.com/MageLens/MageLens/blob/HEAD/tests/README.md#qualify-a-demo-combination) to reproduce an exact combination.
 
 <!-- coverage-badges:start -->
 <!-- coverage-badges:end -->
@@ -49,7 +49,7 @@ For the **latest stable release**, run the bootstrap one-liner in an empty direc
 bash -c "$(wget -qO- https://raw.githubusercontent.com/MageLens/MageLens/main/bootstrap.sh)" --
 ```
 
-For a **new demo installation**, run this one-liner in an empty directory. Keep the `--` separator and put `--demo` after it. The example uses [v1.11.0](https://github.com/MageLens/MageLens/releases/tag/v1.11.0), which includes the demo installer.
+For a **new demo installation** from a release, run the bootstrap one-liner in an empty directory with `--demo` after the `--` separator. The [v1.11.0 prerelease](https://github.com/MageLens/MageLens/releases/tag/v1.11.0) shown here predates automatic data setup. For a ready-to-run demo, use the checkout instructions below.
 
 ```bash
 MAGELENS_VERSION=v1.11.0 bash -c "$(wget -qO- https://raw.githubusercontent.com/MageLens/MageLens/main/bootstrap.sh)" -- --demo
@@ -57,13 +57,14 @@ MAGELENS_VERSION=v1.11.0 bash -c "$(wget -qO- https://raw.githubusercontent.com/
 
 For a standard installation of a [specific release or prerelease](https://github.com/MageLens/MageLens/releases), replace `v1.11.0` with its tag and omit `--demo`.
 
-To **install the demo from a local copy** of MageLens v1.11.0 or later, pass `--demo` directly to `./install.sh`. Run it from the directory containing `install.sh`. In a Git checkout, run `cd compose` first.
+To **install the demo from this checkout**, run both commands from the directory containing `install.sh`. In a Git checkout, run `cd compose` first.
 
 ```bash
 ./install.sh --demo
+./bin/run-coverage
 ```
 
-Both demo commands install the pinned versions of Magefan Blog and SampleTests for your storefront and browser runner. For Mage-OS with Hyvä CSP and Playwright, use `./install.sh --mageos --hyva --playwright --demo` or end the one-liner with `-- --mageos --hyva --playwright --demo`.
+The installer sets up the pinned Magefan Blog and SampleTests versions for your storefront and browser runner. It prepares the sample data, including the HTML audit article, before reporting success. For Mage-OS with Hyvä CSP and Playwright, use `./install.sh --mageos --hyva --playwright --demo` or end the one-liner with `-- --mageos --hyva --playwright --demo`.
 
 When upgrading an existing installation, repeat its platform, theme and runner flags to install the PHP extension required for XML coverage.
 
@@ -104,7 +105,7 @@ Legacy non-CSP Hyvä is no longer supported. `--nocsp` and saved `hyva-legacy` p
 
 See the [release notes](https://github.com/MageLens/MageLens/blob/main/CHANGELOG.md) for changes in this version.
 
-If you installed the demo, [prepare the sample data](docs/coverage.md#prepare-browser-fixtures) for your runner first. Otherwise, add your own browser specs. Then run the tests and generate coverage reports.
+After a demo installation, run coverage directly. For a standard installation, add your own browser specs and [prepare their fixtures](docs/coverage.md#prepare-browser-fixtures) first.
 
 ```bash
 ./bin/run-coverage

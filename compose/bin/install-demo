@@ -117,3 +117,27 @@ resolve_demo_dependencies() {
     printf '%s\n' "$receipt" > .runtime/demo-install.json
     say "Demo revisions: $receipt"
 }
+
+prepare_demo_fixtures() (
+    local variant=Cypress shop staged
+    [[ "$MAGELENS_RUNNER" != playwright ]] || variant=Playwright
+    local retry='Rerun ./install.sh --demo with the same installation options.'
+    MAGELENS_MAGERUN_PREPARE=1 ./bin/n98-magerun2 </dev/null ||
+        fail "Cannot prepare n98-magerun2 for the Blog demo. $retry"
+    shop=$(php_exec bash /application/docker/php/base-url.sh --print) ||
+        fail "Cannot resolve the demo storefront URL. $retry"
+
+    # SampleTests writes JSON to stdout by default. Keep the editor credentials
+    # private and stage beside the destination so publication is a single rename.
+    staged=$(mktemp .runtime/demo-fixtures.XXXXXX) || fail "Cannot stage the Blog sample data. $retry"
+    trap 'rm -f -- "$staged"' EXIT
+    web_exec cat /etc/nginx/certs/nginx.crt |
+        php_exec -e MAGENTO_BASE_URL="$shop" -e MAGENTO_DB_HOST=db -e MAGENTO_CA_FILE=- \
+            -e MAGENTO_ADMIN_USER="${MAGENTO_ADMIN_USER:-application}" -e SAMPLE_HTML_VALIDATION=1 \
+            node "/source/app/code/Magefan/Blog/Test/$variant/fixtures.cjs" > "$staged" ||
+        fail "Cannot prepare the $variant Blog sample data. Check the seeder error above and MAGENTO_ADMIN_USER. $retry"
+    runner_exec node -e 'require("./bin/project.cjs").readDemoBlog(process.argv[1])' "$staged" ||
+        fail "Invalid $variant Blog sample data. $retry"
+    [[ ! -d .runtime/demo-fixtures.json ]] && mv -f "$staged" .runtime/demo-fixtures.json ||
+        fail "Cannot publish .runtime/demo-fixtures.json. $retry"
+)

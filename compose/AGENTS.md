@@ -8,7 +8,7 @@ License: see LICENSE in the repository root.
 
 ## Test data and coverage
 
-The test suite owns its data. Run fixture setup as an explicit step before a native browser runner or MageLens coverage. MageLens installs the demo and collects coverage from prepared data. It does not create sample records.
+The test suite owns its data. The `--demo` installer runs the selected SampleTests seeder, including the HTML audit article, before reporting success. Run `./bin/run-coverage` directly afterwards. For custom suites, run their own setup before starting a native browser runner or MageLens coverage. Keep data creation outside coverage collection.
 
 MageLens provides a local Magento Open Source or Mage-OS environment with Cypress or Playwright and PHP, JavaScript, template and XML configuration coverage. Commands in this guide run from the installed project root, which is `compose/` in a MageLens contributor checkout. Use [README.md](README.md) for installation and daily commands and [docs/coverage.md](docs/coverage.md) for coverage configuration.
 
@@ -43,11 +43,6 @@ Combine options as needed. For Mage-OS with Hyvä CSP and Playwright:
 
 ```bash
 ./install.sh --mageos --hyva --playwright --demo
-```
-
-Follow [Prepare browser fixtures](docs/coverage.md#prepare-browser-fixtures) to run the Playwright sample suite’s seeder before collecting coverage.
-
-```bash
 ./bin/run-coverage
 ```
 
@@ -75,7 +70,7 @@ Edit original application files in `src/`, rather than generated files in `.runt
 
 Add Cypress scenarios in `cypress/e2e/` or module `Test/Cypress/` directories. Add Playwright scenarios in `playwright/e2e/` or module `Test/Playwright/` directories, importing `test` and `expect` from `playwright/support.cjs` to enable coverage collection.
 
-Keep each browser suite’s test setup in JavaScript or TypeScript and run it before coverage collection. Use Web APIs where available, with an existing JavaScript database helper or `n98-magerun2` for gaps on the local test database. Avoid custom PHP scripts in Cypress and Playwright. Reserve `Test/MageLens/hooks.php` for existing integrations. See [browser fixture setup](docs/coverage.md#prepare-browser-fixtures).
+Keep each custom browser suite’s test setup in JavaScript or TypeScript and run it before coverage collection. Use Web APIs where available, with an existing JavaScript database helper or `n98-magerun2` for gaps on the local test database. Avoid custom PHP scripts in Cypress and Playwright. Reserve `Test/MageLens/hooks.php` for existing integrations. See [browser fixture setup](docs/coverage.md#prepare-browser-fixtures).
 
 | Command | Purpose |
 | --- | --- |

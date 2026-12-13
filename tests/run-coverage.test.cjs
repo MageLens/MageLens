@@ -37,7 +37,7 @@ lock_workflow() { mkdir .runtime/workflow.lock; trap 'rmdir .runtime/workflow.lo
 dc() {
     printf '%s\\n' "$*" >> calls
     case "$*" in
-        *project.cjs*)
+        *"node bin/project.cjs"*)
             if [[ "$TEST_FAILURE" == empty-suite ]]; then
                 echo "No ${runner === "playwright" ? "Playwright" : "Cypress"} tests available"; return 3
             fi
@@ -137,7 +137,9 @@ function demoInstallation(directory, runner, sample = true) {
 }
 
 test('a late Playwright config log leaves prepared demo data available alongside other fixtures', t => {
-    const demo = {path: '/blog', warmupPaths: ['/blog']};
+    const demo = {path: '/blog', warmupPaths: ['/blog', '/blog/audit'],
+        admin: {path: '/admin', username: 'editor', password: 'example'},
+        invalidMarkup: {path: '/blog/audit', title: 'HTML audit', body: 'Example'}};
     const result = workflow(t, [], '', false, 'playwright', '6', directory => {
         demoInstallation(directory, 'playwright');
         fs.writeFileSync(path.join(directory, '.runtime/demo-fixtures.json'), JSON.stringify({Magefan_Blog: demo}));
@@ -268,7 +270,7 @@ test(`${runner}: selecting the demo sample requires prepared data before coverag
         demoInstallation(directory, runner);
     });
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /Prepare the sample data/);
+    assert.match(result.stderr, /Missing Blog sample data.*\.\/install\.sh --demo.*same installation options/);
     assert.match(result.calls, /project\.cjs/);
     assert.doesNotMatch(result.calls, /prepare\.cjs|collection\.php/);
 });
