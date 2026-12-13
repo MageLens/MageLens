@@ -91,19 +91,6 @@ jobs:
           read -r theme runner platform installed_php < .runtime/install-profile
           [[ "$theme" == "$DEMO_THEME" && "$runner" == "$DEMO_RUNNER" && "$platform" == mageos ]]
           [[ "$installed_php" == "$php_series" ]]
-      - name: Prepare the SampleTests data
-        working-directory: compose
-        shell: bash
-        run: |
-          variant=Cypress
-          if [[ "$DEMO_RUNNER" == playwright ]]; then variant=Playwright; fi
-          MAGELENS_MAGERUN_PREPARE=1 ./bin/n98-magerun2 </dev/null
-          shop=$(./bin/application-compose exec -T phpfpm bash /application/docker/php/base-url.sh --print)
-          ./bin/application-compose exec -T app cat /etc/nginx/certs/nginx.crt |
-            ./bin/application-compose exec -T -e MAGENTO_BASE_URL="$shop" -e MAGENTO_DB_HOST=db \
-              -e MAGENTO_CA_FILE=- -e SAMPLE_HTML_VALIDATION=1 -e SAMPLE_FIXTURES_FILE=/coverage/.demo-fixtures.json phpfpm \
-              node "/source/app/code/Magefan/Blog/Test/$variant/fixtures.cjs" --write
-          mv coverage/.demo-fixtures.json .runtime/demo-fixtures.json
       - name: Run the demo tests and collect coverage
         id: coverage
         working-directory: compose

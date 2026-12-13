@@ -8,6 +8,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {test} = require('node:test');
+const {Config, Parser} = require('html-validate');
+const {writeStyles} = require('@magelens/core/shared-coverage/v1');
 const {projectFile} = require('./project-path.cjs');
 const {controllerFiles} = require('./demo/coverage.cjs');
 const {verifySampleRelease} = require('./demo/verify-sample-release.cjs');
@@ -32,6 +34,7 @@ function report(directory, name, attempt, status = 'passed') {
     const [theme, runner] = name.split('-');
     const source = path.join(directory, `demo-report-${name}-attempt-${attempt}`);
     fs.mkdirSync(source, {recursive: true});
+    writeStyles(source);
     fs.writeFileSync(path.join(source, 'index.html'), '<h1>Coverage</h1>');
     const coverage = {covered: 0, total: 8, percent: '0.00',
         controllers: controllerFiles.map(file => ({file, covered: 0, total: 4}))};
@@ -45,6 +48,21 @@ function assemble(directory, matrixResult = 'success') {
     return spawnSync(process.execPath, [
         path.join(__dirname, 'demo/assemble-site.cjs'), directory, path.join(directory, 'site'), commit, '2', matrixResult
     ], {encoding: 'utf8'});
+}
+
+function landingPage(directory) {
+    const site = path.join(directory, 'site');
+    const html = fs.readFileSync(path.join(site, 'index.html'), 'utf8');
+    const dom = new Parser(Config.empty().resolve()).parseHtml(html);
+    assert.equal(dom.querySelector('h1').textContent, 'MageLens demo coverage reports');
+    assert.ok(!html.includes(commit));
+    assert.doesNotMatch(html, /commit|demo-result\.json|test result/i);
+    const stylesheet = dom.querySelector('link[rel="stylesheet"]').getAttributeValue('href');
+    assert.ok(fs.existsSync(path.join(site, stylesheet)), stylesheet);
+    return dom.querySelectorAll('section').map(section => ({
+        theme: section.querySelector('h2').textContent,
+        links: section.querySelectorAll('a').map(link => [link.textContent, link.getAttributeValue('href')])
+    }));
 }
 
 test('successful demo publication requires all four reports from the current attempt', t => {
@@ -61,6 +79,21 @@ test('successful demo publication requires all four reports from the current att
     assert.equal(complete.status, 0, complete.stderr);
     const published = JSON.parse(fs.readFileSync(path.join(directory, 'site/publication.json'), 'utf8'));
     assert.deepEqual(published, {commit, cases, matrixResult: 'success'});
+    assert.deepEqual(landingPage(directory), [
+        {theme: 'Luma', links: [['Cypress', 'luma-cypress/index.html'], ['Playwright', 'luma-playwright/index.html']]},
+        {theme: 'Hyvä', links: [['Cypress', 'hyva-cypress/index.html'], ['Playwright', 'hyva-playwright/index.html']]}
+    ]);
+});
+
+test('partial demo publication omits a theme without validated reports', t => {
+    const directory = workspace(t);
+    report(directory, 'luma-cypress', 1);
+    report(directory, 'hyva-playwright', 2);
+    const result = assemble(directory, 'failure');
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(landingPage(directory), [
+        {theme: 'Hyvä', links: [['Playwright', 'hyva-playwright/index.html']]}
+    ]);
 });
 
 test('a successful matrix cannot publish a failed journey', t => {
@@ -179,6 +212,10 @@ test('a failed journey with zero coverage can be staged and published for the cu
     assert.equal(published.coverage.covered, 0);
     assert.equal(published.coverage.percent, '0.00');
     assert.match(fs.readFileSync(path.join(directory, 'site/index.html'), 'utf8'), /demo jobs failed/);
+    assert.deepEqual(landingPage(directory), [
+        {theme: 'Luma', links: [['Playwright', 'luma-playwright/index.html']]},
+        {theme: 'Hyvä', links: [['Cypress', 'hyva-cypress/index.html']]}
+    ]);
 });
 
 test('demo workflows verify failed runs without making CI successful', () => {
@@ -186,6 +223,8 @@ test('demo workflows verify failed runs without making CI successful', () => {
     const coverageStep = reports.split('id: coverage')[1].split('id: verify')[0];
     assert.match(coverageStep, /run: \.\/bin\/run-coverage/);
     assert.doesNotMatch(coverageStep, /continue-on-error/);
+    assert.match(reports, /\.\/install\.sh .*\n\s+read -r theme runner platform installed_php/);
+    assert.doesNotMatch(reports, /fixtures\.cjs|demo-fixtures|SAMPLE_HTML_VALIDATION|n98-magerun2/);
     assert.match(reports, /if: .*steps\.coverage\.outcome == 'failure'/);
     assert.match(reports, /if: .*steps\.verify\.outcome == 'success'/);
     assert.match(reports, /\npermissions:\n  contents: read\n/);
