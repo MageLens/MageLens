@@ -65,7 +65,9 @@ resolve_compose_command_project() {
 verify_compose_project_checkout() {
     local containers service directory checkout
     checkout=$(cd "$ROOT" && pwd -P) || return 1
-    containers=$(docker ps -a --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" \
+    # Standalone containers inherit project and service labels from images built
+    # by Compose. Only Compose-managed containers have a configuration hash.
+    containers=$(docker ps -a --filter label=com.docker.compose.config-hash --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" \
         --format '{{.Label "com.docker.compose.service"}}\t{{.Label "com.docker.compose.project.working_dir"}}') || return 1
     while IFS=$'\t' read -r service directory; do
         # Data-only services can survive an application container recreation.

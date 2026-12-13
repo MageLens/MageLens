@@ -71,6 +71,9 @@ module.exports = defineConfig({
                     }
                 });
             } else {
+                if (process.env.MAGELENS_DEMO_SOCKET) {
+                    on('task', {prepareBlog: require('./docker/demo/runner.cjs').prepare});
+                }
                 require('@cypress/code-coverage/task')(on, config);
                 const {captureHtml} = require('./bin/html-validation.cjs');
                 const {startAttempt, finishAttempt, recordJavascript} = require('./bin/test-attempts.cjs');

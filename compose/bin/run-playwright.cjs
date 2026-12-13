@@ -3,7 +3,6 @@
 // License: see LICENSE in the repository root.
 
 const fs = require('node:fs');
-const path = require('node:path');
 const {spawnSync} = require('node:child_process');
 const {chromium} = require('@playwright/test');
 const {warmupPaths} = require('./project.cjs');
@@ -31,8 +30,7 @@ async function main() {
         return;
     }
     const result = spawnSync(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '--config=playwright.config.cjs'], {
-        stdio: 'inherit',
-        env: {...process.env, SAMPLE_PLAYWRIGHT_ADAPTER: path.resolve('playwright/support.cjs')}
+        stdio: 'inherit'
     });
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error('Playwright failed. Inspect coverage/playwright-results.json and coverage/playwright-artifacts.');

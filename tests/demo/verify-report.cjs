@@ -38,6 +38,12 @@ assert.equal(results.totalTests, results.tests.length);
 assert.equal(results.totalPassed, results.tests.filter(test => test.status === 'passed').length);
 validateJourneys(results.tests, coverageOutcome === 'failure');
 validateCoverage(coverageResult);
+if (coverageOutcome === 'success') {
+    const validation = read('html-validation/results.json');
+    assert.equal(validation.run, run.id, 'The HTML audit must belong to this run');
+    assert.ok(validation.audits.some(audit => !audit.notValidated && audit.test.includes('duplicate HTML attribute') &&
+        audit.messages.some(message => message.rule === 'no-dup-attr')), 'Missing the demo duplicate attribute finding');
+}
 fs.writeFileSync(resultFile, JSON.stringify({
     commit, theme, runner, run: run.id, browser: results.browser, revisions,
     tests: results.tests, coverage: coverageResult

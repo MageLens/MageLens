@@ -8,7 +8,7 @@ License: see LICENSE in the repository root.
 
 ## Test data and coverage
 
-The test suite owns its data. Run fixture setup as an explicit step before a native browser runner or MageLens coverage. MageLens installs the demo and collects coverage from prepared data. It does not create sample records.
+SampleTests owns demo data. Each test prepares and verifies its fixtures before navigating. `./install.sh --demo` installs the selected suite, runs it and generates coverage. Keep fixture requests and commands outside measured traffic.
 
 This guide is for contributors maintaining MageLens. The installable project is in [compose/](compose/); application development and LLM-to-TDD instructions live in [compose/AGENTS.md](compose/AGENTS.md).
 

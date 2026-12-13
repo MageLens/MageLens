@@ -79,7 +79,8 @@ jobs:
           package-manager-cache: false
       - name: Prepare disposable runner disk
         run: bash tests/ci/prepare-disk.sh
-      - name: Install MageLens with the selected demo suite
+      - name: Install MageLens and generate demo coverage
+        id: coverage
         working-directory: compose
         shell: bash
         run: |
@@ -87,14 +88,12 @@ jobs:
           options=(--mageos --demo --php "$php_series" --container-only --project-name "magelens-demo-$DEMO_CASE")
           if [[ "$DEMO_THEME" == hyva ]]; then options+=(--hyva); fi
           if [[ "$DEMO_RUNNER" == playwright ]]; then options+=(--playwright); fi
-          ./install.sh "${options[@]}" magelens-demo.test
+          status=0
+          ./install.sh "${options[@]}" magelens-demo.test || status=$?
           read -r theme runner platform installed_php < .runtime/install-profile
           [[ "$theme" == "$DEMO_THEME" && "$runner" == "$DEMO_RUNNER" && "$platform" == mageos ]]
           [[ "$installed_php" == "$php_series" ]]
-      - name: Run the demo tests and collect coverage
-        id: coverage
-        working-directory: compose
-        run: ./bin/run-coverage
+          exit "$status"
       - name: Verify the demo report and test results
         id: verify
         if: ${{ !cancelled() && (steps.coverage.outcome == 'success' || steps.coverage.outcome == 'failure') }}

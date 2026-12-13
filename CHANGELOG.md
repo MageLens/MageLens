@@ -8,6 +8,7 @@ License: see LICENSE in the repository root.
 
 ## 1.11.0 - Unreleased
 
+- Run SampleTests v2 and generate coverage automatically with `./install.sh --demo`. Each test prepares its own data. ([#177](https://github.com/MageLens/MageLens/issues/177))
 - Update Cypress to 16.5.1 for Chromium interception, large responses and document initialization. Use the upstream frame initialization fix and retain all eleven runner regressions.
 - Update PHP code coverage to 14.6.1 to correct coverage of methods that return multiline heredoc or nowdoc strings.
 - Update Playwright to 1.65.2.

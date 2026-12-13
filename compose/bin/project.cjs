@@ -105,8 +105,9 @@ function readSpecSelection(file, runner) {
 
 function selectsDemo(runner, specs) {
     const demo = 'src/app/code/Magefan/Blog';
-    const sample = path.resolve(demo, runner === 'playwright' ? 'Test/Playwright/blog.spec.js' : 'Test/Cypress/blog.cy.js');
-    return fs.existsSync(path.join(demo, '.magelens-demo')) && specs.some(file => path.resolve(file) === sample);
+    const [directory, suffix] = runner === 'playwright' ? ['Playwright', '.spec.js'] : ['Cypress', '.cy.js'];
+    const samples = ['blog', 'blog-admin'].map(name => path.resolve(demo, 'Test', directory, name + suffix));
+    return fs.existsSync(path.join(demo, '.magelens-demo')) && specs.some(file => samples.includes(path.resolve(file)));
 }
 
 async function playwrightSpecFiles() {

@@ -1,0 +1,14 @@
+Copyright (c)  MageLens
+SPDX-License-Identifier: Elastic-2.0
+License: see LICENSE in the repository root.
+
+Connect SampleTests v2.1.0 to MageLens Cypress coverage and HTML validation.
+
+diff --git a/blog.cy.js b/blog.cy.js
+index 2dd0de9..6c1aeb0 100644
+--- a/blog.cy.js
++++ b/blog.cy.js
+@@ -23,2 +23,3 @@ describe('Magefan Blog', () => {
+         seeArticle(invalidMarkup);
++        cy.mageLensValidateHtml();
+     }));

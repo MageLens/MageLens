@@ -56,6 +56,9 @@ install_demo() (
     [[ -f "$suite/$spec" && -f "$suite/$config" && -f "$suite/fixtures.cjs" &&
        -f "$suite/package.json" && -f "$suite/package-lock.json" ]] ||
         fail "The pinned $engine suite at $samples_sha is incomplete."
+    # Apply runner bindings to the staging copy before checking for local edits.
+    (cd "$suite" && GIT_CEILING_DIRECTORIES="$ROOT" git apply --no-index \
+        "$ROOT/patches/sample-tests/$engine.patch")
     for relative in "$module/Test" "$module/Test/$engine" "$module/Test/MageLens"; do
         [[ ! -L "$relative" ]] || fail "Cannot install the demo through symlink $relative."
     done

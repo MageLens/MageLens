@@ -41,7 +41,7 @@ while (( $# )); do
             printf '%s\n' "$usage"
             printf 'Default: Magento Open Source, Luma and Cypress. --mageos selects Mage-OS; --hyva selects Hyva CSP; --playwright selects Playwright. Legacy non-CSP Hyva is no longer supported.\n'
             printf 'PHP: new installations default to 8.5. Use --php 8.4 or --php 8.5 to select a version. Reinstallation keeps the saved PHP version unless you specify one.\n'
-            printf 'Demo: --demo installs Magefan Blog and the selected browser sample suite.\n'
+            printf 'Demo: --demo installs Magefan Blog, runs the sample tests and generates coverage.\n'
             printf 'Images: pull compatible, digest-pinned release images by default; --build-from-source builds locally. Missing compatible release images fall back to source builds.\n'
             printf 'Project name: --project-name NAME > COMPOSE_PROJECT_NAME environment > saved .env > magelens. Saved for all commands; an existing installation cannot change projects. Domain and ports are independent.\n'
             exit 0 ;;
@@ -177,13 +177,16 @@ printf '6\n' > .runtime/installed
 say "MageLens is ready. Open $(php_exec bash /application/docker/php/base-url.sh --print)"
 say "Watch tests at $(php_exec bash /application/docker/php/base-url.sh --print-viewer)"
 printf 'Installed %s %s, %s with %s.\n' "$MAGELENS_PLATFORM_NAME" "$MAGELENS_PLATFORM_VERSION" "$MAGELENS_THEME" "$MAGELENS_RUNNER"
+if (( demo )); then
+    # Installation has finished. Hand off to the normal locked coverage command.
+    rmdir "$ROOT/.runtime/workflow.lock"
+    trap - EXIT
+    exec "$ROOT/bin/run-coverage"
+fi
 spec_status=0
 runner_exec node bin/project.cjs "$MAGELENS_RUNNER" || spec_status=$?
 case "$spec_status" in
-    0) if (( demo )); then
-           printf 'Prepare sample data using the demo instructions in docs/coverage.md.\n'
-       fi
-       printf 'Run ./bin/run-coverage (no host Node required).\n' ;;
+    0) printf 'Run ./bin/run-coverage (no host Node required).\n' ;;
     3) ;; # The discovery command already printed the empty-suite message.
     *) exit "$spec_status" ;;
 esac

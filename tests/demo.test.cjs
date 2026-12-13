@@ -182,6 +182,13 @@ test('a failed journey with zero coverage can be staged and published for the cu
     }
     const resultFile = path.join(output, 'demo-result.json');
     const noHits = [0, 0, 0, 0];
+    write('html-validation/results.json', {run: 'demo', audits: []});
+    const missingAudit = verify(noHits);
+    assert.notEqual(missingAudit.status, 0);
+    assert.match(missingAudit.stderr, /Missing the demo duplicate attribute finding/);
+    write('html-validation/results.json', {run: 'demo', audits: [
+        {test: 'opens a published article with a duplicate HTML attribute', messages: [{rule: 'no-dup-attr'}]}
+    ]});
     const passingJourney = verify(noHits);
     assert.equal(passingJourney.status, 0, passingJourney.stderr);
 
@@ -221,7 +228,10 @@ test('a failed journey with zero coverage can be staged and published for the cu
 test('demo workflows verify failed runs without making CI successful', () => {
     const reports = fs.readFileSync(path.join(__dirname, '../.github/workflows/demo-reports.yml'), 'utf8');
     const coverageStep = reports.split('id: coverage')[1].split('id: verify')[0];
-    assert.match(coverageStep, /run: \.\/bin\/run-coverage/);
+    assert.match(coverageStep, /--mageos --demo/);
+    assert.equal(reports.match(/\.\/install\.sh/g).length, 1);
+    assert.doesNotMatch(reports, /bin\/run-coverage/);
+    assert.match(coverageStep, /exit "\$status"/);
     assert.doesNotMatch(coverageStep, /continue-on-error/);
     assert.match(reports, /\.\/install\.sh .*\n\s+read -r theme runner platform installed_php/);
     assert.doesNotMatch(reports, /fixtures\.cjs|demo-fixtures|SAMPLE_HTML_VALIDATION|n98-magerun2/);
@@ -344,19 +354,34 @@ test('demo reinstall restores a removed spec and preserves existing user files',
     fs.mkdirSync(path.join(directory, '.runtime'));
     write(path.join(module, 'Test/Playwright/support.js'), 'user helper');
     write(path.join(module, 'Test/Playwright/custom.spec.js'), 'user spec');
+    const imports = `// SampleTests
+
+const { test } = require('@playwright/test');
+const { prepare: blog } = require('./fixtures.cjs');`;
     for (const [file, contents] of [
-        ['Playwright/blog.spec.js', 'sample spec'],
+        ['Playwright/blog-admin.spec.js', imports + "\nconst { signInToAdmin } = require('./helpers/admin/sign-in');\n"],
+        ['Playwright/blog.spec.js', imports + `
+const { openBlog, seeBlog } = require('./helpers/blog/home');
+
+    test('opens a published article with a duplicate HTML attribute', async ({ page }) => {
+        const { path, invalidMarkup } = await blog('htmlAudit');
+
+        await seeArticle(page, invalidMarkup);
+    });
+`],
         ['Playwright/runner.cjs', 'sample helper'],
         ['Playwright/playwright.config.cjs', 'sample config'],
         ['Playwright/package.json', '{}'],
         ['Playwright/package-lock.json', '{}'],
-        ['Playwright/fixtures.cjs', 'Playwright sample fixtures']
+        ['Playwright/fixtures.cjs', 'Playwright sample fixtures\n\nmodule.exports = { prepare, configureStore };\n'],
+        ['Playwright/fixtures/journeys.js', 'journey definitions\n\nmodule.exports = { prepareJourney };\n']
     ]) write(path.join(directory, 'sample/Test', file), contents);
 
     const archive = path.join(directory, 'sample.tar.gz');
     execFileSync('tar', ['-czf', archive, '-C', directory, 'sample']);
     write(path.join(directory, 'commands/wget'), '#!/bin/sh\ncp "$SAMPLE_ARCHIVE" "$2"\n', {mode: 0o755});
     const install = () => spawnSync('bash', ['-euc', `
+        ROOT=$(dirname "$(dirname "$1")")
         source "$1"
         dc() { printf '%s %s %s\\n' "$SAMPLE_SHA" "$BLOG_SHA" "$BLOG_VERSION"; }
         say() { :; }
@@ -371,8 +396,16 @@ test('demo reinstall restores a removed spec and preserves existing user files',
     });
     const result = install();
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(fs.readFileSync(path.join(module, 'Test/Playwright/blog.spec.js'), 'utf8'), 'sample spec');
-    assert.equal(fs.readFileSync(path.join(module, 'Test/Playwright/fixtures.cjs'), 'utf8'), 'Playwright sample fixtures');
+    const installed = fs.readFileSync(path.join(module, 'Test/Playwright/blog.spec.js'), 'utf8');
+    assert.match(installed, /playwright\/support\.cjs/);
+    assert.match(installed, /await mageLensValidateHtml\(page\)/);
+    assert.match(fs.readFileSync(path.join(module, 'Test/Playwright/blog-admin.spec.js'), 'utf8'), /demo\/runner\.cjs/);
+    const reinstall = install();
+    assert.equal(reinstall.status, 0, reinstall.stderr);
+    for (const file of ['fixtures.cjs', 'fixtures/journeys.js']) {
+        assert.deepEqual(fs.readFileSync(path.join(module, 'Test/Playwright', file)),
+            fs.readFileSync(path.join(directory, 'sample/Test/Playwright', file)));
+    }
     assert.equal(fs.readFileSync(path.join(module, 'Test/Playwright/support.js'), 'utf8'), 'user helper');
     assert.equal(fs.readFileSync(path.join(module, 'Test/Playwright/custom.spec.js'), 'utf8'), 'user spec');
 
@@ -383,4 +416,59 @@ test('demo reinstall restores a removed spec and preserves existing user files',
     assert.match(changed.stderr, /differs from SampleTests/);
     assert.equal(fs.readFileSync(fixture, 'utf8'), 'custom fixtures');
     assert.equal(fs.readdirSync(path.join(directory, '.runtime')).length, 0);
+});
+
+test('the demo runner relays each journey on demand, keeping returned data off the console', t => {
+    const directory = workspace(t);
+    const demo = path.join(directory, 'docker/demo');
+    const bin = path.join(directory, 'bin');
+    fs.mkdirSync(demo, {recursive: true});
+    fs.mkdirSync(bin);
+    for (const file of ['run.sh', 'runner.cjs']) fs.copyFileSync(projectFile('docker/demo', file), path.join(demo, file));
+    fs.writeFileSync(path.join(bin, 'common'), `
+set -euo pipefail
+ROOT=$PWD
+fail() { echo "$*" >&2; exit 1; }
+`);
+    fs.writeFileSync(path.join(bin, 'n98-magerun2'), '#!/bin/sh\ntest "$MAGELENS_MAGERUN_PREPARE" = 1 && touch prepared\n', {mode: 0o755});
+    fs.writeFileSync(path.join(bin, 'environment'), `
+runner_exec() { shift 3; "$@"; }
+web_exec() { echo test-ca; }
+php_exec() {
+    if [[ "$1" == bash ]]; then echo https://shop.test/; return; fi
+    [[ -e prepared && "$*" == *"MAGENTO_BASE_URL=https://shop.test/ -e MAGENTO_DB_HOST=db -e MAGENTO_ADMIN_USER=application"* ]] || return 1
+    if [[ "\${@: -1}" == Playwright ]]; then
+        [[ "$*" != *MAGENTO_CA_FILE* ]] || return 1
+        echo configured >> requests
+        return
+    fi
+    read -r ca
+    [[ "$ca" == test-ca ]] || return 1
+    echo "\${@: -2}" >> requests
+    [[ "\${@: -1}" != invalid ]] || return 1
+    echo '{"value":"private-result"}'
+}
+`);
+    fs.writeFileSync(path.join(directory, 'suite.cjs'), `
+const {prepare} = require('./docker/demo/runner.cjs');
+const assert = require('node:assert/strict');
+(async () => {
+    assert.equal((await prepare('article')).value, 'private-result');
+    await assert.rejects(prepare('invalid'), /setup failed/);
+    assert.equal((await prepare('htmlAudit')).value, 'private-result');
+    process.exitCode = 23;
+})();
+`);
+    const run = argument => spawnSync('bash', ['docker/demo/run.sh', 'Playwright', argument], {
+        cwd: directory, encoding: 'utf8', timeout: 10000,
+        env: {...process.env, TMPDIR: directory, MAGELENS_RUNNER: 'playwright', MAGENTO_ADMIN_USER: 'application'}
+    });
+    const setup = run('--configure-store');
+    assert.equal(setup.status, 0, setup.stderr);
+    const result = run('suite.cjs');
+    assert.equal(result.status, 23, result.stderr);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-result/);
+    assert.equal(fs.readFileSync(path.join(directory, 'requests'), 'utf8'),
+        'configured\nPlaywright article\nPlaywright invalid\nPlaywright htmlAudit\n');
+    assert.ok(!fs.readdirSync(directory).some(file => file.startsWith('magelens-demo.')));
 });

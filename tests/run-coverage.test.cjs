@@ -59,7 +59,7 @@ dc() {
         *public-report.cjs) [[ "$TEST_FAILURE" != staging ]] || return 1; node bin/public-report.cjs ;;
         *project-hooks.php\\ cleanup) [[ "$TEST_FAILURE" != cleanup ]] || return 1; [[ "$TEST_FAILURE" != slow-cleanup ]] || sleep 1 ;;
         *refresh-assets.sh) [[ "$TEST_FAILURE" != refresh-assets ]] || return 1 ;;
-        *prepare.cjs*) rm -rf coverage; mkdir coverage; test ! -L src/pub/media/coverage
+        *bin/prepare.cjs*) rm -rf coverage; mkdir coverage; test ! -L src/pub/media/coverage
             printf '{"runner":"${runner}","sources":{},"id":"%s"}' "$RUN_ID" > coverage/run.json ;;
         exec\\ -T\\ runner\\ node\\ -p\\ *) [[ "$TEST_FAILURE" != run-id ]] || return 1; shift 3; "$@" ;;
         # Like docker exec, cat forwards the FIFO through a pipe: on macOS Node misses the end of a FIFO read directly.
@@ -75,7 +75,6 @@ dc() {
             [[ "$TEST_FAILURE" != second-interrupt ]] || kill -INT $$
             rm -f .runtime/runner-suite ;;
         *project-hooks.php\\ prepare) echo '{}' ;;
-        *".runtime/demo-fixtures.json"*) shift 3; "$@" ;;
         *collection.php\\ start) touch coverage/.active-run ;;
         *collection.php\\ stop) rm -f coverage/.active-run ;;
         *report.php) [[ "$TEST_FAILURE" != php-report ]] || return 1 ;;
@@ -126,7 +125,10 @@ function demoInstallation(directory, runner, sample = true) {
     fs.mkdirSync(path.join(module, 'etc'), {recursive: true});
     fs.writeFileSync(path.join(module, 'etc/module.xml'), '<config><module name="Magefan_Blog"/></config>');
     fs.writeFileSync(path.join(module, '.magelens-demo'), '');
-    fs.writeFileSync(path.join(module, 'Test', variant, 'fixtures.cjs'), 'throw new Error("Seeding ran inside coverage");');
+    const relay = path.join(directory, 'docker/demo');
+    fs.mkdirSync(relay, {recursive: true});
+    fs.writeFileSync(path.join(relay, 'run.sh'), 'echo "demo $*" >> calls\n');
+    fs.writeFileSync(path.join(module, 'Test', variant, 'fixtures.cjs'), 'throw new Error("Discovery loaded fixture code");');
     if (sample) fs.writeFileSync(path.join(module, 'Test', variant, sampleSpec), 'throw new Error("Discovery loaded a spec");');
     if (runner === 'playwright') {
         fs.mkdirSync(path.join(directory, 'playwright'), {recursive: true});
@@ -140,11 +142,10 @@ function demoInstallation(directory, runner, sample = true) {
     return module;
 }
 
-test('a late Playwright config log leaves prepared demo data available alongside other fixtures', t => {
-    const demo = {path: '/blog', warmupPaths: ['/blog']};
+test('Playwright keeps project fixtures and ignores obsolete sample data despite late config output', t => {
     const result = workflow(t, [], '', false, 'playwright', '6', directory => {
         demoInstallation(directory, 'playwright');
-        fs.writeFileSync(path.join(directory, '.runtime/demo-fixtures.json'), JSON.stringify({Magefan_Blog: demo}));
+        fs.writeFileSync(path.join(directory, '.runtime/demo-fixtures.json'), 'stale');
         const pins = require(projectFile('docker/demo.lock.json'));
         const install = {magelens: {repository: 'MageLens/MageLens', commit: 'a'.repeat(40)}, pins};
         fs.writeFileSync(path.join(directory, '.runtime/demo-install.json'), JSON.stringify(install));
@@ -155,9 +156,10 @@ test('a late Playwright config log leaves prepared demo data available alongside
     assert.match(result.stdout, /Late Playwright config log/);
     assert.match(result.stdout, /Demo revisions.*"repository":"MageLens\/MageLens"/);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, 'coverage/project-fixtures.json'))), {
-        Other_Module: {id: 12}, Magefan_Blog: demo
+        Other_Module: {id: 12}
     });
-    assert.ok(result.calls.indexOf('.runtime/demo-fixtures.json') < result.calls.indexOf('--warmup'));
+    assert.match(result.calls, /demo Playwright bin\/run-playwright\.cjs/);
+    assert.doesNotMatch(result.calls, /demo-fixtures/);
     assert.doesNotMatch(result.calls, /n98-magerun2|Test\/Playwright\/fixtures\.cjs/);
 });
 
@@ -200,7 +202,7 @@ test('Cypress runs the configured custom spec while excluding the installed samp
         runner: 'cypress', specs: ['custom-tests/shop.cypress.js']
     });
     assert.match(result.calls, /run-browser\.cjs --selection \.runtime\/browser-spec-selection\.json/);
-    assert.doesNotMatch(result.calls, /\.runtime\/demo-fixtures\.json/);
+    assert.doesNotMatch(result.calls, /docker\/demo|demo (Cypress|Playwright)|demo-fixtures/);
 });
 
 test('Cypress negated specPattern skips the installed sample and needs no demo fixtures', t => {
@@ -216,7 +218,7 @@ test('Cypress negated specPattern skips the installed sample and needs no demo f
         runner: 'cypress', specs: ['cypress/e2e/custom.cy.js']
     });
     assert.match(result.calls, /run-browser\.cjs --selection \.runtime\/browser-spec-selection\.json/);
-    assert.doesNotMatch(result.calls, /\.runtime\/demo-fixtures\.json/);
+    assert.doesNotMatch(result.calls, /docker\/demo|demo (Cypress|Playwright)|demo-fixtures/);
 });
 
 test('Cypress keeps the previous report when its config excludes every spec', t => {
@@ -270,19 +272,25 @@ test(`${runner}: demo install with only a custom spec runs without sample data`,
         {cwd: result.directory, encoding: 'utf8'});
     assert.equal(read.status, 0, read.stderr);
     assert.match(result.calls, /collection\.php start/);
-    assert.doesNotMatch(result.calls, /\.runtime\/demo-fixtures\.json/);
+    assert.doesNotMatch(result.calls, /docker\/demo|demo (Cypress|Playwright)|demo-fixtures/);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, 'coverage/project-fixtures.json'))), {});
 });
 
-test(`${runner}: selecting the demo sample requires prepared data before coverage starts`, t => {
-    const result = workflow(t, ['--start'], '', false, runner, '6', directory => {
-        demoInstallation(directory, runner);
+for (const adminOnly of [false, true]) {
+    test(`${runner}: ${adminOnly ? 'Admin-only' : 'storefront'} sample runs without pre-seeded data`, t => {
+        const result = workflow(t, ['--start'], '', false, runner, '6', directory => {
+            const module = demoInstallation(directory, runner, !adminOnly);
+            if (adminOnly) {
+                const admin = runner === 'playwright' ? 'Playwright/blog-admin.spec.js' : 'Cypress/blog-admin.cy.js';
+                fs.writeFileSync(path.join(module, 'Test', admin), '');
+            }
+        });
+        assert.equal(result.status, 0, result.stderr);
+        assert.match(result.calls, /demo (Cypress|Playwright) --configure-store[\s\S]*xml-manifest\.php[\s\S]*collection\.php start[\s\S]*demo \1 bin\/run-(browser|playwright)\.cjs/);
+        assert.doesNotMatch(result.calls, /demo-fixtures|--write\b(?!-selection)/);
+        assert.equal(fs.existsSync(path.join(result.directory, '.runtime/demo-fixtures.json')), false);
     });
-    assert.equal(result.status, 1);
-    assert.match(result.stderr, /Prepare the sample data/);
-    assert.match(result.calls, /project\.cjs/);
-    assert.doesNotMatch(result.calls, /prepare\.cjs|collection\.php/);
-});
+}
 
 test(`${runner}: an empty selected suite preserves the previous report and leaves services alone`, t => {
     const result = workflow(t, ['--start', '--refresh-assets'], 'empty-suite', false, runner, '6', directory => {
