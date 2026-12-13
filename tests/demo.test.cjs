@@ -359,7 +359,14 @@ test('demo reinstall restores a removed spec and preserves existing user files',
 const { test } = require('@playwright/test');
 const { prepare: blog } = require('./fixtures.cjs');`;
     for (const [file, contents] of [
-        ['Playwright/blog-admin.spec.js', imports + "\nconst { signInToAdmin } = require('./helpers/admin/sign-in');\n"],
+        ['Playwright/blog-admin.spec.js', imports + `
+const { signInToAdmin } = require('./helpers/admin/sign-in');
+
+test.describe('Magefan Blog Admin', () => {
+    test.describe.configure({ timeout: 180000 });
+
+});
+`],
         ['Playwright/blog.spec.js', imports + `
 const { openBlog, seeBlog } = require('./helpers/blog/home');
 

@@ -5,7 +5,7 @@ License: see LICENSE in the repository root.
 Connect SampleTests v2.1.0 to MageLens Playwright coverage and HTML validation.
 
 diff --git a/blog-admin.spec.js b/blog-admin.spec.js
-index d402cc8..073efed 100644
+index d402cc8..e883cb7 100644
 --- a/blog-admin.spec.js
 +++ b/blog-admin.spec.js
 @@ -2,4 +2,4 @@
@@ -15,6 +15,12 @@ index d402cc8..073efed 100644
 +const { test } = require(process.cwd() + '/playwright/support.cjs');
 +const { prepare: blog } = require(process.cwd() + '/docker/demo/runner.cjs');
  const { signInToAdmin } = require('./helpers/admin/sign-in');
+@@ -15,3 +15,4 @@ test.use({ trace: 'off' });
+ test.describe('Magefan Blog Admin', () => {
+-    test.describe.configure({ timeout: 180000 });
++    // The test budget includes fixture setup and cold instrumented Admin navigation.
++    test.describe.configure({ timeout: 360000 });
+
 diff --git a/blog.spec.js b/blog.spec.js
 index c8a7cf0..c7c1098 100644
 --- a/blog.spec.js
