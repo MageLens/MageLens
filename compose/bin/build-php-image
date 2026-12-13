@@ -69,7 +69,16 @@ awk -v expected="$expected" -v image="$PHP_IMAGE" -v composer="$COMPOSER_VERSION
     }
     extensions && /^    [a-zA-Z0-9_]+-[0-9][^[:space:]]* \\$/ {
         name = $1; sub(/-[0-9].*$/, "", name)
-        print "  && pecl install " $1 " \\"
+        if (name == "imagick") {
+            # gen_stub.php downloads PHP-Parser with curl -LO during make install.
+            # Bound that transfer without retrying compilation or changing the final image.
+            print "  && curlHome=$(mktemp -d) \\"
+            print "  && printf \"%s\\n\" fail \"connect-timeout = 20\" \"max-time = 60\" \"retry = 4\" \"retry-max-time = 120\" > \"$curlHome/.curlrc\" \\"
+            print "  && CURL_HOME=\"$curlHome\" pecl install " $1 " \\"
+            print "  && rm \"$curlHome/.curlrc\" && rmdir \"$curlHome\" \\"
+        } else {
+            print "  && pecl install " $1 " \\"
+        }
         print "  && test -s \"$(php-config --extension-dir)/" name ".so\" \\"
         next
     }
