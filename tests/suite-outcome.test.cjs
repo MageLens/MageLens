@@ -120,6 +120,24 @@ process.exitCode = ${status};`
 
 const counts = {run: 'current-run', runner: 'playwright', totalTests: 3, totalPassed: 2, totalFailed: 0, totalPending: 0, totalSkipped: 1};
 
+test('Playwright exposes the project coverage adapter to DDEV and Warden specs', t => {
+    const result = suite(t, 'run-playwright.cjs', {
+        'bin/browser-navigation.cjs': 'module.exports = {};',
+        'node_modules/@playwright/test/index.js': 'module.exports = {chromium: null};',
+        'playwright/support.cjs': 'exports.test = title => console.log(title);',
+        'ddev.spec.js': fs.readFileSync(path.join(__dirname, 'ddev/todo.spec.js')),
+        'warden.spec.js': fs.readFileSync(path.join(__dirname, 'warden/todo.spec.js')),
+        'node_modules/@playwright/test/cli.js': `
+            require('../../../ddev.spec.js');
+            require('../../../warden.spec.js');
+            require('node:fs').writeFileSync('coverage/playwright-results.json',
+                JSON.stringify({status: 'passed', totalTests: 2, totalFailed: 0}));
+        `
+    }, [], {SAMPLE_PLAYWRIGHT_ADAPTER: undefined});
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim().split('\n').length, 2);
+});
+
 test('Playwright: skipped tests do not fail the suite', t => {
     const result = playwright(t, {...counts, status: 'passed'}, 0);
     assert.equal(result.status, 0, result.stderr);
