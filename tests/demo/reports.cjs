@@ -12,7 +12,7 @@ function readReports(directory, commit, attempt, matrixResult) {
     assert.match(attempt, /^[1-9][0-9]*$/);
     assert.ok(['success', 'failure'].includes(matrixResult), 'Expected the demo matrix result');
 
-    const expected = ['luma-cypress', 'luma-playwright', 'hyva-cypress', 'hyva-playwright'];
+    const expected = ['luma-cypress', 'luma-playwright'];
     const reports = new Map();
     for (const name of expected) {
         const source = path.join(directory, `demo-report-${name}-attempt-${attempt}`);

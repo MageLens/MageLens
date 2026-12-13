@@ -49,23 +49,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node tests/demo/verify-sample-release.cjs
   report:
-    name: Mage-OS · ${{ matrix.theme }} · ${{ matrix.runner }}
+    name: Mage-OS · Luma · ${{ matrix.runner }}
     needs: trigger
     if: ${{ needs.trigger.outputs.run == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     # Job-level, so a title or description edit cannot cancel a running preparation.
     concurrency:
-      group: demo-reports-${{ github.event.pull_request.number || inputs.release-sha || github.sha }}-${{ matrix.theme }}-${{ matrix.runner }}
+      group: demo-reports-${{ github.event.pull_request.number || inputs.release-sha || github.sha }}-luma-${{ matrix.runner }}
       cancel-in-progress: true
     strategy:
       fail-fast: false
       matrix:
-        theme: [luma, hyva]
         runner: [cypress, playwright]
     env:
-      DEMO_CASE: ${{ matrix.theme }}-${{ matrix.runner }}
-      DEMO_THEME: ${{ matrix.theme }}
+      DEMO_CASE: luma-${{ matrix.runner }}
       DEMO_RUNNER: ${{ matrix.runner }}
       DEMO_COMMIT: ${{ inputs.release-sha || github.sha }}
     steps:
@@ -86,12 +84,11 @@ jobs:
         run: |
           php_series=$(jq -er .qualificationPhp docker/demo.lock.json)
           options=(--mageos --demo --php "$php_series" --container-only --project-name "magelens-demo-$DEMO_CASE")
-          if [[ "$DEMO_THEME" == hyva ]]; then options+=(--hyva); fi
           if [[ "$DEMO_RUNNER" == playwright ]]; then options+=(--playwright); fi
           status=0
           ./install.sh "${options[@]}" magelens-demo.test || status=$?
           read -r theme runner platform installed_php < .runtime/install-profile
-          [[ "$theme" == "$DEMO_THEME" && "$runner" == "$DEMO_RUNNER" && "$platform" == mageos ]]
+          [[ "$theme" == luma && "$runner" == "$DEMO_RUNNER" && "$platform" == mageos ]]
           [[ "$installed_php" == "$php_series" ]]
           exit "$status"
       - name: Verify the demo report and test results
@@ -106,7 +103,7 @@ jobs:
           test "$(readlink compose/src/pub/media/coverage)" = ../../../coverage/.site
           test -s "$site/index.html"
           mkdir "$output"
-          node tests/demo/verify-report.cjs compose/coverage "$output" "$DEMO_RUNNER" "$DEMO_THEME" "$DEMO_COMMIT" "$DEMO_COVERAGE_OUTCOME" compose/.runtime/demo-install.json
+          node tests/demo/verify-report.cjs compose/coverage "$output" "$DEMO_RUNNER" luma "$DEMO_COMMIT" "$DEMO_COVERAGE_OUTCOME" compose/.runtime/demo-install.json
           cp -a "$site/." "$output/"
       - name: Upload this combination's demo reports
         if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
@@ -134,7 +131,7 @@ jobs:
         with:
           pattern: demo-report-*-attempt-${{ github.run_attempt }}
           path: demo-reports
-      - name: Verify all four reports and write the manifest
+      - name: Verify both reports and write the manifest
         env:
           DEMO_COMMIT: ${{ inputs.release-sha || github.sha }}
         run: node tests/demo/qualify.cjs demo-reports demo-combination.json "$DEMO_COMMIT" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"

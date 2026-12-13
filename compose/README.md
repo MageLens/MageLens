@@ -14,7 +14,7 @@ License: see LICENSE in the repository root.
 
 **[Website](https://magelens.dev/)** · [Real-world Magento E2E coverage guide](https://magelens.dev/guides/parallel-magento-e2e-coverage/)
 
-> **[View the live demo reports](https://magelens.github.io/MageLens/)** to explore covered, uncovered and unmeasured lines on Luma and Hyvä CSP with Cypress and Playwright.
+> **[View the live demo reports](https://magelens.github.io/MageLens/)** to explore covered, uncovered and unmeasured lines on Luma with Cypress and Playwright.
 
 Run the installer, run the tests, and open one report to see which parts of your application executed. PHP, Composer, Node, the selected browser runner, and reporting tools run in containers.
 
@@ -55,7 +55,7 @@ To **install the demo from this checkout**, run the following command from `comp
 ./install.sh --demo
 ```
 
-The installer adds the pinned Magefan Blog and SampleTests, runs your selected browser suite and generates `coverage/index.html`. Each test prepares its own data. Use a disposable local shop. For Mage-OS with Hyvä CSP and Playwright, use `./install.sh --mageos --hyva --playwright --demo`.
+The installer adds the pinned Magefan Blog and SampleTests, runs your selected browser suite and generates `coverage/index.html`. Each test prepares its own data. Use a disposable local shop. For Mage-OS with Playwright, use `./install.sh --mageos --playwright --demo`.
 
 For a [release](https://github.com/MageLens/MageLens/releases) that includes SampleTests v2, use the bootstrap one-liner in an empty directory with `--demo` after the `--` separator. Bootstrap downloads the latest stable release by default. Older releases lack automatic demo coverage.
 

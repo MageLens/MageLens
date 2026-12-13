@@ -39,10 +39,10 @@ Run commands from the installed project root. Docker with Compose 2.24.4+, Git, 
 | Magefan Blog and the selected browser sample suite | `--demo` |
 | Automated setup without host DNS or certificate changes | `--container-only [domain]` |
 
-Combine options as needed. For Mage-OS with Hyvä CSP and Playwright:
+Combine options as needed. For Mage-OS with Playwright:
 
 ```bash
-./install.sh --mageos --hyva --playwright --demo
+./install.sh --mageos --playwright --demo
 ```
 
 Open `coverage/index.html` when installation finishes. Run `./bin/run-coverage` for subsequent runs.

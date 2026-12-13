@@ -15,7 +15,7 @@ const {controllerFiles} = require('./demo/coverage.cjs');
 const {verifySampleRelease} = require('./demo/verify-sample-release.cjs');
 
 const commit = 'a'.repeat(40);
-const cases = ['luma-cypress', 'luma-playwright', 'hyva-cypress', 'hyva-playwright'];
+const cases = ['luma-cypress', 'luma-playwright'];
 
 const pins = require(projectFile('docker/demo.lock.json'));
 const revisions = {magelens: {repository: 'MageLens/MageLens', commit}, pins};
@@ -59,46 +59,44 @@ function landingPage(directory) {
     assert.doesNotMatch(html, /commit|demo-result\.json|test result/i);
     const stylesheet = dom.querySelector('link[rel="stylesheet"]').getAttributeValue('href');
     assert.ok(fs.existsSync(path.join(site, stylesheet)), stylesheet);
-    return dom.querySelectorAll('section').map(section => ({
-        theme: section.querySelector('h2').textContent,
-        links: section.querySelectorAll('a').map(link => [link.textContent, link.getAttributeValue('href')])
-    }));
+    assert.doesNotMatch(html, /hyva|hyvä/i);
+    return dom.querySelectorAll('nav a').map(link => [link.textContent, link.getAttributeValue('href')]);
 }
 
-test('successful demo publication requires all four reports from the current attempt', t => {
+test('successful demo publication requires both Luma reports from the current attempt', t => {
     const directory = workspace(t);
     for (const name of cases) report(directory, name, 1);
     report(directory, 'luma-playwright', 2);
+    report(directory, 'hyva-cypress', 2);
     const partial = assemble(directory);
     assert.notEqual(partial.status, 0);
-    assert.match(partial.stderr, /Successful demo matrix is missing reports from attempt 2/);
+    assert.match(partial.stderr, /Successful demo matrix is missing reports from attempt 2: luma-cypress/);
     assert.equal(fs.existsSync(path.join(directory, 'site')), false);
 
-    for (const name of cases.filter(name => name !== 'luma-playwright')) report(directory, name, 2);
+    report(directory, 'luma-cypress', 2);
     const complete = assemble(directory);
     assert.equal(complete.status, 0, complete.stderr);
     const published = JSON.parse(fs.readFileSync(path.join(directory, 'site/publication.json'), 'utf8'));
     assert.deepEqual(published, {commit, cases, matrixResult: 'success'});
+    assert.equal(fs.existsSync(path.join(directory, 'site/hyva-cypress')), false);
     assert.deepEqual(landingPage(directory), [
-        {theme: 'Luma', links: [['Cypress', 'luma-cypress/index.html'], ['Playwright', 'luma-playwright/index.html']]},
-        {theme: 'Hyvä', links: [['Cypress', 'hyva-cypress/index.html'], ['Playwright', 'hyva-playwright/index.html']]}
+        ['Cypress', 'luma-cypress/index.html'], ['Playwright', 'luma-playwright/index.html']
     ]);
 });
 
-test('partial demo publication omits a theme without validated reports', t => {
+test('partial demo publication shows only the current Luma runner', t => {
     const directory = workspace(t);
     report(directory, 'luma-cypress', 1);
+    report(directory, 'luma-playwright', 2);
     report(directory, 'hyva-playwright', 2);
     const result = assemble(directory, 'failure');
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(landingPage(directory), [
-        {theme: 'Hyvä', links: [['Playwright', 'hyva-playwright/index.html']]}
-    ]);
+    assert.deepEqual(landingPage(directory), [['Playwright', 'luma-playwright/index.html']]);
 });
 
 test('a successful matrix cannot publish a failed journey', t => {
     const directory = workspace(t);
-    for (const name of cases) report(directory, name, 2, name === 'hyva-playwright' ? 'failed' : 'passed');
+    for (const name of cases) report(directory, name, 2, name === 'luma-playwright' ? 'failed' : 'passed');
     const result = assemble(directory);
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /All demo journeys must pass/);
@@ -145,13 +143,13 @@ test('a qualification retry records the same pinned release using only the new a
         return {theme, runner, browser: 'chrome', passed: pins.journeys.length};
     })}});
 
-    report(directory, 'hyva-cypress', 2);
+    report(directory, 'luma-cypress', 2);
     const partial = qualify(2);
     assert.notEqual(partial.status, 0);
     assert.match(partial.stderr, /missing reports from attempt 2/);
     assert.equal(fs.existsSync(partial.output), false);
 
-    for (const name of cases.filter(name => name !== 'hyva-cypress')) report(directory, name, 2);
+    report(directory, 'luma-playwright', 2);
     const retry = qualify(2);
     assert.equal(retry.status, 0, retry.stderr);
     assert.deepEqual(JSON.parse(fs.readFileSync(retry.output, 'utf8')),
@@ -206,13 +204,12 @@ test('a failed journey with zero coverage can be staged and published for the cu
     const verified = verify(noHits, 'failed', 'failure');
     assert.equal(verified.status, 0, verified.stderr);
     fs.copyFileSync(path.join(coverage, '.site/summary.json'), path.join(output, 'summary.json'));
-    report(directory, 'hyva-cypress', 2);
-    report(directory, 'luma-cypress', 1);
+    report(directory, 'luma-cypress', 2);
 
     const publication = assemble(directory, 'failure');
     assert.equal(publication.status, 0, publication.stderr);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(directory, 'site/publication.json'), 'utf8')), {
-        commit, cases: ['luma-playwright', 'hyva-cypress'], matrixResult: 'failure'
+        commit, cases, matrixResult: 'failure'
     });
     const published = JSON.parse(fs.readFileSync(path.join(directory, 'site/luma-playwright/demo-result.json'), 'utf8'));
     assert.equal(published.tests[1].status, 'failed');
@@ -220,14 +217,16 @@ test('a failed journey with zero coverage can be staged and published for the cu
     assert.equal(published.coverage.percent, '0.00');
     assert.match(fs.readFileSync(path.join(directory, 'site/index.html'), 'utf8'), /demo jobs failed/);
     assert.deepEqual(landingPage(directory), [
-        {theme: 'Luma', links: [['Playwright', 'luma-playwright/index.html']]},
-        {theme: 'Hyvä', links: [['Cypress', 'hyva-cypress/index.html']]}
+        ['Cypress', 'luma-cypress/index.html'], ['Playwright', 'luma-playwright/index.html']
     ]);
 });
 
 test('demo workflows verify failed runs without making CI successful', () => {
     const reports = fs.readFileSync(path.join(__dirname, '../.github/workflows/demo-reports.yml'), 'utf8');
     const coverageStep = reports.split('id: coverage')[1].split('id: verify')[0];
+    assert.match(reports, /matrix:\n\s+runner: \[cypress, playwright\]\n    env:/);
+    assert.doesNotMatch(reports, /hyva|matrix\.theme/);
+    assert.match(coverageStep, /"\$theme" == luma/);
     assert.match(coverageStep, /--mageos --demo/);
     assert.equal(reports.match(/\.\/install\.sh/g).length, 1);
     assert.doesNotMatch(reports, /bin\/run-coverage/);
@@ -326,7 +325,7 @@ test('demo report trigger writes its decision for the report jobs', t => {
     assert.match(reportJob, /needs: trigger\n\s+if: \$\{\{ needs\.trigger\.outputs\.run == 'true' \}\}/);
     // Only jobs that run may cancel a running preparation, and matrix jobs must not cancel each other.
     assert.equal(workflow.split('\njobs:')[0].includes('concurrency'), false);
-    assert.match(reportJob, /concurrency:\n\s+group: .*\$\{\{ matrix\.theme \}\}-\$\{\{ matrix\.runner \}\}\n\s+cancel-in-progress: true/);
+    assert.match(reportJob, /concurrency:\n\s+group: .*luma-\$\{\{ matrix\.runner \}\}\n\s+cancel-in-progress: true/);
 });
 
 test('Pages assembly rejects a receipt with invalid coverage counts', t => {
