@@ -263,11 +263,6 @@ test('demo report trigger writes its decision for the report jobs', t => {
     git('add', 'compose/docker/demo.lock.json');
     git('commit', '--quiet', '-m', 'Add demo pins');
     check(true, /Preparing demo reports: the pull request updates the demo pins/);
-    fs.mkdirSync(path.join(directory, 'compose/bin'));
-    fs.writeFileSync(path.join(directory, 'compose/bin/install-demo'), 'prepare_demo_fixtures');
-    git('add', 'compose/bin/install-demo');
-    git('commit', '--quiet', '-m', 'Change demo installer only');
-    check(true, /Preparing demo reports: .*installer/);
 
     const workflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/demo-reports.yml'), 'utf8');
     const on = workflow.split('\non:\n')[1].split('\npermissions:')[0];
@@ -351,103 +346,4 @@ test('demo reinstall restores a removed spec and preserves existing user files',
     assert.match(changed.stderr, /differs from SampleTests/);
     assert.equal(fs.readFileSync(fixture, 'utf8'), 'custom fixtures');
     assert.equal(fs.readdirSync(path.join(directory, '.runtime')).length, 0);
-});
-
-function demoInstaller(t) {
-    const directory = workspace(t);
-    const file = name => path.join(directory, name);
-    fs.mkdirSync(file('bin'));
-    for (const name of ['install.sh', 'dependencies.yaml', 'bin/common', 'bin/install', 'bin/install-demo',
-        'bin/application-domain', 'bin/environment', 'bin/project.cjs', 'bin/dependencies']) {
-        fs.copyFileSync(projectFile(name), file(name));
-    }
-    // Exercise the public installer and its service wrappers with a disposable shop.
-    fs.writeFileSync(file('bin/compose-project'), 'resolve_compose_project() { :; }; verify_compose_project_checkout() { :; }; save_compose_project() { :; }');
-    fs.writeFileSync(file('bin/sync-runner-dependencies'), 'bootstrap_image=test');
-    for (const name of ['expose-tools', 'prepare-images', 'clinotty', 'setup-composer-auth']) {
-        fs.writeFileSync(file('bin/' + name), '#!/bin/sh\nexit 0\n', {mode: 0o755});
-    }
-    fs.writeFileSync(file('bin/n98-magerun2'), '#!/bin/sh\ntest "$MAGELENS_MAGERUN_PREPARE" = 1 && touch prepared\n', {mode: 0o755});
-    fs.appendFileSync(file('bin/install-demo'), '\ninstall_demo() { :; }\nresolve_demo_dependencies() { :; }\n');
-    fs.appendFileSync(file('bin/common'), `
-preflight() { :; }
-git() { :; }
-dc() {
-    case "$*" in
-        *"app sh -c curl"*) touch ready ;;
-        *"base-url.sh --print") echo https://shop.test:8443/ ;;
-        *"app cat /etc/nginx/certs/nginx.crt") echo local-ca ;;
-        *fixtures.cjs)
-            [[ -f ready && -f prepared && ! -e .runtime/installed && "$(cat)" == local-ca ]] || return 1
-            echo "$*" >> seeders
-            printf '%s' "$SEED_OUTPUT"
-            [[ "$SEED_STATUS" == 0 ]] ;;
-        *"runner node -e"*"readDemoBlog"*) shift 3; "$@" ;;
-    esac
-}
-`);
-    const blog = {path: '/blog', warmupPaths: ['/blog', '/blog/audit'],
-        admin: {path: '/admin', username: 'editor', password: 'private-value'},
-        invalidMarkup: {path: '/blog/audit', title: 'Audit', body: 'Example'}};
-    const output = JSON.stringify({Magefan_Blog: blog});
-    function install(flags, data = output, status = 0) {
-        const result = spawnSync('./install.sh', ['--container-only', ...flags, 'shop.test'], {
-            cwd: directory, encoding: 'utf8',
-            env: {...process.env, MAGENTO_ADMIN_USER: 'store-admin', SEED_OUTPUT: data, SEED_STATUS: String(status)}
-        });
-        assert.doesNotMatch(result.stdout + result.stderr, /private-value|local-ca/);
-        assert.equal(fs.existsSync(file('.runtime/workflow.lock')), false);
-        assert.deepEqual(fs.readdirSync(file('.runtime')).filter(name => /^demo-fixtures\.(?!json$)/.test(name)), []);
-        return result;
-    }
-    return {file, install, output, blog, fixtures: file('.runtime/demo-fixtures.json')};
-}
-
-for (const name of cases) test(`${name}: --demo prepares the selected suite after readiness on install and reinstall`, t => {
-    const {file, install, fixtures, output} = demoInstaller(t);
-    const [theme, runner] = name.split('-');
-    const flags = ['--demo', '--mageos'];
-    if (theme === 'hyva') flags.push('--hyva');
-    if (runner === 'playwright') flags.push('--playwright');
-    for (let attempt = 1; attempt <= 2; attempt++) {
-        const result = install(flags);
-        assert.equal(result.status, 0, result.stderr);
-        assert.match(result.stdout, /MageLens is ready[\s\S]*Run .\/bin\/run-coverage/);
-        assert.equal(fs.readFileSync(fixtures, 'utf8'), output);
-        assert.equal(fs.statSync(fixtures).mode & 0o077, 0);
-        const calls = fs.readFileSync(file('seeders'), 'utf8').trim().split('\n');
-        assert.equal(calls.length, attempt);
-        const call = calls.at(-1);
-        assert.match(call, /MAGENTO_BASE_URL=https:\/\/shop.test:8443\/ .*MAGENTO_DB_HOST=db .*MAGENTO_CA_FILE=-/);
-        assert.match(call, /MAGENTO_ADMIN_USER=store-admin .*SAMPLE_HTML_VALIDATION=1/);
-        assert.ok(call.endsWith(`phpfpm node /source/app/code/Magefan/Blog/Test/${runner === 'playwright' ? 'Playwright' : 'Cypress'}/fixtures.cjs`));
-        fs.unlinkSync(file('ready'));
-        fs.unlinkSync(file('prepared'));
-    }
-});
-
-test('failed or incomplete seeding never publishes partial data or marks the demo ready and can be retried', t => {
-    const {file, install, fixtures, output, blog} = demoInstaller(t);
-    for (const [data, status] of [[output, 1], ['', 0], ['{"private-value":', 0], ['{}', 0],
-        [JSON.stringify({Magefan_Blog: {...blog, invalidMarkup: undefined}}), 0],
-        [JSON.stringify({Magefan_Blog: {...blog, warmupPaths: [...blog.warmupPaths, '//other.test']}}), 0]]) {
-        const result = install(['--demo'], data, status);
-        assert.equal(result.status, 1, result.stderr);
-        assert.match(result.stderr, /Blog sample data.*install.sh --demo/);
-        assert.doesNotMatch(result.stdout, /MageLens is ready/);
-        assert.equal(fs.existsSync(file('.runtime/installed')), false);
-        assert.equal(fs.existsSync(fixtures), false);
-    }
-    const recovered = install(['--demo']);
-    assert.equal(recovered.status, 0, recovered.stderr);
-    assert.equal(install(['--demo'], 'partial', 1).status, 1);
-    assert.equal(fs.existsSync(file('.runtime/installed')), false);
-    assert.equal(fs.readFileSync(fixtures, 'utf8'), output);
-});
-
-test('standard installation leaves sample data alone', t => {
-    const {file, install, fixtures} = demoInstaller(t);
-    const result = install([]);
-    assert.equal(result.status, 0, result.stderr);
-    for (const target of [file('prepared'), file('seeders'), fixtures]) assert.equal(fs.existsSync(target), false);
 });

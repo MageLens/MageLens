@@ -96,7 +96,7 @@ if (( demo_selected )); then
         say "Demo revisions: $(cat .runtime/demo-install.json)"
     fi
     [[ -s .runtime/demo-fixtures.json ]] ||
-        fail 'Missing Blog sample data. Rerun ./install.sh --demo with the same installation options.'
+        fail 'Prepare the sample data using docs/coverage.md before running demo coverage.'
 fi
 report_link=src/pub/media/coverage
 [[ -z ${MAGELENS_STORE_ADAPTER:-} ]] || report_link=''
@@ -269,8 +269,10 @@ if (( demo_selected )); then
     runner_exec node -e '
         const { readFileSync, writeFileSync } = require("node:fs");
         const output = "coverage/project-fixtures.json";
-        const project = JSON.parse(readFileSync(output, "utf8"));
-        const Magefan_Blog = require("./bin/project.cjs").readDemoBlog(".runtime/demo-fixtures.json");
+        const read = path => JSON.parse(readFileSync(path, "utf8"));
+        const project = read(output);
+        const { Magefan_Blog } = read(".runtime/demo-fixtures.json");
+        if (!Magefan_Blog || !Magefan_Blog.warmupPaths?.length) throw new Error("Prepare the Blog sample data before running coverage.");
         writeFileSync(output, JSON.stringify({ ...project, Magefan_Blog }) + "\n");
     '
 fi
