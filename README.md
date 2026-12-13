@@ -18,7 +18,7 @@ License: see LICENSE in the repository root.
 
 Run the installer, run the tests, and open one report to see which parts of your application executed. PHP, Composer, Node, the selected browser runner, and reporting tools run in containers.
 
-Add `--demo` to install the pinned Magefan Blog and SampleTests suite for the selected runner and storefront. Follow the [demo fixture setup instructions](compose/docs/coverage.md#prepare-browser-fixtures) before `./bin/run-coverage`. See the [demo qualification instructions](tests/README.md#qualify-a-demo-combination) to reproduce an exact combination.
+To try Magefan Blog and SampleTests locally, use `./install.sh --demo` or the [v1.11.0 bootstrap one-liner](#docker-compose) ending in `-- --demo`. See the [demo qualification instructions](tests/README.md#qualify-a-demo-combination) to reproduce an exact combination.
 
 <!-- coverage-badges:start -->
 <!-- coverage-badges:end -->
@@ -41,27 +41,37 @@ Use the same browser-based flows for **functional testing** by mocking external 
 
 ### Docker Compose
 
-On Linux, Windows with WSL2, or macOS with Apple Silicon, run this inside the empty directory you want to use for MageLens. It downloads the latest stable release:
+On Linux, Windows with WSL2, or macOS with Apple Silicon, choose one of the following commands.
+
+For the **latest stable release**, run the bootstrap one-liner in an empty directory.
 
 ```bash
 bash -c "$(wget -qO- https://raw.githubusercontent.com/MageLens/MageLens/main/bootstrap.sh)" --
 ```
 
-To try a prerelease or install a specific stable version, replace `vX.Y.Z` with its tag from [GitHub Releases](https://github.com/MageLens/MageLens/releases) and run this in a separate empty directory.
+For a **new demo installation**, run this one-liner in an empty directory. Keep the `--` separator and put `--demo` after it. The example uses [v1.11.0](https://github.com/MageLens/MageLens/releases/tag/v1.11.0), which includes the demo installer.
 
 ```bash
-MAGELENS_VERSION=vX.Y.Z bash -c "$(wget -qO- https://raw.githubusercontent.com/MageLens/MageLens/main/bootstrap.sh)" --
+MAGELENS_VERSION=v1.11.0 bash -c "$(wget -qO- https://raw.githubusercontent.com/MageLens/MageLens/main/bootstrap.sh)" -- --demo
 ```
 
-Append installer options after `--`, for example `--mageos --hyva --playwright`.
+For a standard installation of a [specific release or prerelease](https://github.com/MageLens/MageLens/releases), replace `v1.11.0` with its tag and omit `--demo`.
 
-If you have already cloned or downloaded MageLens, run `./install.sh` from its project directory. When upgrading an existing installation, repeat its platform, theme and runner flags to install the PHP extension required for XML coverage.
+To **install the demo from a local copy** of MageLens v1.11.0 or later, pass `--demo` directly to `./install.sh`. Run it from the directory containing `install.sh`. In a Git checkout, run `cd compose` first.
+
+```bash
+./install.sh --demo
+```
+
+Both demo commands install the pinned versions of Magefan Blog and SampleTests for your storefront and browser runner. For Mage-OS with Hyvä CSP and Playwright, use `./install.sh --mageos --hyva --playwright --demo` or end the one-liner with `-- --mageos --hyva --playwright --demo`.
+
+When upgrading an existing installation, repeat its platform, theme and runner flags to install the PHP extension required for XML coverage.
 
 New installations use PHP 8.5 by default. Add `--php 8.4` to select PHP 8.4. Reinstalling keeps the saved PHP series. For older profiles, MageLens checks the installed container and saved build inputs, with PHP 8.4 as the fallback. Use `--php 8.5` to switch an existing installation. PHP 8.6 is planned.
 
 Installation pulls compatible, digest-pinned Cypress or Playwright and PHP/PCOV images from GHCR when the checkout matches a published release. PHP applies a small local UID/GID layer. Use `./install.sh --build-from-source` (with your platform, theme and runner flags) to build everything locally. Unpublished or modified image inputs and unsupported architectures fall back to source builds; registry or provenance failures stop installation. Linux amd64 and arm64 images are published, including native images for Apple Silicon. GHCR retains prebuilt images for at least three years (1,096 days) after a MageLens release is published. The Latest stable release, the five most recent stable releases, pinned releases, and published prereleases keep their images beyond that window. Checkouts without published images or with modified inputs build from source. Application packages, credentials and databases remain local. Custom npm dependencies are installed when the project lock differs from the bundled dependencies.
 
-The command above installs Magento Open Source with Luma and Cypress. Add `--mageos` to install Mage-OS instead. On Linux and Apple Silicon macOS, both platforms are tested with every storefront and browser runner combination:
+By default, MageLens installs Magento Open Source with Luma and Cypress. Add `--mageos` to install Mage-OS instead. On Linux and Apple Silicon macOS, both platforms are tested with every storefront and browser runner combination:
 
 | Magento Open Source | Mage-OS | Storefront | Browser runner |
 | --- | --- | --- | --- |
@@ -94,7 +104,7 @@ Legacy non-CSP Hyvä is no longer supported. `--nocsp` and saved `hyva-legacy` p
 
 See the [release notes](CHANGELOG.md) for changes in this version.
 
-Add your own browser specs or install with `--demo`, then generate coverage reports:
+If you installed the demo, [prepare the sample data](compose/docs/coverage.md#prepare-browser-fixtures) for your runner first. Otherwise, add your own browser specs. Then run the tests and generate coverage reports.
 
 ```bash
 ./bin/run-coverage
