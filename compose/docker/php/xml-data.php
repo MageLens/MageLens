@@ -171,44 +171,59 @@ final class Xml
 
     public static function symbolicSources(array $sources, array $known): array
     {
-        $documents = []; $counts = []; $occurrences = []; $firstEmpty = []; $nullText = []; $unmeasured = [];
+        $documents = []; $counts = []; $occurrences = []; $firstProvider = [];
+        $pendingEmpty = []; $nullText = []; $limitations = []; $unmeasured = [];
+        // XPath positions identify physical declarations, but Magento matches
+        // configuration by scope, code and tag names, including repeated parents.
+        $logicalPath = static fn(\DOMElement $node) => preg_replace('/\[\d+\]/', '', $node->getNodePath());
         $query = '/config/default//*[not(*)] | /config/websites/*//*[not(*)] | /config/stores/*//*[not(*)]';
         foreach ($sources as $file => $source) {
             $dom = self::document($source);
             $documents[$file] = $dom;
             foreach ((new \DOMXPath($dom))->query('//*') as $element) {
-                $key = $element->getNodePath();
+                $key = $logicalPath($element);
+                $firstProvider[$key] ??= $file;
                 $occurrences[$key] = ($occurrences[$key] ?? 0) + 1;
             }
             foreach ((new \DOMXPath($dom))->query($query) as $node) {
-                $key = $node->getNodePath();
+                $key = $logicalPath($node);
                 if (self::transformedThemePath(substr($key, strlen('/config/')))) {
-                    $unmeasured[$key] = 'Native theme identifier transformation lacks a source-preserving symbolic value';
+                    $limitations[$key] = 'Native theme identifier transformation lacks a source-preserving symbolic value';
                 }
-                if (!isset($counts[$key])) $firstEmpty[$key] = !$node->hasChildNodes();
+                // A new parent is imported whole, so its trailing empty sibling
+                // can survive conversion. An empty override of a match is a no-op.
+                if (!$node->hasChildNodes() && (!isset($counts[$key]) || $firstProvider[dirname($key)] === $file)) {
+                    $pendingEmpty[$key] = true;
+                } elseif ($node->childNodes->length === 1 && $node->firstChild instanceof \DOMText) {
+                    unset($pendingEmpty[$key]);
+                }
                 $counts[$key] = ($counts[$key] ?? 0) + 1;
                 if ($node->childNodes->length === 1 && $node->firstChild instanceof \DOMText
                     && !$node->firstChild instanceof \DOMCdataSection && trim($node->firstChild->nodeValue) === '') $nullText[$key] = true;
                 $scalar = !$node->hasChildNodes();
                 foreach ($node->childNodes as $child) if ($child instanceof \DOMCdataSection
                     || $child instanceof \DOMText && (trim($child->nodeValue) !== '' || $node->childNodes->length === 1)) $scalar = true;
-                if (!$scalar) $unmeasured[$key] = 'A node without a substitutable scalar value has unmeasured provenance';
+                if (!$scalar) $limitations[$key] = 'A node without a substitutable scalar value has unmeasured provenance';
                 foreach ($node->childNodes as $child) if ($child instanceof \DOMCdataSection && $child->nodeValue === '') {
-                    $unmeasured[$key] = 'Empty CDATA provenance cannot be represented without changing conversion semantics';
+                    $limitations[$key] = 'Empty CDATA provenance cannot be represented without changing conversion semantics';
                 }
             }
         }
         foreach ($counts as $key => $count) {
-            if ($firstEmpty[$key] && $occurrences[$key] > 1
+            if (isset($pendingEmpty[$key]) && $occurrences[$key] > 1
                 || isset($nullText[$key]) && $occurrences[$key] > $count) {
-                $unmeasured[$key] = 'An empty node has competing scalar or subtree declarations: exact provenance is unmeasured';
+                $limitations[$key] = 'An empty node has competing scalar or subtree declarations: exact provenance is unmeasured';
             }
         }
         foreach ($documents as $file => $dom) {
             foreach ((new \DOMXPath($dom))->query($query) as $node) {
-                $key = $node->getNodePath();
-                if (isset($unmeasured[$key])) continue;
-                $id = $known[$file][$key] ?? hash('sha256', "$file\0$key");
+                $key = $logicalPath($node);
+                $physical = $node->getNodePath();
+                if (isset($limitations[$key])) {
+                    $unmeasured[$physical] = $limitations[$key];
+                    continue;
+                }
+                $id = $known[$file][$physical] ?? hash('sha256', "$file\0$physical");
                 if (!$node->hasChildNodes()) {
                     // Only a unique empty declaration needs a token. Empty
                     // overrides must retain their zero-child merge behavior.

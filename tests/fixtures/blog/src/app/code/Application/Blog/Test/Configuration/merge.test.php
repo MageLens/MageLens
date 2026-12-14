@@ -46,6 +46,68 @@ if ($origin !== match ($effective) { 'EPS' => $ids[$price . '[1]'], 'COMMERCIAL'
     throw new RuntimeException('Repeated configuration origin differs from the native reader');
 }
 
+// Initial DOM imports and recursive merges handle identical siblings differently.
+// Read each case through the platform twice and check the physical ID, even when
+// equal values make the provider indistinguishable by value alone.
+$base = '<price_type>BASE</price_type>';
+$eps = '<price_type>EPS</price_type>';
+$empty = '<price_type/>';
+$tree = '<price_type><child>BASE</child></price_type>';
+$override = '<price_type><child>EPS</child></price_type>';
+$cases = [
+    'trailing empty' => [[$base, $eps . $empty], 'EPS', 1, '[1]'],
+    'repeated parents' => [[$base, $eps . '</usps><usps>' . $empty], 'EPS', 1, null],
+    'leading empty' => [[$base, $empty . $eps], 'EPS', 1, '[2]'],
+    'unchanged' => [[$base, $empty . $empty], 'BASE', 0, ''],
+    'same value' => [[$eps, $eps . $empty], 'EPS', 1, '[1]'],
+    'last populated' => [[$base, $eps . $eps . $empty], 'EPS', 1, '[2]'],
+    'later provider' => [[$base, $eps . $empty, $base], 'BASE', 2, ''],
+    'empty baseline' => [[$empty, $empty . $eps], 'EPS', 1, '[2]'],
+    'initial siblings' => [[$empty . $eps], 'EPS', 0, '[2]'],
+    'subtree retained' => [[$tree, $eps . $empty], ['child' => 'BASE'], 0, '/child'],
+    'subtree first' => [[$tree, $override . $eps], ['child' => 'EPS'], 1, '[1]/child'],
+    'subtree last' => [[$tree, $eps . $override], ['child' => 'EPS'], 1, '[2]/child'],
+    'empty to subtree' => [[$empty, $override], ['child' => 'EPS'], 1, '/child'],
+    'ambiguous empties' => [[$empty, $empty . $empty], null, null, null],
+    'imported trailing empty' => [[$eps . $empty], null, null, null],
+];
+$prices = static fn(array $sources) => $readDefaults($sources)['carriers']['usps']['price_type'];
+foreach ($cases as $label => [$providers, $expected, $owner, $suffix]) {
+    $sources = $known = [];
+    foreach ($providers as $index => $leaves) {
+        $name = "provider$index.xml";
+        $xml = preg_replace('~<price_type>.*</price_type>~s', $leaves, $source);
+        $sources[$name] = $xml;
+        $known[$name] = array_column(Xml::declarations($name, $xml, 'config'), 'id', 'node');
+    }
+    $symbolic = Xml::symbolicSources($sources, $known);
+    $origin = $prices($symbolic['sources']);
+    if ($prices($sources) !== $expected) throw new RuntimeException("Unexpected native price for $label");
+    if ($owner === null) {
+        foreach ($known as $nodes) foreach ($nodes as $node => $id) {
+            if ($origin !== null || !isset($symbolic['unmeasured'][$node])) throw new RuntimeException("Ambiguous origin for $label");
+        }
+        continue;
+    }
+    $physical = $suffix === null ? '/config/default/carriers/usps[1]/price_type' : $price . $suffix;
+    $id = $known["provider$owner.xml"][$physical];
+    if ($origin !== (is_array($expected) ? ['child' => $id] : $id) || isset($symbolic['unmeasured'][$physical])) {
+        throw new RuntimeException("Incorrect physical declaration for $label");
+    }
+}
+// Reversing the providers imports both siblings before the override. Native
+// lookup rejects multiple matches, and the symbolic reader must do the same.
+$reversed = ['one.xml' => str_replace('<price_type>COMMERCIAL</price_type>', $empty, $source),
+    'two.xml' => preg_replace('~<price_type>.*</price_type>~s', $base, $source)];
+foreach ([$reversed, Xml::symbolicSources($reversed, [])['sources']] as $providers) {
+    try {
+        $prices($providers);
+        throw new RuntimeException('Unexpected resolution of multiple native matches');
+    } catch (\Magento\Framework\Exception\LocalizedException $error) {
+        if (!str_contains($error->getMessage(), 'More than one node matching the query: ' . $price)) throw $error;
+    }
+}
+
 $shapes = [
     'text' => '%s', 'text-comment' => '%s<!-- explanation -->', 'comment-text' => '<!-- explanation -->%s',
     'cdata' => '<![CDATA[%s]]>', 'spaced-cdata' => "\n<![CDATA[%s]]>\n",
@@ -90,4 +152,4 @@ foreach (['', ' '] as $empty) {
     if (!isset($symbolic['unmeasured'][$node]) || $read($sources) !== ['child' => 'new']
         || $read($symbolic['sources']) !== ['child' => $two]) throw new RuntimeException('Empty-to-subtree merge semantics changed');
 }
-echo "Real XML merger: $checked text/comment/CDATA combinations and unique empty defaults passed.\n";
+echo "Real XML merger: $checked text/comment/CDATA combinations, repeated providers and unique empty defaults passed.\n";
