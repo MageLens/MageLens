@@ -41,9 +41,11 @@ const log = (...fields) => require('node:fs').appendFileSync(process.env.TRACE, 
 const [command, subcommand] = args;
 const image = args.at(-1);
 if (command === 'version') console.log('linux/arm64');
-else if (command === 'run' && args.includes('inputs')) console.log('fingerprint');
-else if (command === 'run' && args.includes('-e')) {
-    log('resolve', image);
+else if (command === 'run' && args.includes('inputs')) {
+    log('inputs', image);
+    console.log('fingerprint');
+} else if (command === 'run' && args.includes('-e')) {
+    log('resolve', ...args.slice(args.indexOf('-e') + 2));
     if (process.env.LOOKUP_FAILED) {
         console.error('manifest lookup failed');
         process.exit(1);
@@ -62,7 +64,6 @@ else process.exit(2);
 `, {mode: 0o755});
     fs.writeFileSync(path.join(bin, 'build-browser-image'),
         '#!/bin/sh\nprintf "build %s %s\\n" "$@" >> "$TRACE"\n', {mode: 0o755});
-    const publishedImage = `${imageRegistry}/runner-playwright@${digest('a')}`;
     const localImage = 'magelens-warden-runner:fingerprint';
     const run = (published, cached, options = {}) => {
         fs.writeFileSync(trace, '');
@@ -70,30 +71,40 @@ else process.exit(2);
             'fail() { printf "%s\\n" "$*" >&2; exit 1; }; source "$1"; printf "%s\\n" "$runner_image"', 'bash',
             projectFile('docker/warden/runner-image')], {encoding: 'utf8', env: {
             ...process.env, PATH: bin + path.delimiter + process.env.PATH, TRACE: trace, ROOT: workspace,
-            LOCAL_UID: '1000', LOCAL_GID: '1000', PLAYWRIGHT_RUNNER_IMAGE: 'tooling',
+            LOCAL_UID: '1000', LOCAL_GID: '1000', PLAYWRIGHT_RUNNER_IMAGE: 'tooling', MAGELENS_RUNNER: 'cypress',
             PUBLISHED: published, CACHED: cached, LOOKUP_FAILED: '', IMAGE_LABEL: 'fingerprint', ...options
         }});
         return {...result, calls: fs.readFileSync(trace, 'utf8').trim().split('\n')};
     };
-    for (const [published, cached, image, action] of [
-        [publishedImage, localImage, publishedImage, `pull ${publishedImage}`],
-        [publishedImage, publishedImage, publishedImage, null],
-        ['', localImage, localImage, null],
-        ['', '', localImage, `build playwright ${localImage}`]
-    ]) {
-        const result = run(published, cached);
-        assert.equal(result.status, 0, result.stderr);
-        assert.equal(result.stdout.trim(), image);
-        assert.deepEqual(result.calls, ['resolve linux/arm64', `inspect ${image}`,
-            ...(action ? [action] : []), `verify ${image}`]);
+    // bin/common sets MAGELENS_RUNNER=cypress without an install profile, so only MAGELENS_STORE_RUNNER selects.
+    for (const [selected, runner] of [[undefined, 'playwright'], ['playwright', 'playwright'], ['cypress', 'cypress']]) {
+        const publishedImage = `${imageRegistry}/runner-${runner}@${digest('a')}`;
+        const selection = selected ? {MAGELENS_STORE_RUNNER: selected} : {};
+        for (const [published, cached, image, action] of [
+            [publishedImage, localImage, publishedImage, `pull ${publishedImage}`],
+            [publishedImage, publishedImage, publishedImage, null],
+            ['', localImage, localImage, null],
+            ['', '', localImage, `build ${runner} ${localImage}`]
+        ]) {
+            const result = run(published, cached, selection);
+            assert.equal(result.status, 0, result.stderr);
+            assert.equal(result.stdout.trim(), image);
+            assert.deepEqual(result.calls, [`inputs runner-${runner}`, `resolve linux/arm64 ${runner}`, `inspect ${image}`,
+                ...(action ? [action] : []), `verify ${image}`]);
+        }
     }
+    const publishedImage = `${imageRegistry}/runner-playwright@${digest('a')}`;
     const failed = run(publishedImage, localImage, {LOOKUP_FAILED: '1'});
     assert.equal(failed.status, 1, failed.stderr);
     assert.match(failed.stderr, /manifest lookup failed/);
-    assert.deepEqual(failed.calls, ['resolve linux/arm64']);
+    assert.deepEqual(failed.calls, ['inputs runner-playwright', 'resolve linux/arm64 playwright']);
     const wrongLabel = run(publishedImage, publishedImage, {IMAGE_LABEL: 'wrong'});
     assert.equal(wrongLabel.status, 1, wrongLabel.stderr);
     assert.match(wrongLabel.stderr, /fingerprint differs/);
+    const unknown = run(publishedImage, publishedImage, {MAGELENS_STORE_RUNNER: 'webdriver'});
+    assert.equal(unknown.status, 1);
+    assert.match(unknown.stderr, /Unknown browser runner: webdriver/);
+    assert.equal(fs.readFileSync(trace, 'utf8'), '');
 });
 
 test('retention keeps the published digest even when a newer failed candidate exists', () => {
