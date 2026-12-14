@@ -11,6 +11,7 @@ License: see LICENSE in the repository root.
 - Install in Fast mode by default with Magento in production mode and the Cypress Runner UI hidden. Use `./install.sh --debug` for development. Reinstalling without `--debug` switches existing installations to Fast mode. `./bin/run-coverage` checks the Magento mode against the saved selection and records both in `coverage/run.json`. ([#138](https://github.com/MageLens/MageLens/issues/138))
 - Fast mode now compresses PHP coverage records and reads them one at a time for reports. Debug mode keeps raw records. Set `MAGELENS_RECORDS=raw|compressed` to override the default. Existing installations must rerun `./install.sh` with their saved flags to rebuild the PHP image with the new collector. ([#138](https://github.com/MageLens/MageLens/issues/138))
 - Record REST handler entry when production mode resolves a service to its generated interceptor. Previously these calls were reported as displaced.
+- Update MagentoTemplateCoverage to 2.1.6 so checkout loading masks clear and form controls work again when coverage includes the Magento UI templates. ([#185](https://github.com/MageLens/MageLens/issues/185))
 
 ## 1.11.1 - 2026-12-14
 
