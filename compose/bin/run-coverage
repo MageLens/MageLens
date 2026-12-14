@@ -106,17 +106,6 @@ if (( restart_php )); then
     restart_php_process
 fi
 runner_exec true || fail 'Cannot access the browser runner. Check the diagnostics above; if services are stopped, use ./bin/run-coverage --start.'
-mode=${MAGELENS_MODE:-debug}
-# An existing store keeps the mode its owner chose; MageLens only records it.
-[[ -z ${MAGELENS_STORE_ADAPTER:-} ]] || mode=
-magento_mode=$(php_exec php -r '$env = include "app/etc/env.php"; echo $env["MAGE_MODE"] ?? "default";') \
-    || fail 'Cannot read the Magento application mode.'
-case "$mode:$magento_mode" in
-    :*) ;;
-    fast:production|debug:developer) ;;
-    fast:*) fail 'Magento is not in production mode. Run ./bin/deploy-production, or reinstall with --debug for Debug mode.' ;;
-    *) fail 'Magento is not in developer mode. Run ./bin/deploy-production for Fast mode, or reinstall with your saved flags and --debug.' ;;
-esac
 # A suite left running by an interrupted run would add its records to this run's coverage.
 if [[ -f .runtime/runner-suite ]]; then
     runner_exec bash bin/runner-suite check || fail 'Coverage did not start. See the message above.'
@@ -245,6 +234,17 @@ trap cleanup EXIT
 # An interrupted run publishes nothing, even when a suite exits normally after the signal.
 trap 'exit 130' INT
 cleanup_hooks
+mode=${MAGELENS_MODE:-debug}
+# An existing store keeps the mode its owner chose; MageLens only records it.
+[[ -z ${MAGELENS_STORE_ADAPTER:-} ]] || mode=
+magento_mode=$(php_exec php /application/docker/php/application-mode.php) \
+    || fail 'Cannot read the Magento application mode.'
+case "$mode:$magento_mode" in
+    :*) ;;
+    fast:production|debug:developer) ;;
+    fast:*) fail 'Magento is not in production mode. Run ./bin/deploy-production, or reinstall with --debug for Debug mode.' ;;
+    *) fail 'Magento is not in developer mode. Run ./bin/deploy-production for Fast mode, or reinstall with your saved flags and --debug.' ;;
+esac
 # Older running containers need the new report mount and static location.
 if [[ -n "$report_link" ]]; then
     web_exec sh -c 'test -d /var/www/coverage && grep -q "location ^~ /media/coverage/" /etc/nginx/conf.d/default.conf' \

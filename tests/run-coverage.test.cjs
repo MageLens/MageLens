@@ -68,7 +68,8 @@ dc() {
         *report-browser.cjs*) [[ "$TEST_FAILURE" != browser-report && "$TEST_FAILURE" != xml-report && "$TEST_FAILURE" != finalize && "$TEST_FAILURE" != tests+finalize ]] || return 1
             printf '<html>current</html>' > coverage/index.html; echo '{}' > coverage/summary.json ;;
         *theme-scope.php) echo '[]' ;;
-        *MAGE_MODE*) echo "\${TEST_MAGENTO_MODE:-production}" ;;
+        *application-mode.php) [[ "$TEST_FAILURE" != mode-read ]] || return 1
+            echo "\${TEST_MAGENTO_MODE:-production}" ;;
         # These fakes stand in for bin/runner-suite, whose own behaviour tests/verify-runner-suite.cjs checks in the runner:
         # check fails while a suite still runs and removes a stale record; stop removes the record.
         *runner-suite\\ check) [[ "$TEST_FAILURE" != leftover ]] || { printf 'A suite from an earlier run is still running in the runner container:\\n  process 7: node bin/run-browser.cjs\\n' >&2; return 1; }
@@ -521,6 +522,14 @@ test(`${runner}: default run preserves running services, configuration and cache
     }
 });
 
+test(`${runner}: mode detection runs after recovery and fails before preparing a new run`, t => {
+    const result = workflow(t, [], 'mode-read', true, runner);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Cannot read the Magento application mode/);
+    assert.match(result.calls, /collection\.php stop[\s\S]*project-hooks\.php cleanup[\s\S]*application-mode\.php/);
+    assert.doesNotMatch(result.calls, /prepare\.cjs|collection\.php start|project-hooks\.php before/);
+});
+
 for (const [mode, magento, expected] of [['fast', 'production'], ['debug', 'developer'],
     ['fast', 'developer', 'Magento is not in production mode. Run ./bin/deploy-production, or reinstall with --debug for Debug mode.'],
     ['debug', 'production', 'Magento is not in developer mode. Run ./bin/deploy-production for Fast mode, or reinstall with your saved flags and --debug.'],
@@ -541,17 +550,18 @@ for (const [mode, magento, expected] of [['fast', 'production'], ['debug', 'deve
 }
 
 if (runner === 'playwright') {
-    for (const magento of ['default', 'production', 'developer']) {
-        test(`existing DDEV store in Magento ${magento} mode reaches preparation without a MageLens mode`, t => {
+    // The store preflight requires developer mode. Test the coverage command's independent profile handling here.
+    for (const [adapter, magento] of [['warden', 'developer'], ['ddev', 'default'], ['ddev', 'production'], ['ddev', 'developer']]) {
+        test(`${adapter} coverage records Magento ${magento} mode without a MageLens mode`, t => {
             // Existing-store runs have no install profile, so bin/common leaves MAGELENS_MODE unset.
-            workflow.env = {TEST_MODE: '', TEST_MAGENTO_MODE: magento, MAGELENS_STORE_ADAPTER: 'ddev'};
+            workflow.env = {TEST_MODE: '', TEST_MAGENTO_MODE: magento, MAGELENS_STORE_ADAPTER: adapter};
             t.after(() => { delete workflow.env; });
             const result = workflow(t, [], '', false, runner, '6', directory => {
-                fs.mkdirSync(path.join(directory, 'docker/ddev'), {recursive: true});
-                fs.writeFileSync(path.join(directory, 'docker/ddev/adapter.sh'), 'source "$ROOT/bin/environment"\n');
+                fs.mkdirSync(path.join(directory, 'docker', adapter), {recursive: true});
+                fs.writeFileSync(path.join(directory, 'docker', adapter, 'adapter.sh'), 'source "$ROOT/bin/environment"\n');
                 fs.mkdirSync(path.join(directory, '.runtime/workflow.lock'));
-                fs.mkdirSync(path.join(directory, '.runtime/ddev-session'));
-                fs.symlinkSync('../workflow.lock', path.join(directory, '.runtime/ddev-session/workflow.lock'));
+                fs.mkdirSync(path.join(directory, `.runtime/${adapter}-session`));
+                fs.symlinkSync('../workflow.lock', path.join(directory, `.runtime/${adapter}-session/workflow.lock`));
             });
             assert.equal(result.status, 0, result.stderr);
             assert.match(result.calls, new RegExp(`-e MAGELENS_MODE= -e MAGENTO_MODE=${magento} .*node bin/prepare\\.cjs`));
