@@ -273,6 +273,7 @@ for directory in "${asset_roots[@]}"; do
 done
 [[ ! -L .nyc_output ]] || fail 'The DDEV JavaScript coverage directory .nyc_output must not be a symlink.'
 mkdir -p .runtime/pcov coverage .nyc_output
+[[ $MAGELENS_STORE_RUNNER != cypress ]] || mkdir -p cypress/screenshots
 for directory in "${asset_roots[@]}"; do mkdir -p "$session/assets/$directory"; done
 # Magento keeps its static deployment version and web server controls beside
 # generated assets. Preserve those inputs while regenerating the assets locally.

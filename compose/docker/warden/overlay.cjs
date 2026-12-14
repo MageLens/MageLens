@@ -25,10 +25,11 @@ function overlay({workspace, source, runner, php, nginx, url, address, uid, gid,
         runner: {image: runner, labels: {'org.magelens.warden.workspace': workspace}, pull_policy: 'never', init: true, user: uid + ':' + gid, working_dir: '/workspace', shm_size: '1gb',
             environment: {HOME: '/tmp', MAGELENS_RUNNER: browser, MAGELENS_THEME: 'luma', APPLICATION_DOMAIN: host, CYPRESS_BASE_URL: url, PLAYWRIGHT_BASE_URL: url},
             extra_hosts: {[host]: address}, volumes: [
-                ...['assets', 'bin', 'docker', 'cli', 'cypress', 'dependencies.yaml', 'playwright', 'playwright.config.cjs', 'coverage.config.json'].map(file => mount(at(file), '/workspace/' + file)),
+                ...['assets', 'bin', 'docker', 'cli', 'cypress', 'dependencies.yaml', 'playwright', 'playwright.config.cjs', 'cypress.config.cjs', 'coverage.config.json'].map(file => mount(at(file), '/workspace/' + file)),
                 mount(source, '/workspace/src'), mount(source, '/source'),
                 mount(at('.runtime'), '/workspace/.runtime', false), mount(at('coverage'), '/workspace/coverage', false),
-                mount(at('.nyc_output'), '/workspace/.nyc_output', false)
+                mount(at('.nyc_output'), '/workspace/.nyc_output', false),
+                ...(browser === 'cypress' ? [mount(at('cypress/screenshots'), '/workspace/cypress/screenshots', false)] : [])
             ]}
     }};
 }

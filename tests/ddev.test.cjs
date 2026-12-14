@@ -54,6 +54,14 @@ test('the DDEV runner service runs the selected browser runner, Playwright by de
     const {environment} = overlay({...options, browser: 'cypress'}, []).services.runner;
     assert.equal(environment.MAGELENS_RUNNER, 'cypress');
     assert.equal(environment.CYPRESS_BASE_URL, 'https://shop.ddev.site:30001/');
+    const {volumes} = overlay({...options, browser: 'cypress'}, []).services.runner;
+    assert.deepEqual(volumes.find(volume => volume.target === '/workspace/cypress.config.cjs'), {type: 'bind',
+        source: '/work/magelens/cypress.config.cjs', target: '/workspace/cypress.config.cjs', read_only: true, bind: {create_host_path: false}});
+    // Cypress writes failure screenshots and HTML snapshots under the read-only cypress/ mount.
+    const screenshots = volume => volume.target === '/workspace/cypress/screenshots';
+    assert.deepEqual(volumes.find(screenshots), {type: 'bind', source: '/work/magelens/cypress/screenshots',
+        target: '/workspace/cypress/screenshots', read_only: false, bind: {create_host_path: false}});
+    assert.equal(overlay(options, []).services.runner.volumes.find(screenshots), undefined);
 });
 
 test('ddev-coverage rejects a relative project path and unknown options before touching the project', () => {
@@ -220,7 +228,7 @@ fi
 }
 
 test('DDEV runs the Cypress suite with --cypress and Playwright without it', t => {
-    const {run, calls} = launcherFixture(t);
+    const {workspace, run, calls} = launcherFixture(t);
     for (const [args, browser] of [[[], 'playwright'], [['--cypress'], 'cypress'],
         [['--include-machine-report', '--cypress'], 'cypress'], [['--cypress', '--include-machine-report'], 'cypress']]) {
         const result = run(args);
@@ -230,6 +238,8 @@ test('DDEV runs the Cypress suite with --cypress and Playwright without it', t =
         assert.match(calls(), new RegExp(`^docker 8\\.4 runner ${browser}$`, 'm'));
         assert.match(calls(), new RegExp(`^docker 8\\.4 prepared ${browser}$`, 'm'));
         assert.match(calls(), new RegExp(`bin/project\\.cjs' '${browser}'`));
+        assert.equal(fs.existsSync(path.join(workspace, 'cypress/screenshots')), browser === 'cypress', args.join(' '));
+        fs.rmSync(path.join(workspace, 'cypress'), {recursive: true, force: true});
     }
 });
 
