@@ -14,14 +14,27 @@ const {createHash} = require('node:crypto');
 function syncDependencies(root, env = process.env, execute = execFileSync) {
     const runner = env.MAGELENS_RUNNER || 'cypress';
     if (!['cypress', 'playwright'].includes(runner)) throw new Error(`Unknown browser runner: ${runner}`);
+    return resolveDependencies(root, env, execute, runner);
+}
+
+// Contributor checks use both runners. Only the installed runtime selects one.
+function syncContributorDependencies(root, env, execute = execFileSync) {
+    return resolveDependencies(root, env, execute, 'contributor');
+}
+
+function resolveDependencies(root, env, execute, runner) {
     const matcher = '@magelens/cypress-globby';
-    const excluded = runner === 'cypress' ? ['@playwright/test', 'playwright', 'playwright-core'] : ['cypress', '@cypress/code-coverage', matcher];
+    const excluded = {
+        cypress: ['@playwright/test', 'playwright', 'playwright-core'],
+        playwright: ['cypress', '@cypress/code-coverage', matcher],
+        contributor: []
+    }[runner];
     const requested = {
-        ...(runner === 'cypress' ? {
+        ...(runner !== 'playwright' && {
             cypress: env.CYPRESS_VERSION, '@cypress/code-coverage': env.CYPRESS_CODE_COVERAGE_VERSION,
             [matcher]: env.CYPRESS_GLOBBY_VERSION
-        }
-            : {'@playwright/test': env.PLAYWRIGHT_VERSION}),
+        }),
+        ...(runner !== 'cypress' && {'@playwright/test': env.PLAYWRIGHT_VERSION}),
         '@magelens/magento-template-coverage': env.TEMPLATE_COVERAGE_VERSION,
         'istanbul-lib-coverage': env.ISTANBUL_LIB_COVERAGE_VERSION,
         'istanbul-lib-instrument': env.ISTANBUL_LIB_INSTRUMENT_VERSION,
@@ -36,7 +49,7 @@ function syncDependencies(root, env = process.env, execute = execFileSync) {
             throw new Error(`Missing or invalid configured version for ${name}`);
         }
     }
-    if (runner === 'cypress') requested[matcher] = 'npm:globby@' + requested[matcher];
+    if (runner !== 'playwright') requested[matcher] = 'npm:globby@' + requested[matcher];
     const coreVersion = env.CORE_VERSION;
     if (!/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(coreVersion || '')) {
         throw new Error('Missing or invalid configured Core version');
@@ -108,4 +121,4 @@ if (require.main === module) {
         ? 'Updated package.json and package-lock.json from dependencies.yaml.'
         : 'Browser dependency locks already match dependencies.yaml.');
 }
-module.exports = {syncDependencies};
+module.exports = {syncDependencies, syncContributorDependencies};

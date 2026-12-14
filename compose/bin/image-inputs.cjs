@@ -25,6 +25,12 @@ const digestPattern = /^sha256:[a-f0-9]{64}$/;
 const utcTimestampPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 const windowsLineEndingPattern = /\r\n/g;
 const normalizeLineEndings = source => source.replace(windowsLineEndingPattern, '\n');
+function templatePackage(root) {
+    const archive = '.runtime/template-coverage.tgz';
+    if (!fs.existsSync(path.join(root, archive))) return '';
+    const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json')));
+    return manifest.devDependencies?.['@magelens/magento-template-coverage'] === 'file:' + archive ? archive : '';
+}
 function inputs(root, kind) {
     if (!kinds.includes(kind)) throw new Error('Unknown image kind');
     const files = ['dependencies.yaml', '.dockerignore', 'bin/image-inputs.cjs'];
@@ -41,6 +47,9 @@ function inputs(root, kind) {
         visit('docker/runner');
     }
     const hash = createHash('sha256').update(kind + '\0');
+    // Two previews can share a planned version but contain different code.
+    const archive = kind.startsWith('runner-') && templatePackage(root);
+    if (archive) hash.update(archive + '\0').update(fs.readFileSync(path.join(root, archive))).update('\0');
     // Git may check text out with CRLF on Windows; Docker recipes are text inputs.
     for (const file of files.sort()) {
         const source = normalizeLineEndings(fs.readFileSync(path.join(root, file), 'utf8'));
@@ -125,6 +134,7 @@ async function confirmExpiration(root, env = process.env, request = fetch) {
     return select(root, manifest, env.MAGELENS_IMAGE_PLATFORM, env.MAGELENS_RUNNER, env.MAGELENS_PHP_SERIES);
 }
 module.exports = {
+    templatePackage,
     inputs, validateManifest, select, resolve, confirmExpiration, kinds, packages, packageFor, platforms, legacyPlatform, platformImages,
     repository, repositoryUrl, imageRegistry, manifestFilename, releaseVersionPattern, releaseTagPattern,
     digestPattern, normalizeLineEndings, expirationProtocol, timestampMillis

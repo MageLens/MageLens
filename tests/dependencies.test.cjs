@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {execFileSync, spawnSync} = require('node:child_process');
-const {syncDependencies} = require(projectFile('bin/sync-dependencies.cjs'));
+const {syncDependencies, syncContributorDependencies} = require(projectFile('bin/sync-dependencies.cjs'));
 const {verifyInstalledDependencies} = require('./verify-e2e.cjs');
 const root = projectFile();
 const yaml = fs.readFileSync(path.join(root, 'dependencies.yaml'), 'utf8');
@@ -182,9 +182,13 @@ for (const runner of ['cypress', 'playwright']) {
         };
         const contributor = createContext('contributor');
         const runtime = createContext('runtime');
-        syncDependencies(runtime, {...pins, CORE_SHA512: configured('CORE_SHA512'), MAGELENS_RUNNER: runner}, (_command, _args, {cwd}) => {
+        const env = {...pins, CORE_SHA512: configured('CORE_SHA512'), MAGELENS_RUNNER: runner};
+        const resolve = (_command, _args, {cwd}) => {
             writeLock(cwd, JSON.parse(fs.readFileSync(path.join(cwd, 'package.json'))));
-        });
+        };
+        syncDependencies(runtime, env, resolve);
+        syncContributorDependencies(contributor, {...env, TEMPLATE_COVERAGE_VERSION: '0.0.1'}, resolve);
+        assert.equal(syncContributorDependencies(contributor, env, resolve), true);
         checkContributorDependencies(contributor, runtime, runner);
         assert.throws(() => checkDependencyContext(runtime, runner === 'cypress' ? 'playwright' : 'cypress'));
         const manifestFile = path.join(runtime, 'package.json');

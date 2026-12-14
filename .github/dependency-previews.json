@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "templateCoverage": {
+    "repository": "MageLens/MagentoTemplateCoverage",
+    "pullRequest": 12,
+    "sha": "e2743f2287f0fc73c981c7156a2c3e2ba645e912",
+    "version": "2.1.6"
+  }
+}
