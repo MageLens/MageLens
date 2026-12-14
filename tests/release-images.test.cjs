@@ -10,7 +10,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {execFileSync, spawnSync} = require('node:child_process');
 const {createHash} = require('node:crypto');
-const {packages: kinds, kinds: variants, imageRegistry, packageFor, inputs, platforms, resolve, repository, repositoryUrl, manifestFilename, expirationProtocol} = require(projectFile('bin/image-inputs.cjs'));
+const {packages: kinds, kinds: variants, imageRegistry, packageFor, inputs, platforms, resolve, repository, repositoryUrl, manifestFilename, expirationProtocol, templatePackage} = require(projectFile('bin/image-inputs.cjs'));
 const {manifest} = require('./release/images.cjs');
 const {promote, publicationStatus} = require('./release/promotion.cjs');
 const {obsoleteVersions, prune, RETIREMENT_GRACE_PERIOD_MS} = require('./release/prune-images.cjs');
@@ -409,7 +409,9 @@ test('real expiration retires an ordinary active manifest, selects source builds
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-expiration-'));
     t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
     for (const file of ['dependencies.yaml', '.dockerignore', 'bin', 'docker']) fs.cpSync(path.join(root, file), path.join(directory, file), {recursive: true});
-    fs.writeFileSync(path.join(directory, 'package.json'), JSON.stringify({version: '2.0.1'}));
+    const archive = templatePackage(root);
+    if (archive) fs.cpSync(path.join(root, archive), path.join(directory, archive));
+    fs.writeFileSync(path.join(directory, 'package.json'), JSON.stringify({...require(path.join(root, 'package.json')), version: '2.0.1'}));
     const request = async url => {
         assert.equal(url, `${repositoryUrl}/releases/download/v2.0.1/${manifestFilename}`);
         const release = api.release('v2.0.1');
