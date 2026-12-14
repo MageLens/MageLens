@@ -198,7 +198,7 @@ else if (!['info', 'network', 'image', 'ps', 'rm', 'tag', 'build'].includes(comm
 }
 
 test('Warden can retry after host process lookup fails and enter coverage discovery through ps', t => {
-    const {project, runtime, session, lease, command, env, startup, calls} = recoveryFixture(t);
+    const {workspace, project, runtime, session, lease, command, env, startup, calls} = recoveryFixture(t);
     fs.rmdirSync(session);
     fs.rmdirSync(lease);
     fs.mkdirSync(path.join(project, 'app/etc'), {recursive: true});
@@ -219,6 +219,7 @@ test('Warden can retry after host process lookup fails and enter coverage discov
     assert.ok(calls().some(call => call.includes('docker/warden/overlay.cjs')));
     assert.ok(calls().some(call => call.includes('inputs') && call.includes('runner-playwright')));
     assert.ok(!calls().some(call => call.includes('runner-cypress')));
+    assert.ok(fs.statSync(path.join(workspace, 'cypress/screenshots')).isDirectory(), 'Mount source for the shared runner overlay');
     for (const entry of [session, lease, path.join(runtime, 'workflow.lock')]) assert.equal(fs.existsSync(entry), false);
 });
 

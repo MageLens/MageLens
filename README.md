@@ -134,7 +134,7 @@ Warden and DDEV run Playwright against an already installed local Magento or Mag
 
 Use a bind-mounted development store with a working HTTPS storefront. Set Magento to developer mode and disable the `full_page` and `block_html` caches, static file signing, and asset merging, minification, and bundling. Add your Playwright specs to `playwright/e2e/` in MageLens or `Test/Playwright/` in a store module. Import the [MageLens Playwright fixture](compose/docs/coverage.md#use-your-project) so the browser run collects coverage. With DDEV and Cypress, add your specs to `cypress/e2e/` in MageLens or `Test/Cypress/` in a store module.
 
-Both adapters temporarily restart the store’s services for coverage and restore them when the run finishes. Neither adapter exposes the live viewer. Open `coverage/index.html` in the MageLens directory. If a run is interrupted and restoration is incomplete, repeat the same adapter command with `--restore` after it stops.
+Both adapters temporarily restart the store’s services for coverage and restore them when the run finishes. Neither adapter exposes the live viewer. Open `coverage/index.html` in the MageLens directory. If a run is interrupted and restoration is incomplete, run the adapter command with only the store path and `--restore` after it stops.
 
 ### Warden
 

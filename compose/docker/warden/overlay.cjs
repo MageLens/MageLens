@@ -29,7 +29,7 @@ function overlay({workspace, source, runner, php, nginx, url, address, uid, gid,
                 mount(source, '/workspace/src'), mount(source, '/source'),
                 mount(at('.runtime'), '/workspace/.runtime', false), mount(at('coverage'), '/workspace/coverage', false),
                 mount(at('.nyc_output'), '/workspace/.nyc_output', false),
-                ...(browser === 'cypress' ? [mount(at('cypress/screenshots'), '/workspace/cypress/screenshots', false)] : [])
+                mount(at('cypress/screenshots'), '/workspace/cypress/screenshots', false)
             ]}
     }};
 }

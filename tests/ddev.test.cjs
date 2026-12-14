@@ -57,11 +57,13 @@ test('the DDEV runner service runs the selected browser runner, Playwright by de
     const {volumes} = overlay({...options, browser: 'cypress'}, []).services.runner;
     assert.deepEqual(volumes.find(volume => volume.target === '/workspace/cypress.config.cjs'), {type: 'bind',
         source: '/work/magelens/cypress.config.cjs', target: '/workspace/cypress.config.cjs', read_only: true, bind: {create_host_path: false}});
-    // Cypress writes failure screenshots and HTML snapshots under the read-only cypress/ mount.
-    const screenshots = volume => volume.target === '/workspace/cypress/screenshots';
-    assert.deepEqual(volumes.find(screenshots), {type: 'bind', source: '/work/magelens/cypress/screenshots',
-        target: '/workspace/cypress/screenshots', read_only: false, bind: {create_host_path: false}});
-    assert.equal(overlay(options, []).services.runner.volumes.find(screenshots), undefined);
+    // Cypress writes failure screenshots under the read-only cypress/ mount. Every runner can write there, so
+    // preparation can clear screenshots a previous Cypress run left in the same checkout.
+    for (const runner of [overlay(options, []).services.runner, overlay({...options, browser: 'cypress'}, []).services.runner]) {
+        assert.deepEqual(runner.volumes.find(volume => volume.target === '/workspace/cypress/screenshots'), {type: 'bind',
+            source: '/work/magelens/cypress/screenshots', target: '/workspace/cypress/screenshots', read_only: false,
+            bind: {create_host_path: false}});
+    }
 });
 
 test('ddev-coverage rejects a relative project path and unknown options before touching the project', () => {
@@ -238,7 +240,7 @@ test('DDEV runs the Cypress suite with --cypress and Playwright without it', t =
         assert.match(calls(), new RegExp(`^docker 8\\.4 runner ${browser}$`, 'm'));
         assert.match(calls(), new RegExp(`^docker 8\\.4 prepared ${browser}$`, 'm'));
         assert.match(calls(), new RegExp(`bin/project\\.cjs' '${browser}'`));
-        assert.equal(fs.existsSync(path.join(workspace, 'cypress/screenshots')), browser === 'cypress', args.join(' '));
+        assert.ok(fs.statSync(path.join(workspace, 'cypress/screenshots')).isDirectory(), args.join(' '));
         fs.rmSync(path.join(workspace, 'cypress'), {recursive: true, force: true});
     }
 });
@@ -248,6 +250,17 @@ test('run-coverage rejects an unknown adapter browser runner before discovery', 
         env: {...process.env, MAGELENS_STORE_ADAPTER: 'ddev', MAGELENS_STORE_RUNNER: 'webdriver', MAGELENS_DDEV_PROJECT: '/nonexistent'}});
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, /Unknown browser runner: webdriver/);
+});
+
+test('DDEV refuses a symlinked Cypress screenshots directory before changing the project', t => {
+    const {workspace, project, session, lease, overlay, run, calls} = launcherFixture(t);
+    fs.mkdirSync(path.join(workspace, 'cypress'));
+    fs.symlinkSync(project, path.join(workspace, 'cypress/screenshots'));
+    const result = run(['--cypress']);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /cypress\/screenshots must not be a symlink/);
+    assert.doesNotMatch(calls(), /^(start|restart)\b/m);
+    for (const entry of [session, lease, overlay]) assert.equal(fs.existsSync(entry), false, entry);
 });
 
 test('DDEV refuses a busy workspace and Mutagen stores before changing the project', t => {

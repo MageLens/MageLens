@@ -6,7 +6,7 @@
 source "$(dirname "$0")/common"
 source "$ROOT/bin/coverage-cleanup"
 source "$ROOT/bin/host-process"
-usage='Usage: bin/ddev-coverage /absolute/ddev/project [--cypress] [--include-machine-report] | --restore'
+usage='Usage: bin/ddev-coverage /absolute/ddev/project ([--cypress] [--include-machine-report] | --restore)'
 [[ ${1:-} != --help ]] || { echo "$usage"; exit 0; }
 [[ $# -ge 1 && $1 == /* ]] || fail "$usage"
 export MAGELENS_STORE_RUNNER=playwright
@@ -272,8 +272,8 @@ for directory in "${asset_roots[@]}"; do
     [[ -d "$source_dir/$directory" ]] || printf '%s\n' "$directory" >> "$session/created-directories"
 done
 [[ ! -L .nyc_output ]] || fail 'The DDEV JavaScript coverage directory .nyc_output must not be a symlink.'
-mkdir -p .runtime/pcov coverage .nyc_output
-[[ $MAGELENS_STORE_RUNNER != cypress ]] || mkdir -p cypress/screenshots
+[[ ! -L cypress/screenshots ]] || fail 'The Cypress screenshots directory cypress/screenshots must not be a symlink.'
+mkdir -p .runtime/pcov coverage .nyc_output cypress/screenshots
 for directory in "${asset_roots[@]}"; do mkdir -p "$session/assets/$directory"; done
 # Magento keeps its static deployment version and web server controls beside
 # generated assets. Preserve those inputs while regenerating the assets locally.
