@@ -58,7 +58,8 @@ test('the DDEV runner service runs the selected browser runner, Playwright by de
 
 test('ddev-coverage rejects a relative project path and unknown options before touching the project', () => {
     const command = path.resolve(__dirname, '../compose/bin/ddev-coverage');
-    for (const args of [[], ['shop'], ['/shop', '--start'], ['/shop', '--restore', 'extra']]) {
+    for (const args of [[], ['shop'], ['/shop', '--start'], ['/shop', '--restore', 'extra'], ['/shop', '--cypress', '--restore'],
+        ['/shop', '--restore', '--cypress'], ['/shop', '--cypress', '--cypress'], ['/shop', '--cypress', '--include-machine-report', 'extra']]) {
         const result = spawnSync(command, args, {encoding: 'utf8', env: {...process.env, PATH: '/usr/bin:/bin'}});
         assert.equal(result.status, 1, args.join(' '));
         assert.match(result.stderr, /Usage: bin\/ddev-coverage/);
@@ -125,8 +126,8 @@ case "$1 $2" in
         if [[ $3 == -i ]]; then shift 6; exec "$NODE_BIN" "$@"; fi
         case "$*" in
             *'bin/image-inputs.cjs inputs'*) echo fingerprint ;;
-            *'MAGELENS_IMAGE_PLATFORM'*) echo 'ghcr.io/magelens/runner-playwright@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' ;;
-            *'docker/ddev/overlay.cjs '*" ghcr.io/magelens/runner-playwright@"*) echo '{}' ;;
+            *'MAGELENS_IMAGE_PLATFORM'*) echo "ghcr.io/magelens/runner-\${@: -1}@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ;;
+            *'docker/ddev/overlay.cjs '*" ghcr.io/magelens/runner-"*@*) echo "docker \${*: -3}" >> "$TRACE"; echo '{}' ;;
             *) exit 2 ;;
         esac ;;
     'ps -aq') ;;
@@ -217,6 +218,27 @@ fi
     return {workspace, project, runtime, session, workflow, lease, overlay, projectOverride, overrideContents, original, env, run,
         calls: () => fs.readFileSync(trace, 'utf8')};
 }
+
+test('DDEV runs the Cypress suite with --cypress and Playwright without it', t => {
+    const {run, calls} = launcherFixture(t);
+    for (const [args, browser] of [[[], 'playwright'], [['--cypress'], 'cypress'],
+        [['--include-machine-report', '--cypress'], 'cypress'], [['--cypress', '--include-machine-report'], 'cypress']]) {
+        const result = run(args);
+        assert.equal(result.status, 1, result.stderr);
+        assert.match(result.stderr, /entered coverage discovery/, args.join(' '));
+        // The overlay receives the runner image and runner for both stages; discovery runs the same runner.
+        assert.match(calls(), new RegExp(`^docker 8\\.4 runner ${browser}$`, 'm'));
+        assert.match(calls(), new RegExp(`^docker 8\\.4 prepared ${browser}$`, 'm'));
+        assert.match(calls(), new RegExp(`bin/project\\.cjs' '${browser}'`));
+    }
+});
+
+test('run-coverage rejects an unknown adapter browser runner before discovery', () => {
+    const result = spawnSync(path.resolve(__dirname, '../compose/bin/run-coverage'), [], {encoding: 'utf8',
+        env: {...process.env, MAGELENS_STORE_ADAPTER: 'ddev', MAGELENS_STORE_RUNNER: 'webdriver', MAGELENS_DDEV_PROJECT: '/nonexistent'}});
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /Unknown browser runner: webdriver/);
+});
 
 test('DDEV refuses a busy workspace and Mutagen stores before changing the project', t => {
     const {session, workflow, lease, overlay, run, calls} = launcherFixture(t);

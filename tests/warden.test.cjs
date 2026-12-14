@@ -204,8 +204,9 @@ test('Warden can retry after host process lookup fails and enter coverage discov
     fs.mkdirSync(path.join(project, 'app/etc'), {recursive: true});
     fs.writeFileSync(path.join(project, 'app/etc/env.php'), '<?php return [];\n');
     fs.appendFileSync(startup, 'OSTYPE=darwin\nif [[ $WARDEN_TEST_PS_FAIL == 1 ]]; then ps() { return 1; }; fi\n');
+    // A runner selection left in the environment does not change Warden, which runs Playwright.
     const launch = psFail => spawnSync(command, [project], {encoding: 'utf8', timeout: 10000, env: {...env,
-        WARDEN_TEST_ATTACH: '1', WARDEN_TEST_PS_FAIL: psFail, HTTP_RESPONSES: '["200"]'}});
+        WARDEN_TEST_ATTACH: '1', WARDEN_TEST_PS_FAIL: psFail, HTTP_RESPONSES: '["200"]', MAGELENS_STORE_RUNNER: 'cypress'}});
     const failed = launch('1');
     assert.equal(failed.status, 1, failed.stderr);
     assert.match(failed.stderr, /Could not identify the Warden coverage launcher process/);
@@ -216,6 +217,8 @@ test('Warden can retry after host process lookup fails and enter coverage discov
     assert.match(result.stderr, /entered Warden coverage discovery/);
     assert.doesNotMatch(result.stderr, /Restore incomplete/);
     assert.ok(calls().some(call => call.includes('docker/warden/overlay.cjs')));
+    assert.ok(calls().some(call => call.includes('inputs') && call.includes('runner-playwright')));
+    assert.ok(!calls().some(call => call.includes('runner-cypress')));
     for (const entry of [session, lease, path.join(runtime, 'workflow.lock')]) assert.equal(fs.existsSync(entry), false);
 });
 

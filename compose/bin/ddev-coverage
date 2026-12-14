@@ -6,10 +6,20 @@
 source "$(dirname "$0")/common"
 source "$ROOT/bin/coverage-cleanup"
 source "$ROOT/bin/host-process"
-usage='Usage: bin/ddev-coverage /absolute/ddev/project [--include-machine-report | --restore]'
+usage='Usage: bin/ddev-coverage /absolute/ddev/project [--cypress] [--include-machine-report] | --restore'
 [[ ${1:-} != --help ]] || { echo "$usage"; exit 0; }
-[[ $# -ge 1 && $# -le 2 && $1 == /* ]] || fail "$usage"
-case ${2:-} in ''|--include-machine-report|--restore) ;; *) fail "$usage" ;; esac
+[[ $# -ge 1 && $1 == /* ]] || fail "$usage"
+export MAGELENS_STORE_RUNNER=playwright
+arguments=("$1")
+for option in "${@:2}"; do
+    case $option in
+        --cypress) [[ $MAGELENS_STORE_RUNNER == playwright ]] || fail "$usage"; MAGELENS_STORE_RUNNER=cypress ;;
+        --include-machine-report|--restore) (( ${#arguments[@]} == 1 )) || fail "$usage"; arguments+=("$option") ;;
+        *) fail "$usage" ;;
+    esac
+done
+[[ ${arguments[1]:-} != --restore || $MAGELENS_STORE_RUNNER == playwright ]] || fail "$usage"
+set -- "${arguments[@]}"
 export MAGELENS_DDEV_PROJECT
 MAGELENS_DDEV_PROJECT=$(cd -P -- "$1" && pwd)
 shift
@@ -273,7 +283,7 @@ for control in deployed_version.txt .htaccess; do
 done
 source "$ROOT/docker/warden/runner-image"
 write_overlay() {
-    runner_node docker/ddev/overlay.cjs "$ROOT" "$source_dir" "$runner_image" "$url" "$LOCAL_UID" "$LOCAL_GID" "$name" "$php_version" "$1" \
+    runner_node docker/ddev/overlay.cjs "$ROOT" "$source_dir" "$runner_image" "$url" "$LOCAL_UID" "$LOCAL_GID" "$name" "$php_version" "$1" "$MAGELENS_STORE_RUNNER" \
         > "$session/next.json"
     mv "$session/next.json" "$MAGELENS_DDEV_PROJECT/.ddev/docker-compose.magelens.yaml"
 }
