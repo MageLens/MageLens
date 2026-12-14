@@ -5,7 +5,7 @@
 const {projectFile} = require('./project-path.cjs');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
-const [theme, runner, platform, phpSeries, phpVersion] = process.argv.slice(2);
+const [theme, runner, platform, phpSeries, phpVersion, installMode] = process.argv.slice(2);
 assert.ok(['luma', 'hyva'].includes(theme));
 assert.ok(['cypress', 'playwright'].includes(runner));
 assert.ok(['magento', 'mageos'].includes(platform));
@@ -36,7 +36,8 @@ if (runner === 'playwright') {
     assert.equal(config.use.headless, false);
     assert.equal(config.use.channel, 'chrome');
 }
-assert.equal(fs.readFileSync('.runtime/install-profile', 'utf8').trim(), `${theme} ${runner} ${platform} ${phpSeries}`);
+assert.ok(['fast', 'debug'].includes(installMode));
+assert.equal(fs.readFileSync('.runtime/install-profile', 'utf8').trim(), `${theme} ${runner} ${platform} ${phpSeries} ${installMode}`);
 const composer = JSON.parse(fs.readFileSync('src/composer.lock'));
 const vendor = platform === 'mageos' ? 'mage-os' : 'magento';
 const otherVendor = platform === 'mageos' ? 'magento' : 'mage-os';

@@ -6,7 +6,12 @@ License: see LICENSE in the repository root.
 
 # Release notes
 
-## 1.11.1 - Unreleased
+## Unreleased
+
+- Install in Fast mode by default with Magento in production mode and the Cypress Runner UI hidden. Use `./install.sh --debug` for development. Reinstalling without `--debug` switches existing installations to Fast mode. `./bin/run-coverage` checks the Magento mode against the saved selection and records both in `coverage/run.json`. ([#138](https://github.com/MageLens/MageLens/issues/138))
+- Record REST handler entry when production mode resolves a service to its generated interceptor. Previously these calls were reported as displaced.
+
+## 1.11.1 - 2026-12-14
 
 - Run `./install.sh --demo` to install SampleTests v2.1.0, run the tests and generate coverage in one command. Each test prepares its own data. Use `./bin/run-coverage` for subsequent runs. ([#175](https://github.com/MageLens/MageLens/pull/175))
 - Restore Playwright coverage in DDEV and Warden. Hide the viewer link when no viewer is configured and avoid a spurious command failure during normal DDEV runs. ([#182](https://github.com/MageLens/MageLens/pull/182))

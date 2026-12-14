@@ -8,7 +8,7 @@ License: see LICENSE in the repository root.
 
 Run `./bin/run-coverage` from the installed project root, then open the report URL printed on success, or `coverage/index.html` locally. The command runs the full suite for the runner selected during installation and generates PHP, JavaScript, HTML/PHTML template and [XML configuration](#xml-configuration-coverage) reports. Cypress and Playwright both run in Docker, with a browser visible through the live viewer. See the [quick start](../README.md#quick-start) for installation.
 
-The local report uses the configured default storefront URL, including its protocol, port and base path where routing supports it. Each new run removes the previous report link until collection, report validation and cleanup succeed. Existing installations must rerun installation with their saved platform, theme and runner flags to enable the report mount and web-server configuration.
+The local report uses the configured default storefront URL, including its protocol, port and base path where routing supports it. Each new run removes the previous report link until collection, report validation and cleanup succeed. Existing installations must rerun installation with their saved platform, theme, runner and mode flags to enable the report mount and web-server configuration.
 
 ## Coverage report views
 
@@ -32,6 +32,8 @@ PHP executable lines, including PHP in `.phtml`, appear in the PHP report. Whole
 Coverage runs use disposable source copies and verify that your originals remain unchanged. Symlinked source files and directories are unsupported.
 
 ## Run lifecycle
+
+Before preparation, `./bin/run-coverage` checks Magento’s application mode against the saved installation profile. Profiles without a mode default to Debug. For Fast mode, run `./bin/deploy-production`. For Debug mode, reinstall with your usual flags and `--debug`. The run records both modes in `coverage/run.json`. Existing Warden and DDEV stores require Magento developer mode and have no MageLens installation mode.
 
 Each run replaces previous reports and starts fresh execution counters. Unchanged browser instrumentation is reused; source edits update the disposable runtime copies. Run installation and coverage commands one at a time.
 
@@ -62,7 +64,7 @@ Optional flags can be combined:
 | `--include-machine-report` | Also write the [coverage database](#coverage-database) for CI, scripts and AI-assisted analysis |
 | `--measure` | Also record [run measurements](#run-measurements) in that database; requires `--include-machine-report` |
 
-Installation merges [docker/php/env.php.sample](../docker/php/env.php.sample) into `src/app/etc/env.php`, preserving credentials, theme selections and unrelated settings. The fragment enables developer mode, disables full-page/block output caching and HTML/PHTML, JavaScript and CSS minification, and sets local URLs and Admin defaults. These settings also apply at website and store scope. HTML assets pass through unchanged; PHTML executes directly. CSS/LESS compilation remains available for themes. Edit the fragment and rerun installation to change these defaults.
+Installation merges [docker/php/env.php.sample](../docker/php/env.php.sample) into `src/app/etc/env.php`, preserving credentials, theme selections and unrelated settings. The fragment enables developer mode for setup, disables full-page/block output caching and HTML/PHTML, JavaScript and CSS minification, and sets local URLs and Admin defaults. Fast mode switches Magento to production at the end of installation. These settings also apply at website and store scope. HTML assets pass through unchanged; PHTML executes directly. CSS/LESS compilation remains available for themes. Edit the fragment and rerun installation to change these defaults.
 
 The combined report and badges are published after the coverage records and source checks succeed, also when tests fail. A failed browser test does not stop the CLI suite. The report shows the outcome of each suite apart from the coverage metrics and lists the failed tests; `coverage/summary.json` contains the same outcomes under `tests`. The runner badge counts passed tests out of executed tests and shows `Failed` when a test failed. Skipped and pending tests are not counted. After publishing, `./bin/run-coverage` exits with an error that names the failed suites. A suite that fails without a failed test, for example after a spec error, publishes nothing. An interrupted run publishes nothing and stops the suite that was running in the runner container. A run does not start while a process of an earlier suite still runs there; it names those processes, which `./bin/runner bash bin/runner-suite stop` ends. The README is unchanged unless you pass `--update-readme`. With that flag, its badge section is marked pending during preparation and updated after the reports are validated, including after failed tests. A run whose reports cannot be validated leaves the pending message.
 
@@ -72,7 +74,7 @@ If a process is forcibly terminated, check for active installation or coverage p
 
 Add standalone CLI specs named `*.test.cjs` under `cli/e2e/` or a module's `Test/Cli/` directory, including Composer modules listed in `vendorRoots`. These specs run after the Cypress or Playwright browser suite when you use `./bin/run-coverage`.
 
-Standalone CLI specs can import `test`, `magento` and `magerun` from `cli/support.cjs`. Both command helpers take an array of arguments and return `{code, stdout, stderr}`. Commands run in the Magento PHP container using the installed application's configuration. `magerun()` and `./bin/n98-magerun2` share a pinned, checksum-verified PHAR that downloads on first use. For a run without outbound access, prepare the PHAR with `./bin/n98-magerun2 --skip-core-commands --version` while online, then run `MAGELENS_MAGERUN_OFFLINE=1 ./bin/run-coverage` to require the verified cache. For an existing installation with an older wrapper, rerun `./install.sh` with your saved platform, theme and runner flags.
+Standalone CLI specs can import `test`, `magento` and `magerun` from `cli/support.cjs`. Both command helpers take an array of arguments and return `{code, stdout, stderr}`. Commands run in the Magento PHP container using the installed application's configuration. `magerun()` and `./bin/n98-magerun2` share a pinned, checksum-verified PHAR that downloads on first use. For a run without outbound access, prepare the PHAR with `./bin/n98-magerun2 --skip-core-commands --version` while online, then run `MAGELENS_MAGERUN_OFFLINE=1 ./bin/run-coverage` to require the verified cache. For an existing installation with an older wrapper, rerun `./install.sh` with your saved platform, theme, runner and mode flags.
 
 Use `sys:cron:run <job_code>` to execute one configured handler immediately. Use Magento's native `cron:run --group=<group>` to test scheduler behavior, such as processing a pending schedule when it becomes due. This example uses the compatibility module from the isolated acceptance suite.
 
@@ -192,7 +194,7 @@ The call captures the page's HTML and returns no result. Captures are validated 
 
 [html-validate](https://html-validate.org/) checks the source with its `html-validate:standard` rules, which cover markup validity without style or accessibility conventions. The version is set by `HTML_VALIDATE_VERSION` in `dependencies.yaml`. The report contains no page source: findings show the rule, message, selector and position only, and Admin secret keys, form keys and session tokens are removed from recorded URLs.
 
-After a successful run, the combined report lists HTML validation in a separate **Reports** section and links to `coverage/html-validation/index.html`. That report shows every audit with its page, test and spec, and each finding's severity, rule, message, response line and column, or states that no issues were found. `coverage/html-validation/results.json` contains the same data. The captured responses stay in the private `coverage/raw/html-validation/` directory and are not published with the report. Existing installations must rerun installation with their saved platform, theme and runner flags to install the validator.
+After a successful run, the combined report lists HTML validation in a separate **Reports** section and links to `coverage/html-validation/index.html`. That report shows every audit with its page, test and spec, and each finding's severity, rule, message, response line and column, or states that no issues were found. `coverage/html-validation/results.json` contains the same data. The captured responses stay in the private `coverage/raw/html-validation/` directory and are not published with the report. Existing installations must rerun installation with their saved platform, theme, runner and mode flags to install the validator.
 
 ## Test attempts
 
@@ -200,7 +202,7 @@ Each attempt of a test, including every retry, gets a random 32-character attemp
 
 Browser tests send the ID in the `application_coverage_attempt` cookie next to `application_coverage`; custom HTTP clients can send the `X-Application-Coverage-Attempt` header instead. Each browser context carries its own cookie, so tests running at the same time in parallel Playwright workers keep their own requests. CLI tests pass it to their commands. Each PHP request or command record stores the ID as `attempt`, with its start time as `startedAt`. Requests without an ID, such as shared setup in another browser context or a Cypress `after()` hook (the attempt cookie is cleared when each test finishes), are stored with `attempt: null` and stay unattributed. CLI commands keep the attempt of the test whose code requested them, also from `.then()` continuations that run after the test returned. Test files are named relative to the project root in every runner, whatever the Playwright `testDir` is. The JavaScript counters of each attempt's pages are also written, with only the statements, functions and branches that ran, to `coverage/raw/javascript-attempts/<attempt ID>.json`, keyed by Istanbul file path and not filtered by the report exclusions. Aggregate coverage is unchanged: it does not read attempt IDs or these counters. The two fields also appear in the request and command lists of the private `coverage/php/coverage-summary.json`.
 
-The PHP collector is part of the PHP image: an existing installation writes these two fields only after rerunning installation with its saved platform, theme and runner flags. These records are private run data under `coverage/raw/` and are not published with the reports.
+The PHP collector is part of the PHP image: an existing installation writes these two fields only after rerunning installation with its saved platform, theme, runner and mode flags. These records are private run data under `coverage/raw/` and are not published with the reports.
 
 ## Per-test attribution
 
@@ -229,7 +231,7 @@ For a Cypress installation, follow the [source setup instructions](../README.md#
 
 For Playwright, install with `./install.sh --playwright` (add `--hyva` for Hyvä and `--mageos` for Mage-OS), then add specs in `playwright/e2e/**/*.spec.{js,ts}` or a module’s `Test/Playwright/` directory. Import `test` and `expect` from the project’s `playwright/support.cjs` so all collectors run. `./bin/run-coverage` reads the saved platform and runner selection.
 
-Rerun `./install.sh` with the same platform, theme and runner flags after adding modules or themes, changing setup code, or updating dependencies. Selecting another installed theme updates the next run's scope automatically. Coverage commands and report locations are the same on Magento Open Source and Mage-OS.
+Rerun `./install.sh` with the same platform, theme, runner and mode flags after adding modules or themes, changing setup code, or updating dependencies. Selecting another installed theme updates the next run's scope automatically. Coverage commands and report locations are the same on Magento Open Source and Mage-OS.
 
 ### Prepare browser fixtures
 
@@ -267,7 +269,7 @@ Keep the full `coverage/` directory private. It contains local debugging artifac
 
 ## XML configuration coverage
 
-Open `coverage/xml/index.html` and follow the original source directories down to a file. For an example, [open a report from the live demo](https://magelens.github.io/MageLens/). Existing installations must rerun `./install.sh` with their saved platform, theme and runner flags to install the OpenTelemetry PHP extension used for runtime observations.
+Open `coverage/xml/index.html` and follow the original source directories down to a file. For an example, [open a report from the live demo](https://magelens.github.io/MageLens/). Existing installations must rerun `./install.sh` with their saved platform, theme, runner and mode flags to install the OpenTelemetry PHP extension used for runtime observations.
 
 Line totals include every measured XML file, including layouts and DI. A line counts as covered when at least one declaration on it was observed. Amber highlights lines with both covered and missed declarations. Unmeasured lines are outside the percentage, and N/A means there are no measured lines. Open **Declaration details** below a file's source to inspect its outcomes. The XML index links to detailed coverage data and counts by declaration type where available.
 
@@ -301,7 +303,7 @@ The schema inventory links each declaration and runtime boundary to the native c
 
 ### Dependency injection
 
-The XML report measures `di.xml` usage during developer and production HTTP requests and CLI tests in supported Magento areas. Run `./bin/deploy-production` to switch the local application to production, run Magento’s compiler and static deployment, and record the DI source and generated metadata fingerprints. Then run `./bin/run-coverage`. Redeploy when the DI sources or compiled metadata change. Use `--refresh-assets` to rebuild production static files from current instrumented sources without recompiling DI.
+The XML report measures `di.xml` usage during developer and production HTTP requests and CLI tests in supported Magento areas. Fast installation and `./bin/deploy-production` both compile code, deploy static files and record the DI source and generated metadata fingerprints. Redeploy with `./bin/deploy-production` when DI sources or compiled metadata change, then run `./bin/run-coverage`. Use `--refresh-assets` to rebuild production static files from current instrumented sources without recompiling DI.
 
 **Plugin execution** counts registered before, around or after callbacks that Magento reaches. Around callbacks earn credit when they short-circuit, as do enclosing after callbacks that run. The source view links inherited registrations to their unique sources and shows the effective subject, intercepted method, phase, and registration outcomes by area.
 

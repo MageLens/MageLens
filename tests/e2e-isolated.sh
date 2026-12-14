@@ -14,15 +14,26 @@ runner=${MAGELENS_E2E_RUNNER:-cypress}
 platform=${MAGELENS_E2E_PLATFORM:-magento}
 mode=${MAGELENS_E2E_MODE:-developer}
 focus=${MAGELENS_E2E_FOCUS:-}
+if [[ "$focus" == default-coverage ]]; then mode=${MAGELENS_E2E_MODE:-production}; fi
 [[ "$theme" == luma || "$theme" == hyva ]] || fail 'MAGELENS_E2E_THEME must be luma or hyva (Hyva CSP).'
 [[ "$runner" == cypress || "$runner" == playwright ]] || fail 'MAGELENS_E2E_RUNNER must be cypress or playwright.'
 [[ "$platform" == magento || "$platform" == mageos ]] || fail 'MAGELENS_E2E_PLATFORM must be magento or mageos.'
 [[ "$mode" == developer || "$mode" == production ]] || fail 'MAGELENS_E2E_MODE must be developer or production.'
-if [[ -n "$focus" && ( "$focus" != default-coverage || "$platform/$theme/$runner/$mode" != magento/luma/cypress/developer ) ]]; then
+if [[ -n "$focus" && ( "$focus" != default-coverage || "$platform/$theme/$runner" != magento/luma/cypress ) ]]; then
     fail 'The default-coverage focus requires the default Magento Open Source, Luma and Cypress installation.'
 fi
 select_php "${MAGELENS_E2E_PHP:-8.5}"
+# The default-coverage check exercises the installer directly. The full harness needs
+# developer mode for its fixtures and proofs before deploying the Fast cases.
 install_options=()
+install_mode=fast
+if [[ "$focus" != default-coverage || "$mode" == developer ]]; then
+    install_options+=(--debug)
+    install_mode=debug
+fi
+# Cypress regressions use the Runner UI setting of the mode under test.
+cypress_ui=true
+[[ "$mode" != production ]] || cypress_ui=false
 [[ -z "${MAGELENS_E2E_PHP:-}" ]] || install_options+=(--php "$MAGELENS_E2E_PHP")
 [[ "${MAGELENS_BUILD_FROM_SOURCE:-0}" != 1 ]] || install_options+=(--build-from-source)
 [[ "$platform" != mageos ]] || install_options+=(--mageos)
@@ -194,9 +205,9 @@ fi
     database=$(./bin/application-compose ps -q db)
     [[ "$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$database")" == "$project" ]]
     actual_php=$(./bin/application-compose exec -T phpfpm php -r 'echo PHP_VERSION;')
-    ./bin/runner node tests/verify-installation.cjs "$theme" "$runner" "$platform" "$MAGELENS_PHP_SERIES" "$actual_php"
+    ./bin/runner node tests/verify-installation.cjs "$theme" "$runner" "$platform" "$MAGELENS_PHP_SERIES" "$actual_php" "$install_mode"
     ./bin/runner env MAGELENS_REPORT_CHROME=chrome node --test tests/combined-report.test.cjs
-    ./bin/runner node tests/failure-snapshot-regressions.cjs "$runner"
+    ./bin/runner env MAGELENS_CYPRESS_RUNNER_UI="$cypress_ui" node tests/failure-snapshot-regressions.cjs "$runner"
     if [[ "$focus" == default-coverage ]]; then
         ./bin/n98-magerun2 --skip-core-commands --version | grep -F "$MAGERUN_VERSION"
         mkdir -p coverage
@@ -298,8 +309,8 @@ fi
         esac
     done
     if [[ "$runner" == cypress ]]; then
-        ./bin/runner node tests/cypress-runtime.cjs
-        ./bin/runner node tests/cypress-regressions.cjs
+        ./bin/runner env MAGELENS_CYPRESS_RUNNER_UI="$cypress_ui" node tests/cypress-runtime.cjs
+        ./bin/runner env MAGELENS_CYPRESS_RUNNER_UI="$cypress_ui" node tests/cypress-regressions.cjs
     fi
     cp .runtime/e2e-installation.json coverage/installation.json
     mkdir -p "$artifacts/$runner"
