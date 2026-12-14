@@ -130,6 +130,8 @@ The workflow reuses `tests/e2e-isolated.sh` unchanged in its acceptance behavior
 
 Use `MAGELENS_E2E_MODE=production bash tests/e2e-isolated.sh` to run the same acceptance suite against a compiled deployment. The harness installs in Debug mode, stages its fixtures and runs its proofs, then deploys the disposable installation with `./bin/deploy-production`, which selects Fast mode, and exercises `./bin/run-coverage --refresh-assets`. CI and `npm run test:e2e:matrix` use production mode for the eight equivalence cases by default. CI also runs Mage-OS / Luma / Playwright in Debug mode.
 
+To compare raw and compressed PHP records in the same Magento mode, set `MAGELENS_RECORDS=raw` or `MAGELENS_RECORDS=compressed` for `./bin/run-coverage`. By default, Fast mode compresses records and Debug mode keeps raw records.
+
 By default, the test installs Luma with Cypress using the versions in `compose/dependencies.yaml`, runs the first-party fixture suites, and verifies PHP, JavaScript, template and XML coverage reports. It also checks that reports belong to the current run, original source files are unchanged, and test data is cleaned up. The installer uses `--container-only` to generate HTTPS inside Docker; it does not edit host DNS or certificate trust.
 
 Each invocation has its own Compose project, image tags, database, credentials, and source. Ports default to **18080**, **18443**, and **16080**. Override `MAGELENS_TEST_PORT`, `MAGELENS_TEST_HTTPS_PORT`, and `MAGELENS_TEST_VIEW_PORT` when those ports are occupied or when running tests concurrently.

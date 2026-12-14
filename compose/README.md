@@ -84,6 +84,8 @@ In this checkout, `./install.sh` defaults to **Fast mode**. Magento compiles cod
 
 For development, add `--debug` to any installation command above. **Debug mode** keeps Magento in developer mode and shows the Cypress Runner UI. Repeat `--debug` when reinstalling to keep Debug mode. Omitting it or running `./bin/deploy-production` switches the installation to Fast mode.
 
+Fast mode compresses PHP coverage records (`.pcov.gz`) to save disk space. Debug mode keeps raw `.pcov` records. Both modes keep request metadata, failure records, XML, template and browser evidence uncompressed.
+
 On Windows, run the commands from Ubuntu 24.04 under WSL2 and keep the project in the Linux filesystem. Append `--mageos --container-only` to the bootstrap command above to select the Mage-OS, Luma, and Cypress profile tested in Windows CI.
 
 On macOS with Apple Silicon (Intel Macs are not supported), run the commands with Docker (Docker Desktop or Colima with vz virtualization, e.g. `colima start --vm-type vz --cpu 4 --memory 8`). Compatible installations use the published native `linux/arm64` images, subject to the image selection and source-build conditions above. Keep the project within your user home directory so the Docker engine can mount workspace files.

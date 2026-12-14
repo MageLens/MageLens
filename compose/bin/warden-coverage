@@ -10,6 +10,7 @@ usage='Usage: bin/warden-coverage /absolute/warden/project [--include-machine-re
 [[ ${1:-} != --help ]] || { echo "$usage"; exit 0; }
 [[ $# -ge 1 && $# -le 2 && $1 == /* ]] || fail "$usage"
 case ${2:-} in ''|--include-machine-report|--restore) ;; *) fail "$usage" ;; esac
+[[ ${2:-} == --restore ]] || validate_record_storage
 export MAGELENS_WARDEN_PROJECT
 MAGELENS_WARDEN_PROJECT=$(cd -P -- "$1" && pwd)
 shift

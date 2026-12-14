@@ -76,7 +76,7 @@ function profileWorkspace(t, profile) {
     return directory;
 }
 
-function rejectWithoutChanges(t, profile, command, error) {
+function rejectWithoutChanges(t, profile, command, error, environment = {}) {
     const directory = profileWorkspace(t, profile);
     const preserved = {
         '.runtime/install-profile': profile + '\n',
@@ -94,7 +94,7 @@ function rejectWithoutChanges(t, profile, command, error) {
     fs.mkdirSync(path.join(directory, 'commands'));
     fs.writeFileSync(path.join(directory, 'commands/docker'), '#!/bin/sh\ntouch docker-invoked\nexit 99\n', {mode: 0o755});
     const result = spawnSync('bash', command, {cwd: directory, encoding: 'utf8',
-        env: {...process.env, PATH: `${directory}/commands:${process.env.PATH}`}});
+        env: {...process.env, ...environment, PATH: `${directory}/commands:${process.env.PATH}`}});
     assert.equal(result.status, 1, result.stderr);
     if (error) {
         assert.match(result.stderr, error);
@@ -109,6 +109,11 @@ function rejectWithoutChanges(t, profile, command, error) {
     assert.equal(fs.existsSync(path.join(directory, 'docker-invoked')), false);
     assert.equal(fs.existsSync(path.join(directory, '.runtime/workflow.lock')), false);
 }
+
+test('demo installation rejects invalid record storage before changing the installation', t => {
+    rejectWithoutChanges(t, 'luma cypress magento 8.5 debug', ['install.sh', '--demo'],
+        /MAGELENS_RECORDS must be raw or compressed/, {MAGELENS_RECORDS: 'zip'});
+});
 
 for (const flag of ['--nocsp', '-nocsp']) {
     for (const args of [[flag], ['--hyva', flag], [flag, '--hyva', '--playwright']]) {
