@@ -22,6 +22,7 @@ set -euo pipefail
 # A foreground Compose command can drain its inherited standard input.
 cat > /dev/null
 [[ "$(dirname "$(dirname "$MAGELENS_E2E_RESULT_FILE")")" == "$MAGELENS_TEST_TMPDIR" ]]
+[[ "$MAGELENS_E2E_MODE" == production ]]
 combination="$MAGELENS_E2E_PLATFORM/$MAGELENS_E2E_THEME/$MAGELENS_E2E_RUNNER"
 printf '%s %s\\n' "$combination" "$MAGELENS_E2E_PHP" >> calls
 [[ "$combination" != "$TEST_FAILURE" ]] || exit 1
@@ -34,7 +35,7 @@ require('node:fs').writeFileSync(process.env.MAGELENS_MATRIX_REPORT, JSON.string
         const scratch = path.join(directory, 'test scratch');
         fs.mkdirSync(scratch);
         const result = spawnSync('bash', ['tests/e2e-matrix.sh'], {cwd: directory, encoding: 'utf8',
-            env: {...process.env, TEST_FAILURE: failure, MAGELENS_MATRIX_REPORT: report, MAGELENS_TEST_TMPDIR: scratch}});
+            env: {...process.env, MAGELENS_E2E_MODE: '', TEST_FAILURE: failure, MAGELENS_MATRIX_REPORT: report, MAGELENS_TEST_TMPDIR: scratch}});
         assert.equal(result.status, failure ? 1 : 0, result.stderr);
         assert.ok(fs.existsSync(path.join(directory, 'isolation-ran')));
         const expected = ['magento', 'mageos'].flatMap(platform => ['luma', 'hyva'].flatMap(theme =>
