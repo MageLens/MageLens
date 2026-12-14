@@ -14,11 +14,11 @@ License: see LICENSE in the repository root.
 
 **[Website](https://magelens.dev/)** · [Real-world Magento E2E coverage guide](https://magelens.dev/guides/parallel-magento-e2e-coverage/)
 
-> **[View the live demo reports](https://magelens.github.io/MageLens/)** to explore covered, uncovered and unmeasured lines on Luma and Hyvä CSP with Cypress and Playwright.
+> **[View the live demo reports](https://magelens.github.io/MageLens/)** to explore covered, uncovered and unmeasured lines on Luma with Cypress and Playwright.
 
 Run the installer, run the tests, and open one report to see which parts of your application executed. PHP, Composer, Node, the selected browser runner, and reporting tools run in containers.
 
-Add `--demo` to install Magefan Blog with [two sample browser tests](https://github.com/MageLens/SampleTests) for the selected runner and storefront. Follow the [demo fixture setup instructions](docs/coverage.md#prepare-browser-fixtures) before `./bin/run-coverage`.
+To try Magefan Blog and SampleTests locally, [install the demo](#docker-compose) with `./install.sh --demo`. The command runs the tests and prints the coverage report URL. See the [MageLens demo qualification instructions](https://github.com/MageLens/MageLens/blob/HEAD/tests/README.md#qualify-a-demo-combination) to reproduce an exact combination.
 
 <!-- coverage-badges:start -->
 <!-- coverage-badges:end -->
@@ -41,27 +41,37 @@ Use the same browser-based flows for **functional testing** by mocking external 
 
 ### Docker Compose
 
-On Linux, Windows with WSL2, or macOS with Apple Silicon, run this inside the empty directory you want to use for MageLens. It downloads the latest stable release:
+On Linux, Windows with WSL2, or macOS with Apple Silicon, choose one of the following commands.
+
+For the **latest stable release**, run the bootstrap one-liner in an empty directory.
 
 ```bash
 bash -c "$(wget -qO- https://raw.githubusercontent.com/MageLens/MageLens/main/bootstrap.sh)" --
 ```
 
-To try a prerelease or install a specific stable version, replace `vX.Y.Z` with its tag from [GitHub Releases](https://github.com/MageLens/MageLens/releases) and run this in a separate empty directory.
+To **install the demo from this checkout**, run the following command from `compose/`. In a standalone installation, run it from the directory containing `install.sh`.
 
 ```bash
-MAGELENS_VERSION=vX.Y.Z bash -c "$(wget -qO- https://raw.githubusercontent.com/MageLens/MageLens/main/bootstrap.sh)" --
+./install.sh --demo
 ```
 
-Append installer options after `--`, for example `--mageos --hyva --playwright`.
+The installer adds the pinned Magefan Blog and SampleTests, runs your selected browser suite and generates `coverage/index.html`. Each test prepares its own data. Use a disposable local shop. For Mage-OS with Playwright, use `./install.sh --mageos --playwright --demo`.
 
-If you have already cloned or downloaded MageLens, run `./install.sh` from its project directory. When upgrading an existing installation, repeat its platform, theme and runner flags to install the PHP extension required for XML coverage.
+For a [release](https://github.com/MageLens/MageLens/releases) that includes SampleTests v2, use the bootstrap one-liner in an empty directory with `--demo` after the `--` separator. Bootstrap downloads the latest stable release by default. Older releases lack automatic demo coverage.
+
+```bash
+bash -c "$(wget -qO- https://raw.githubusercontent.com/MageLens/MageLens/main/bootstrap.sh)" -- --demo
+```
+
+To select a specific release or prerelease, prefix the command with `MAGELENS_VERSION=TAG`, replacing `TAG` with its published tag.
+
+When upgrading an existing installation, repeat its platform, theme and runner flags to install the PHP extension required for XML coverage.
 
 New installations use PHP 8.5 by default. Add `--php 8.4` to select PHP 8.4. Reinstalling keeps the saved PHP series. For older profiles, MageLens checks the installed container and saved build inputs, with PHP 8.4 as the fallback. Use `--php 8.5` to switch an existing installation. PHP 8.6 is planned.
 
 Installation pulls compatible, digest-pinned Cypress or Playwright and PHP/PCOV images from GHCR when the checkout matches a published release. PHP applies a small local UID/GID layer. Use `./install.sh --build-from-source` (with your platform, theme and runner flags) to build everything locally. Unpublished or modified image inputs and unsupported architectures fall back to source builds; registry or provenance failures stop installation. Linux amd64 and arm64 images are published, including native images for Apple Silicon. GHCR retains prebuilt images for at least three years (1,096 days) after a MageLens release is published. The Latest stable release, the five most recent stable releases, pinned releases, and published prereleases keep their images beyond that window. Checkouts without published images or with modified inputs build from source. Application packages, credentials and databases remain local. Custom npm dependencies are installed when the project lock differs from the bundled dependencies.
 
-The command above installs Magento Open Source with Luma and Cypress. Add `--mageos` to install Mage-OS instead. On Linux and Apple Silicon macOS, both platforms are tested with every storefront and browser runner combination:
+By default, MageLens installs Magento Open Source with Luma and Cypress. Add `--mageos` to install Mage-OS instead. On Linux and Apple Silicon macOS, both platforms are tested with every storefront and browser runner combination:
 
 | Magento Open Source | Mage-OS | Storefront | Browser runner |
 | --- | --- | --- | --- |
@@ -96,7 +106,7 @@ Legacy non-CSP Hyvä is no longer supported. `--nocsp` and saved `hyva-legacy` p
 
 See the [release notes](https://github.com/MageLens/MageLens/blob/main/CHANGELOG.md) for changes in this version.
 
-Add your own browser specs or install with `--demo`, then generate coverage reports:
+To rerun the demo, or to generate coverage after adding your own browser specs, use the following command.
 
 ```bash
 ./bin/run-coverage
@@ -126,7 +136,7 @@ Warden and DDEV run Playwright against an already installed local Magento or Mag
 
 Use a bind-mounted development store with a working HTTPS storefront. Set Magento to developer mode and disable the `full_page` and `block_html` caches, static file signing, and asset merging, minification, and bundling. Add your Playwright specs to `playwright/e2e/` in MageLens or `Test/Playwright/` in a store module. Import the [MageLens Playwright fixture](docs/coverage.md#use-your-project) so the browser run collects coverage.
 
-Both adapters temporarily restart the store’s services for coverage and restore them when the run finishes. Open `coverage/index.html` in the MageLens directory. If a run is interrupted and restoration is incomplete, repeat the same adapter command with `--restore` after it stops.
+Both adapters temporarily restart the store’s services for coverage and restore them when the run finishes. Neither adapter exposes the live viewer. Open `coverage/index.html` in the MageLens directory. If a run is interrupted and restoration is incomplete, repeat the same adapter command with `--restore` after it stops.
 
 ### Warden
 

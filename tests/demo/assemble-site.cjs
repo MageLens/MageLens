@@ -4,44 +4,43 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const assert = require('node:assert/strict');
-const {validateCoverage, validateJourneys} = require('./coverage.cjs');
+const {readReports} = require('./reports.cjs');
 
 const [directory, output, commit, attempt, matrixResult] = process.argv.slice(2);
-assert.match(commit, /^[a-f0-9]{40}$/);
-assert.match(attempt, /^[1-9][0-9]*$/);
-assert.ok(['success', 'failure'].includes(matrixResult), 'Expected the demo matrix result');
+const reports = readReports(directory, commit, attempt, matrixResult);
 
-const expected = ['luma-cypress', 'luma-playwright', 'hyva-cypress', 'hyva-playwright'];
-const reports = new Map();
-for (const name of expected) {
-    const source = path.join(directory, `demo-report-${name}-attempt-${attempt}`);
-    if (!fs.existsSync(path.join(source, 'index.html'))) continue;
-    const result = JSON.parse(fs.readFileSync(path.join(source, 'demo-result.json'), 'utf8'));
-    const summary = JSON.parse(fs.readFileSync(path.join(source, 'summary.json'), 'utf8'));
-    assert.equal(result.commit, commit);
-    assert.equal(`${result.theme}-${result.runner}`, name);
-    assert.equal(result.run, summary.run);
-    validateJourneys(result.tests, matrixResult === 'failure');
-    validateCoverage(result.coverage);
-    reports.set(name, source);
-}
-if (matrixResult === 'success') {
-    const missing = expected.filter(name => !reports.has(name));
-    assert.equal(missing.length, 0,
-        'Successful demo matrix is missing reports from attempt ' + attempt + ': ' + missing.join(', ') + '. Re-run all jobs.');
-}
-assert.ok(reports.size, 'No validated demo reports are available for this commit and attempt');
-
-for (const [name, source] of reports) {
+for (const [name, {source}] of reports) {
     fs.cpSync(source, path.join(output, name), {recursive: true, errorOnExist: true, force: false});
 }
 const cases = [...reports.keys()];
 fs.writeFileSync(path.join(output, 'publication.json'), JSON.stringify({commit, cases, matrixResult}, null, 2) + '\n');
-const links = cases.map(name => `<li><a href="${name}/index.html">${name} coverage report</a> · <a href="${name}/demo-result.json">test result</a></li>`);
+
+const runners = {cypress: 'Cypress', playwright: 'Playwright'};
+const links = [...reports].map(([name, {result}]) =>
+    `<a href="${name}/index.html">${runners[result.runner]}</a>`);
+
+// Every report ships the same stylesheet, even when only part of the matrix is available.
 fs.writeFileSync(path.join(output, 'index.html'), `<!doctype html>
-<html lang="en"><meta charset="utf-8"><title>MageLens demo reports</title>
-<h1>MageLens demo reports</h1>
-<p>Commit <code>${commit}</code></p>
-${matrixResult === 'failure' ? '<p>One or more demo jobs failed. Reports shown passed coverage validation.</p>\n' : ''}<ul>${links.join('\n')}</ul>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MageLens demo coverage reports</title>
+<link rel="stylesheet" href="${cases[0]}/report.css">
+<style>
+main { max-width: 48rem; margin-inline: auto; }
+nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 1rem; align-items: start; }
+a { display: flex; justify-content: space-between; padding: 0.75rem; border: 1px solid var(--border); border-radius: var(--radius); }
+a::after { content: "→"; }
+a:hover, a:focus-visible { background: var(--coverage-breadcrumbs); }
+</style>
+</head>
+<body>
+<main>
+<h1>MageLens demo coverage reports</h1>
+${matrixResult === 'failure' ? '<p>One or more demo jobs failed. Reports shown passed coverage validation.</p>\n' : ''}<nav aria-label="Demo coverage reports for Mage-OS on Luma">
+${links.join('\n')}
+</nav>
+</main>
+</body>
 </html>\n`);

@@ -81,19 +81,12 @@ rm -f -- "$selection_file"
     (( status != 3 && ! start_services )) || exit "$status"
     fail 'Cannot discover tests on the browser runner. If services are stopped, use ./bin/run-coverage --start.'
 }
-demo_selected=0
-if "${discovery[@]}" node bin/project.cjs "$runner" --read-selection "$selection_file"; then
-    demo_selected=1
-else
-    (( $? == 4 )) || fail 'Cannot read the selected browser specs.'
+if ! demo_selected=$("${discovery[@]}" node bin/project.cjs "$runner" --read-selection "$selection_file") \
+    || [[ $demo_selected != 0 && $demo_selected != 1 ]]; then
+    fail 'Cannot read the selected browser specs.'
 fi
-if (( demo_selected )); then
-    demo_variant=Cypress
-    [[ "$runner" != playwright ]] || demo_variant=Playwright
-    [[ -f "${MAGELENS_STORE_SOURCE:-src}/app/code/Magefan/Blog/Test/$demo_variant/fixtures.cjs" ]] ||
-        fail 'Rerun ./install.sh --demo with your saved platform, theme and runner flags to upgrade the demo fixtures.'
-    [[ -s .runtime/demo-fixtures.json ]] ||
-        fail 'Prepare the sample data using docs/coverage.md before running demo coverage.'
+if (( demo_selected )) && [[ -s .runtime/demo-install.json ]]; then
+    say "Demo revisions: $(cat .runtime/demo-install.json)"
 fi
 report_link=src/pub/media/coverage
 [[ -z ${MAGELENS_STORE_ADAPTER:-} ]] || report_link=''
@@ -274,15 +267,10 @@ touch .runtime/hooks-active
 php_exec php /application/docker/php/project-hooks.php before
 php_exec php /application/docker/php/project-hooks.php prepare > coverage/project-fixtures.json
 if (( demo_selected )); then
-    runner_exec node -e '
-        const { readFileSync, writeFileSync } = require("node:fs");
-        const output = "coverage/project-fixtures.json";
-        const read = path => JSON.parse(readFileSync(path, "utf8"));
-        const project = read(output);
-        const { Magefan_Blog } = read(".runtime/demo-fixtures.json");
-        if (!Magefan_Blog || !Magefan_Blog.warmupPaths?.length) throw new Error("Prepare the Blog sample data before running coverage.");
-        writeFileSync(output, JSON.stringify({ ...project, Magefan_Blog }) + "\n");
-    '
+    # SampleTests settings must be stable before XML provenance is recorded.
+    demo_variant=Cypress
+    [[ "$runner" != playwright ]] || demo_variant=Playwright
+    bash "$ROOT/docker/demo/run.sh" "$demo_variant" --configure-store
 fi
 php_exec php /application/docker/php/xml-manifest.php
 measure_event end preparation
@@ -310,7 +298,9 @@ browser_status=0
 measure_event start browser-suite
 browser_args=()
 if [[ "$runner" == cypress ]]; then browser_args=(--selection "$selection_file"); fi
-runner_exec bash bin/runner-suite run node "$browser_script" ${browser_args[@]+"${browser_args[@]}"} || browser_status=$?
+browser_command=(runner_exec bash bin/runner-suite run node)
+if (( demo_selected )); then browser_command=(bash "$ROOT/docker/demo/run.sh" "$demo_variant"); fi
+"${browser_command[@]}" "$browser_script" ${browser_args[@]+"${browser_args[@]}"} || browser_status=$?
 measure_event end browser-suite "$browser_status"
 (( browser_status == 0 )) || record_failure "$browser_status" "$runner suite"
 say 'Running shared Magento CLI tests'

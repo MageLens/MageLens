@@ -105,8 +105,9 @@ function readSpecSelection(file, runner) {
 
 function selectsDemo(runner, specs) {
     const demo = 'src/app/code/Magefan/Blog';
-    const sample = path.resolve(demo, runner === 'playwright' ? 'Test/Playwright/blog.spec.js' : 'Test/Cypress/blog.cy.js');
-    return fs.existsSync(path.join(demo, '.magelens-demo')) && specs.some(file => path.resolve(file) === sample);
+    const [directory, suffix] = runner === 'playwright' ? ['Playwright', '.spec.js'] : ['Cypress', '.cy.js'];
+    const samples = ['blog', 'blog-admin'].map(name => path.resolve(demo, 'Test', directory, name + suffix));
+    return fs.existsSync(path.join(demo, '.magelens-demo')) && specs.some(file => samples.includes(path.resolve(file)));
 }
 
 async function playwrightSpecFiles() {
@@ -197,8 +198,8 @@ async function main() {
     const [runner, mode, selectionFile] = process.argv.slice(2);
     if (!['cypress', 'playwright'].includes(runner)) throw new Error('Expected cypress or playwright');
     if (mode === '--read-selection') {
-        // Exit 4 denotes a valid, non-demo selection. Config output never carries the decision.
-        process.exitCode = selectsDemo(runner, readSpecSelection(selectionFile, runner)) ? 0 : 4;
+        // Read separately from config output. DDEV reports every non-zero exit as a failure.
+        console.log(selectsDemo(runner, readSpecSelection(selectionFile, runner)) ? 1 : 0);
         return;
     }
     const specs = runner === 'playwright' ? await playwrightSpecFiles() : cypressSpecFiles();

@@ -23,25 +23,8 @@ index 5bfbf35f4fe47c69d54bf432161587ecaaa9172c..11fd4513a638839a7efd43188407c6fa
      },
      "build-prod": {
        "dependsOn": [
-diff --git a/packages/network-interception/lib/core/document-preparation.ts b/packages/network-interception/lib/core/document-preparation.ts
-index b4643489376b08d3157d774675bf7c149fd1d023..cd5ccb37033ad64463e7fda358409782961afbc7 100644
---- a/packages/network-interception/lib/core/document-preparation.ts
-+++ b/packages/network-interception/lib/core/document-preparation.ts
-@@ -53,7 +53,11 @@ function resolveInjectionLevelInner (facts: InjectionLevelFacts): InjectionLevel
-     return false
-   }
-
--  if (facts.isInitial && isHTMLLike) {
-+  // The browser identifies actual document requests in the AUT frame. Its
-+  // identity remains authoritative when the shared initial cookie is absent
-+  // or cleared during navigation; partial injection would omit the driver and
-+  // window:before:load hooks from the new application document.
-+  if ((facts.isInitial || facts.isAUTFrame) && isHTMLLike) {
-     return 'full'
-   }
-
 diff --git a/packages/network-interception/test/unit/document-preparation.spec.ts b/packages/network-interception/test/unit/document-preparation.spec.ts
-index 6e81c43798466f48c1ca3656d2a9828c0d869327..2c02f19a9847f7240a6b559691de54a788196e50 100644
+index 6ccd4e454f2abf4f552562ed87c9c29e974c4e22..aa1a4034ac215e7a7f5a589ac03813f2e1faef92 100644
 --- a/packages/network-interception/test/unit/document-preparation.spec.ts
 +++ b/packages/network-interception/test/unit/document-preparation.spec.ts
 @@ -3,6 +3,27 @@ import { resolveInjectionLevel, resolveWantsSecurityRemoved } from '../../lib/co
@@ -69,7 +52,7 @@ index 6e81c43798466f48c1ca3656d2a9828c0d869327..2c02f19a9847f7240a6b559691de54a7
 +      expect(resolveInjectionLevel({ ...documentFacts, isAUTFrame: false, isReqMatchSuperDomainOrigin: false })).toBe(false)
 +    })
 +
-     it('returns partial for file-server errors on non-initial loads', () => {
+     it('returns partial for file-server errors on non-initial loads outside the AUT frame', () => {
        expect(resolveInjectionLevel({
          hasFileServerError: true,
 diff --git a/packages/proxy/lib/adapters/http-codec.ts b/packages/proxy/lib/adapters/http-codec.ts
@@ -96,7 +79,7 @@ index 2db3f947cafc303efcfa8d4aac9b80b4449cb97c..e2a6a6bea7ba3d0e5e1245b4ab232cd9
      },
 
 diff --git a/packages/proxy/lib/http/util/rewriter.ts b/packages/proxy/lib/http/util/rewriter.ts
-index 417cc56dc7750adcf1df8960c2d6a1aca9f26323..3597bafd4938400f708187fe45d9f4accfc427ac 100644
+index d0c7b9229c59b01e1cf20a4e4e91c06f000980e3..760285b48af3d4416bd1d34dfeec2224cc144e3b 100644
 --- a/packages/proxy/lib/http/util/rewriter.ts
 +++ b/packages/proxy/lib/http/util/rewriter.ts
 @@ -119,9 +119,12 @@ export async function html (html: string, opts: SecurityOpts & InjectionOpts) {
@@ -270,46 +253,10 @@ index 9ce17576e9c151698a1424cbf441bb4cceb60eb4..731d626c7584dccd3d01e85aa8393b5a
        const ctx = await getContext()
 
 diff --git a/packages/proxy/test/unit/http/response-middleware.spec.ts b/packages/proxy/test/unit/http/response-middleware.spec.ts
-index b3f767be2b6060828f2480049011dc32f4bff794..99b1c2c29997f8b1abbd87b5225841891b86a877 100644
+index 9e8ac7fd6bb7edc80be9c620b4fe9ee1336db7da..54f805b5fdd0567b98a0396819f6a4497ec6506c 100644
 --- a/packages/proxy/test/unit/http/response-middleware.spec.ts
 +++ b/packages/proxy/test/unit/http/response-middleware.spec.ts
-@@ -739,7 +739,7 @@ describe('http/response-middleware', function () {
-       expect(ctx.res.wantsInjection).toEqual('full')
-     })
-
--    it('otherwise, partial injection is set', async function () {
-+    it('retains partial injection for rendered HTML outside the AUT frame', async function () {
-       prepareContext({
-         renderedHTMLOrigins: {},
-         getRenderedHTMLOrigins () {
-@@ -747,7 +747,7 @@ describe('http/response-middleware', function () {
-         },
-         req: {
-           proxiedUrl: 'http://127.0.0.1:3501/',
--          isAUTFrame: true,
-+          isAUTFrame: false,
-           cookies: {},
-           headers: {
-             'accept': [
-@@ -767,7 +767,7 @@ describe('http/response-middleware', function () {
-       expect(ctx.res.wantsInjection).toEqual('partial')
-     })
-
--    it('injects partial when request is for top-level origin', async function () {
-+    it('fully initializes the identified AUT document without the initial cookie', async function () {
-       prepareContext({
-         renderedHTMLOrigins: {},
-         getRenderedHTMLOrigins () {
-@@ -792,7 +792,7 @@ describe('http/response-middleware', function () {
-       })
-
-       await testMiddleware([SetInjectionLevel], ctx)
--      expect(ctx.res.wantsInjection).toEqual('partial')
-+      expect(ctx.res.wantsInjection).toEqual('full')
-     })
-
-     it('does not set Origin-Agent-Cluster header to false when injection is not expected', async function () {
-@@ -1277,6 +1277,21 @@ describe('http/response-middleware', function () {
+@@ -1370,6 +1370,21 @@ describe('http/response-middleware', function () {
    describe('MaybeCopyCookiesFromIncomingRes', function () {
      const { MaybeCopyCookiesFromIncomingRes } = ResponseMiddleware
 
@@ -332,10 +279,10 @@ index b3f767be2b6060828f2480049011dc32f4bff794..99b1c2c29997f8b1abbd87b522584189
        const { appendStub, ctx } = prepareSameOriginContext({
          incomingRes: {
 diff --git a/packages/proxy/test/unit/http/util/rewriter.spec.ts b/packages/proxy/test/unit/http/util/rewriter.spec.ts
-index f608e0b19bdb5b4d9dd900728e0e0957bf9039bf..2000a3bcd1c23cfadcc3651b39b06c8604e8e072 100644
+index a80c4478964c2ef09d6d0268e6d7ce81a088b4c7..81bed34d82d95419209966880479cd0091e79bb2 100644
 --- a/packages/proxy/test/unit/http/util/rewriter.spec.ts
 +++ b/packages/proxy/test/unit/http/util/rewriter.spec.ts
-@@ -3,6 +3,19 @@ import * as rewriter from '../../../../lib/http/util/rewriter'
+@@ -16,6 +16,19 @@ const bootstrapOpts: InjectionOpts & SecurityOpts = {
 
  describe('http/util/rewriter', () => {
    describe('html', () => {
@@ -409,10 +356,10 @@ index bf8937939e39615aac7ab1edf4e4f3004c8c53e1..a2c687f04b78ba606a065c1b02dd99a0
      const mockCtx: HttpMiddlewareThis<any> = {
        getAUTUrl: vi.fn().mockReturnValue(autUrl),
 diff --git a/packages/server/lib/browsers/cdp-protocol/cdp-fetch-codec.ts b/packages/server/lib/browsers/cdp-protocol/cdp-fetch-codec.ts
-index fb1c16434e69ffe4dcf380820c576e601dca5c77..5fde28ef397f4aebdb3e7e518f10dab70649efc5 100644
+index c3b331cf6738e97791cb024d83bd95ec97088e60..aeec380fb1a760fd36a1a7005204102d35cb776c 100644
 --- a/packages/server/lib/browsers/cdp-protocol/cdp-fetch-codec.ts
 +++ b/packages/server/lib/browsers/cdp-protocol/cdp-fetch-codec.ts
-@@ -330,6 +330,7 @@ export function createCdpFetchCodec (): TransportCodecPort<CdpFetchTransportRequ
+@@ -337,6 +337,7 @@ export function createCdpFetchCodec (): TransportCodecPort<CdpFetchTransportRequ
          headers: transportRequest.headers,
          body: transportRequest.pausePostDataBuffer ?? transportRequest.postData,
          resourceType: transportRequest.resourceType,
@@ -421,18 +368,10 @@ index fb1c16434e69ffe4dcf380820c576e601dca5c77..5fde28ef397f4aebdb3e7e518f10dab7
      },
 
 diff --git a/packages/server/lib/browsers/cdp-protocol/cdp-fetch-transport.ts b/packages/server/lib/browsers/cdp-protocol/cdp-fetch-transport.ts
-index f122927f3cee857558254c65584b695f60edef1f..0da3b32de24c2efb701bb42a716ca8e412503297 100644
+index 21c02182f46913fa07242b9b6f76dfff0bc125a7..1f270e91de605acf89ee5618d967325183b1e7aa 100644
 --- a/packages/server/lib/browsers/cdp-protocol/cdp-fetch-transport.ts
 +++ b/packages/server/lib/browsers/cdp-protocol/cdp-fetch-transport.ts
-@@ -24,6 +24,7 @@ type CdpFetchClient = Pick<ICriClient, 'send' | 'on' | 'off'>
-
- type CdpFetchRequest = Protocol.Fetch.RequestPausedEvent['request']
- const INVALID_INTERCEPTION_ID = /Invalid InterceptionId/
-+const REDIRECT_STATUS_CODES = [301, 302, 303, 307, 308]
-
- const setCookieHeaders = (headers: Protocol.Fetch.HeaderEntry[]): string[] => {
-   return headers
-@@ -90,6 +91,9 @@ const partitionInternalMarkers = (headers: Protocol.Network.Headers) => {
+@@ -90,6 +90,9 @@ const partitionInternalMarkers = (headers: Protocol.Network.Headers) => {
  let extraTargetTransportCount = 0
 
  type CdpFetchTransportOptions = {
@@ -442,7 +381,7 @@ index f122927f3cee857558254c65584b695f60edef1f..0da3b32de24c2efb701bb42a716ca8e4
    isAUTFrame?: (frameId: string) => Promise<boolean>
    /**
     * When true, mark every paused request with X-Cypress-Is-From-Extra-Target
-@@ -195,9 +199,8 @@ export interface CdpFetchTransportResponse extends CdpFetchTransportRequest {
+@@ -195,9 +198,8 @@ export interface CdpFetchTransportResponse extends CdpFetchTransportRequest {
 
  /**
   * `headersReady` settles once the response pause has arrived and its headers
@@ -454,7 +393,7 @@ index f122927f3cee857558254c65584b695f60edef1f..0da3b32de24c2efb701bb42a716ca8e4
   */
  type ResponsePauseDeferred = PromiseWithResolvers<CdpFetchTransportResponse> & {
    headersReady: PromiseWithResolvers<void>
-@@ -687,15 +690,16 @@ export class CdpFetchTransport {
+@@ -688,15 +690,16 @@ export class CdpFetchTransport {
 
          requestContinued = true
 
@@ -476,7 +415,7 @@ index f122927f3cee857558254c65584b695f60edef1f..0da3b32de24c2efb701bb42a716ca8e4
              await Promise.race([
                responseDeferred.headersReady.promise,
 diff --git a/packages/server/lib/browsers/cdp-protocol/cdp_automation.ts b/packages/server/lib/browsers/cdp-protocol/cdp_automation.ts
-index 8c4ef33baf54370f69b06b4c109aa2787b80ef4a..faa9b6722cd82331d432b2807e8fdfd9801b0d51 100644
+index 13563e657f5abb9f516fe0224a36477de4db8b53..27393971aeb3d4d6f232c75a12beed58aa1c4167 100644
 --- a/packages/server/lib/browsers/cdp-protocol/cdp_automation.ts
 +++ b/packages/server/lib/browsers/cdp-protocol/cdp_automation.ts
 @@ -3,7 +3,7 @@
@@ -488,15 +427,15 @@ index 8c4ef33baf54370f69b06b4c109aa2787b80ef4a..faa9b6722cd82331d432b2807e8fdfd9
  import debugModule from 'debug'
  import { URL } from 'url'
  import { performance } from 'perf_hooks'
-@@ -84,6 +84,7 @@ export class CdpAutomation implements CDPClient, AutomationMiddleware {
+@@ -94,6 +94,7 @@ export class CdpAutomation implements CDPClient, AutomationMiddleware {
    private autFrameId: string | undefined
    private autFrameNavigatedListener: ((url: string) => void) | undefined
    private cachedDataUrlRequestIds: Set<string> = new Set()
 +  private crossOriginRedirects: Set<string> = new Set()
    private executionContexts: Map<Protocol.Runtime.ExecutionContextId, Protocol.Runtime.ExecutionContextDescription> = new Map()
-
-   private constructor (private sendDebuggerCommandFn: SendDebuggerCommand, private onFn: OnFn, private offFn: OffFn, private sendCloseCommandFn: SendCloseCommand, private automation: Automation, private focusTabOnScreenshot: boolean = false, private bringsPageToFront: boolean = false, private storageOrigins: Set<string> = new Set()) {
-@@ -91,6 +92,7 @@ export class CdpAutomation implements CDPClient, AutomationMiddleware {
+   private remoteAgent: CdpRemoteAgent
+   private remoteTabs: RemoteTabs | undefined
+@@ -108,6 +109,7 @@ export class CdpAutomation implements CDPClient, AutomationMiddleware {
      onFn('Network.responseReceived', this.onResponseReceived)
      onFn('Network.requestServedFromCache', this.onRequestServedFromCache)
      onFn('Network.loadingFailed', this.onRequestFailed)
@@ -504,7 +443,7 @@ index 8c4ef33baf54370f69b06b4c109aa2787b80ef4a..faa9b6722cd82331d432b2807e8fdfd9
      onFn('ServiceWorker.workerRegistrationUpdated', this.onServiceWorkerRegistrationUpdated)
      onFn('ServiceWorker.workerVersionUpdated', this.onServiceWorkerVersionUpdated)
 
-@@ -198,6 +200,17 @@ export class CdpAutomation implements CDPClient, AutomationMiddleware {
+@@ -280,6 +282,17 @@ export class CdpAutomation implements CDPClient, AutomationMiddleware {
 
      this.recordStorageOrigin(url)
 
@@ -522,7 +461,7 @@ index 8c4ef33baf54370f69b06b4c109aa2787b80ef4a..faa9b6722cd82331d432b2807e8fdfd9
      // Firefox: https://searchfox.org/mozilla-central/rev/98a9257ca2847fad9a19631ac76199474516b31e/remote/cdp/domains/parent/Network.jsm#397
      // Firefox lacks support for urlFragment and initiator, two nice-to-haves
      const browserPreRequest: BrowserPreRequest = {
-@@ -210,6 +223,7 @@ export class CdpAutomation implements CDPClient, AutomationMiddleware {
+@@ -292,6 +305,7 @@ export class CdpAutomation implements CDPClient, AutomationMiddleware {
        initiator: params.initiator,
        documentURL: params.documentURL,
        hasRedirectResponse: params.redirectResponse != null,
@@ -530,7 +469,7 @@ index 8c4ef33baf54370f69b06b4c109aa2787b80ef4a..faa9b6722cd82331d432b2807e8fdfd9
        // wallTime is in seconds: https://vanilla.aslushnikov.com/?Network.TimeSinceEpoch
        // normalize to milliseconds to be comparable to everything else we're gathering
        cdpRequestWillBeSentTimestamp: params.wallTime * 1000,
-@@ -267,6 +281,7 @@ export class CdpAutomation implements CDPClient, AutomationMiddleware {
+@@ -349,6 +363,7 @@ export class CdpAutomation implements CDPClient, AutomationMiddleware {
    }
 
    private onRequestServedFromCache = (params: Protocol.Network.RequestServedFromCacheEvent) => {
@@ -538,7 +477,7 @@ index 8c4ef33baf54370f69b06b4c109aa2787b80ef4a..faa9b6722cd82331d432b2807e8fdfd9
      debugVerbose('received onRequestServedFromCache %o', params)
 
      // Filter out "data:" urls; they don't have a stored browserPreRequest
-@@ -282,9 +297,14 @@ export class CdpAutomation implements CDPClient, AutomationMiddleware {
+@@ -364,9 +379,14 @@ export class CdpAutomation implements CDPClient, AutomationMiddleware {
    }
 
    private onRequestFailed = (params: Protocol.Network.LoadingFailedEvent) => {
@@ -554,7 +493,7 @@ index 8c4ef33baf54370f69b06b4c109aa2787b80ef4a..faa9b6722cd82331d432b2807e8fdfd9
      if (params.response.fromDiskCache || (params.response.fromServiceWorker && params.response.encodedDataLength <= 0)) {
        this.automation.onRemoveBrowserPreRequest?.(params.requestId)
 diff --git a/packages/server/lib/network-runtime.ts b/packages/server/lib/network-runtime.ts
-index b90b14d0cf00f3d6d2c3beaf853e1968c6fda884..fb27a8373c33c8b051a09b1da957254737c4ea19 100644
+index fa3285504924f2a0467729148d9bfa057602ec87..ff08a4e52048feda983f3c66927ec638bcabb3a1 100644
 --- a/packages/server/lib/network-runtime.ts
 +++ b/packages/server/lib/network-runtime.ts
 @@ -324,6 +324,7 @@ export function createCdpFetchRuntime (deps: CreateCdpFetchRuntimeDeps): CdpFetc
@@ -574,10 +513,10 @@ index b90b14d0cf00f3d6d2c3beaf853e1968c6fda884..fb27a8373c33c8b051a09b1da9572547
          resolveOriginRedirect,
          onRequestCanceled,
 diff --git a/packages/server/test/unit/browsers/cdp-fetch-transport.spec.ts b/packages/server/test/unit/browsers/cdp-fetch-transport.spec.ts
-index b9303e6eb871d3b0345598995ca5107f859b2ec1..3b39443f3d128389b4a52e6e2211f64664d77426 100644
+index 79cd8ffbfa3728474cc7c2d4bf1d7a82a564cfb8..84537887f66a27b019c3df10f55ff5417403132f 100644
 --- a/packages/server/test/unit/browsers/cdp-fetch-transport.spec.ts
 +++ b/packages/server/test/unit/browsers/cdp-fetch-transport.spec.ts
-@@ -121,6 +121,7 @@ function createNetworkExtraInfo () {
+@@ -138,6 +138,7 @@ function createNetworkExtraInfo () {
 
  function createTransport (client: ReturnType<typeof createClient>, options: {
    httpIntercept?: HttpIntercept<any, any>
@@ -585,7 +524,7 @@ index b9303e6eb871d3b0345598995ca5107f859b2ec1..3b39443f3d128389b4a52e6e2211f646
    isAUTFrame?: (frameId: string) => Promise<boolean>
    isFromExtraTarget?: boolean
    addPendingUrlWithoutPreRequest?: (url: string) => void
-@@ -141,6 +142,7 @@ function createTransport (client: ReturnType<typeof createClient>, options: {
+@@ -158,6 +159,7 @@ function createTransport (client: ReturnType<typeof createClient>, options: {
      return shouldStreamResponseBody(event, { modifyObstructiveCode: true, hasMatchingRoute: () => hasMatchingRoute })
    }
    const transport = new CdpFetchTransport(client as any, options.httpIntercept, {
@@ -593,7 +532,7 @@ index b9303e6eb871d3b0345598995ca5107f859b2ec1..3b39443f3d128389b4a52e6e2211f646
      isAUTFrame: options.isAUTFrame,
      isFromExtraTarget: options.isFromExtraTarget,
      addPendingUrlWithoutPreRequest: options.addPendingUrlWithoutPreRequest,
-@@ -4101,7 +4103,55 @@ describe('CdpFetchTransport', () => {
+@@ -4159,7 +4161,55 @@ describe('CdpFetchTransport', () => {
        })
      })
 
@@ -638,7 +577,7 @@ index b9303e6eb871d3b0345598995ca5107f859b2ec1..3b39443f3d128389b4a52e6e2211f646
 +          expect(onError).not.toHaveBeenCalled()
 +          await onRequestPaused(createPausedRequest({ requestId: 'fetch-timeout', networkId: 'network-timeout', responseStatusCode: 200 }))
 +          await handled
-+          expectCalledWith(client.send, 'Fetch.continueResponse', { requestId: 'fetch-timeout', responseCode: 200 })
++          expectCalledWith(client.send, 'Fetch.continueResponse', { requestId: 'fetch-timeout' })
 +        }
 +      } finally {
 +        transport.reset()
@@ -651,10 +590,10 @@ index b9303e6eb871d3b0345598995ca5107f859b2ec1..3b39443f3d128389b4a52e6e2211f646
        const httpIntercept = new HttpIntercept(createCdpFetchCodec())
        const { transport } = createTransport(client, { httpIntercept })
 diff --git a/packages/server/test/unit/browsers/cdp_automation.spec.ts b/packages/server/test/unit/browsers/cdp_automation.spec.ts
-index 467997becaaec136739886ba8c602f31bea4833b..1141e45840703e7cb360b851a5331e2d40b2764f 100644
+index 14afe0f7816807fe936bb190818630907a30ae22..35299bba1eec31f55f5bf4573aeaa7c67188d689 100644
 --- a/packages/server/test/unit/browsers/cdp_automation.spec.ts
 +++ b/packages/server/test/unit/browsers/cdp_automation.spec.ts
-@@ -290,6 +290,40 @@ describe('lib/browsers/cdp_automation', () => {
+@@ -295,6 +295,40 @@ describe('lib/browsers/cdp_automation', () => {
          expect(arg.cdpRequestWillBeSentReceivedTimestamp).toBeTypeOf('number')
        })
 
@@ -695,7 +634,7 @@ index 467997becaaec136739886ba8c602f31bea4833b..1141e45840703e7cb360b851a5331e2d
        it('ignore events with data urls', () => {
          onFn
          .withArgs('Network.requestWillBeSent')
-@@ -320,8 +354,7 @@ describe('lib/browsers/cdp_automation', () => {
+@@ -325,8 +359,7 @@ describe('lib/browsers/cdp_automation', () => {
              requestId: browserResponseReceived.requestId,
              status: browserResponseReceived.response.status,
              headers: browserResponseReceived.response.headers,
@@ -705,7 +644,7 @@ index 467997becaaec136739886ba8c602f31bea4833b..1141e45840703e7cb360b851a5331e2d
        })
 
        it('triggers onRequestEvent when response is cached from service worker but data length is > 0', () => {
-@@ -344,8 +377,7 @@ describe('lib/browsers/cdp_automation', () => {
+@@ -349,8 +382,7 @@ describe('lib/browsers/cdp_automation', () => {
              requestId: browserResponseReceived.requestId,
              status: browserResponseReceived.response.status,
              headers: browserResponseReceived.response.headers,

@@ -1,6 +1,6 @@
 {
   "name": "magelens",
-  "version": "1.11.0",
+  "version": "1.11.1",
   "private": true,
   "license": "Elastic-2.0",
   "description": "Run Magento tests with PHP, JavaScript, HTML/PHTML template and XML configuration coverage",
@@ -13,8 +13,8 @@
     "@magelens/core": "https://codeload.github.com/MageLens/Core/tar.gz/refs/tags/v0.3.0",
     "@magelens/cypress-globby": "npm:globby@11.1.0",
     "@magelens/magento-template-coverage": "2.1.5",
-    "cypress": "16.5.0",
-    "html-validate": "11.24.0",
+    "cypress": "16.5.1",
+    "html-validate": "11.27.0",
     "istanbul-lib-coverage": "3.2.2",
     "istanbul-lib-instrument": "6.0.3",
     "istanbul-lib-report": "3.0.1",

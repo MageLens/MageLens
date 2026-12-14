@@ -47,6 +47,10 @@ if (command === 'php-config') console.log(process.env.MOCK_EXTENSIONS);
 if (command === 'pecl' && args[0] === 'install') {
     for (const pin of args.slice(1)) {
         const name = pin.replace(/-[0-9].*$/, '');
+        if (name === 'imagick' && process.env.MOCK_PARSER_URL) {
+            // PHP's gen_stub.php invokes curl while generating the Imagick headers.
+            require('node:child_process').execFileSync('curl', ['-LO', process.env.MOCK_PARSER_URL]);
+        }
         if (name === process.env.MOCK_FAIL_EXTENSION) process.exit(2);
         if (name !== process.env.MOCK_MISSING_EXTENSION) fs.writeFileSync(path.join(process.env.MOCK_EXTENSIONS, name + '.so'), 'extension');
     }
@@ -126,6 +130,18 @@ test('PHP artifact downloads retry HTTP 504 and fail immediately on HTTP 404', a
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     t.after(() => new Promise(resolve => server.close(resolve)));
     const url = `http://127.0.0.1:${server.address().port}/artifact`;
+    const {directory, env, script} = workspace(t);
+    const installImagick = () => promisify(execFile)('sh', ['-c', script], {
+        cwd: directory, env: {...env, MOCK_PARSER_URL: url}
+    });
+    status = 504; calls = 0;
+    await installImagick();
+    assert.equal(calls, 2);
+    assert.equal(fs.readFileSync(path.join(directory, 'artifact'), 'utf8'), 'verified download');
+    status = 404; calls = 0;
+    await assert.rejects(installImagick());
+    assert.equal(calls, 1);
+
     for (const options of commands) {
         status = 504; calls = 0;
         const result = await promisify(execFile)('curl', [...options, url]);

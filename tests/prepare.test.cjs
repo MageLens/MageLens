@@ -63,6 +63,25 @@ test('prepared Hyvä property bindings work before attaching the coverage observ
     });
 });
 
+test('preparation advertises the published Compose viewer and omits it for existing stores', t => {
+    fixture(t);
+    const run = environment => {
+        const result = spawnSync(process.execPath, [projectFile('bin/prepare.cjs')], {
+            encoding: 'utf8', env: {...process.env, RUNNER_VIEW_PORT: '', CYPRESS_VIEW_PORT: '', ...environment}
+        });
+        assert.equal(result.status, 0, result.stderr);
+        return result.stdout;
+    };
+    for (const adapter of ['ddev', 'warden']) {
+        const {overlay} = require(projectFile('docker', adapter, 'overlay.cjs'));
+        const {services} = overlay({workspace: '/workspace', source: '/shop', url: 'https://shop.test/'}, []);
+        assert.doesNotMatch(run(services.runner.environment), /Watch tests at/);
+    }
+    const environment = {APPLICATION_DOMAIN: 'shop.test', CYPRESS_VIEW_PORT: '6090'};
+    assert.match(run(environment), /Watch tests at https:\/\/shop\.test:6090\//);
+    assert.match(run({...environment, RUNNER_VIEW_PORT: '6080'}), /Watch tests at https:\/\/shop\.test:6080\//);
+});
+
 test('repeated runs reuse browser files while resetting all execution artifacts', t => {
     const {base, write} = fixture(t);
     prepare({runtimeOnly: true, themeRoots: []});
