@@ -8,7 +8,7 @@ License: see LICENSE in the repository root.
 
 ## Unreleased
 
-- Run Cypress specs on an existing DDEV store with `./bin/ddev-coverage /absolute/path/to/ddev-store --cypress`. Without the flag DDEV runs Playwright as before. ([#172](https://github.com/MageLens/MageLens/issues/172))
+- Run Cypress specs on an existing DDEV or Warden store with `--cypress`, for example `./bin/ddev-coverage /absolute/path/to/ddev-store --cypress`. Without the flag both adapters run Playwright as before. ([#172](https://github.com/MageLens/MageLens/issues/172))
 
 ## 1.11.1 - Unreleased
 
