@@ -263,7 +263,7 @@ jobs:
         with:
           pattern: case-*-attempt-${{ github.run_attempt }}
           path: ci-artifacts
-      - name: Verify eight cases, same-theme report equality and the complete matrix comparison
+      - name: Verify the Debug report, eight Fast cases, same-theme report equality and the complete matrix comparison
         if: always()
         env:
           CI_NEEDS: ${{ toJSON(needs) }}

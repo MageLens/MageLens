@@ -25,7 +25,7 @@ Run maintainer checks from the repository root. The installable project is in `c
 | `ubuntu-latest` | Mage-OS | Luma | Playwright | 1 |
 | `windows-latest` | Mage-OS | Luma | Cypress | 1 |
 
-The same `run-ci` run also tests coverage on existing Warden and DDEV stores. Both jobs must pass for the required CI gate.
+All eight cases run in Fast mode. The gate separately verifies a Debug report for Mage-OS/Luma/Playwright on Linux with PHP 8.4. The Warden and DDEV jobs must also pass.
 
 The disposable cases use the installed Magento backend theme for Admin journeys. Mage-OS selects it through its Admin theme setting. Storefront coverage follows each case’s Luma or Hyvä CSP selection.
 

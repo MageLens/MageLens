@@ -29,7 +29,7 @@ function sanitizedCoverage(source) {
     // Project fixture credentials, vendor source, inline code and request URLs never leave the runner.
     const installation = read(path.join(source, 'installation.json'));
     const projected = {
-        'run.json': pick(run, ['id', 'runner', 'mode']),
+        'run.json': {...pick(run, ['id', 'runner']), mode: pick(run.mode || {}, ['magelens', 'magento'])},
         'installation.json': {...pick(installation, ['platform', 'version', 'phpVersion', 'nodeVersion', 'theme', 'runner']),
             ...(installation.runnerBuild ? {runnerBuild: pick(installation.runnerBuild, buildKeys)} : {})},
         'project-fixtures.json': {Application_Blog: {themePaths: read(path.join(source, 'project-fixtures.json')).Application_Blog.themePaths}},

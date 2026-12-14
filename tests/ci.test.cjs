@@ -107,6 +107,10 @@ test('final gate fails when the Debug job did not succeed', t => {
 
 test('artifact projection removes credentials, source, private packages and arbitrary test errors', t => {
     const {directory} = fixture(t);
+    const file = path.join(directory, 'run.json');
+    const run = JSON.parse(fs.readFileSync(file));
+    run.mode.private = 'SECRET';
+    fs.writeFileSync(file, JSON.stringify(run));
     const safe = sanitizedCoverage(directory);
     assert.doesNotMatch(JSON.stringify(safe), /SECRET|password|credential|vendor\/private/);
     assert.equal(safe['php/line-coverage.json']['/shop/app/code/Application/Blog/Model/Article.php']['1'], 1);
@@ -190,21 +194,25 @@ test('complete qualification uses the Windows report for the eighth mode and sti
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
     fs.copyFileSync(projectFile('dependencies.yaml'), path.join(root, 'dependencies.yaml'));
     const artifacts = new Map();
-    for (const entry of cases) {
-        const artifact = path.join(root, 'ci-artifacts', `case-${entry.id}-attempt-1`);
+    const debugCase = cases.find(entry => entry.id === 'ubuntu-latest-mageos-luma-playwright');
+    const debugId = `${debugCase.id}-debug`;
+    for (const entry of [...cases, {...debugCase, debug: true}]) {
+        const runId = entry.debug ? debugId : entry.id;
+        const artifact = path.join(root, 'ci-artifacts', `case-${runId}-attempt-1`);
         const coverage = path.join(artifact, 'coverage');
         fs.cpSync(directory, coverage, {recursive: true});
         const read = file => JSON.parse(fs.readFileSync(path.join(coverage, file)));
         const write = (file, value) => fs.writeFileSync(path.join(coverage, file), JSON.stringify(value));
         for (const file of ['summary.json', 'php/coverage-summary.json', 'javascript-summary.json', 'javascript-scope.json', 'xml/coverage.json']) {
-            write(file, {...read(file), run: entry.id});
+            write(file, {...read(file), run: runId});
         }
-        write('run.json', {...read('run.json'), id: entry.id, runner: entry.runner});
-        write('cli-results.json', {...read('cli-results.json'), run: entry.id});
+        write('run.json', {...read('run.json'), id: runId, runner: entry.runner,
+            mode: entry.debug ? {magelens: 'debug', magento: 'developer'} : {magelens: 'fast', magento: 'production'}});
+        write('cli-results.json', {...read('cli-results.json'), run: runId});
         write('installation.json', {...read('installation.json'), ...entry, phpVersion: expectedPhp(entry), version: pins[entry.platform === 'mageos' ? 'MAGEOS_VERSION' : 'MAGENTO_VERSION']});
         write('project-fixtures.json', {Application_Blog: {themePaths: [entry.theme === 'hyva' ? 'Hyva/default-csp' : 'Magento/luma']}});
         const browser = {name: entry.runner === 'cypress' ? 'chrome-for-testing' : 'chrome', version: pins.CHROME_VERSION};
-        const results = {...read('cypress-results.json'), run: entry.id, browser};
+        const results = {...read('cypress-results.json'), run: runId, browser};
         fs.rmSync(path.join(coverage, 'cypress-results.json'));
         write(`${entry.runner}-results.json`, results);
         // The shared-code comparator requires a complete application inventory.
@@ -234,9 +242,9 @@ test('complete qualification uses the Windows report for the eighth mode and sti
         complete.xml.layout.total++;
         if (covered) complete.xml.layout.covered++;
         writeProjection(coverage, complete);
-        fs.writeFileSync(path.join(artifact, 'evidence.json'), JSON.stringify({...evidence, ...entry, browser,
+        fs.writeFileSync(path.join(artifact, 'evidence.json'), JSON.stringify({...evidence, ...entry, browser, mode: entry.debug ? 'developer' : 'production',
             host: entry.os === 'windows-latest' ? 'Windows' : 'Linux'}));
-        artifacts.set(entry.id, artifact);
+        artifacts.set(runId, artifact);
     }
     const run = () => spawnSync(process.execPath, [path.join(__dirname, 'ci/gate.cjs')], {cwd: root, encoding: 'utf8', env: {...process.env,
         CI_SHA: 'candidate', GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '1', GITHUB_STEP_SUMMARY: '',
@@ -248,6 +256,18 @@ test('complete qualification uses the Windows report for the eighth mode and sti
     assert.equal(qualification.expectedAcceptanceTests, 64);
     const comparison = JSON.parse(fs.readFileSync(path.join(root, 'ci-gate/matrix-comparison.json')));
     assert.ok(comparison.runs.some(entry => entry.directory.includes('windows-latest-mageos-luma-cypress')));
+    assert.equal(comparison.runs.length, 8, 'Debug must stay outside the Fast comparison');
+    const debugArtifact = artifacts.get(debugId);
+    fs.renameSync(debugArtifact, debugArtifact + '-old');
+    assert.equal(run().status, 1, 'A successful Debug job must supply its own current report');
+    fs.renameSync(debugArtifact + '-old', debugArtifact);
+    const debugRun = path.join(debugArtifact, 'coverage/run.json');
+    const originalRun = JSON.parse(fs.readFileSync(debugRun));
+    fs.writeFileSync(debugRun, JSON.stringify({...originalRun, mode: {magelens: 'fast', magento: 'production'}}));
+    const wrongMode = run();
+    assert.equal(wrongMode.status, 1);
+    assert.match(wrongMode.stdout, /Debug mode/);
+    fs.writeFileSync(debugRun, JSON.stringify(originalRun));
     const hyva = cases.find(entry => entry.theme === 'hyva');
     const hyvaCoverage = path.join(artifacts.get(hyva.id), 'coverage');
     const original = readProjection(hyvaCoverage, snapshotFile);
