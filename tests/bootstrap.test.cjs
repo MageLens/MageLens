@@ -78,7 +78,7 @@ for (const mode of ['file', 'command']) {
     for (const version of ['', 'v1.8.1']) {
         test(`${mode} bootstrap installs ${version || 'latest'} and preserves arguments and stdin`, t => {
             const fixture = workspace(t, {version});
-            const args = ['--mageos', '--hyva', '--playwright', '--container-only', '--project-name', 'client-shop', 'shop.test', 'one argument'];
+            const args = ['--demo', '--mageos', '--hyva', '--playwright', '--container-only', '--project-name', 'client-shop', 'shop.test', 'one argument'];
             const result = fixture.run({args, mode, input: 'interactive answer\n'});
             assert.equal(result.status, 0, result.stderr);
             assert.deepEqual(fixture.downloads(), version ? [archiveUrl(version)] : [latestUrl, archiveUrl('v1.8.2')]);

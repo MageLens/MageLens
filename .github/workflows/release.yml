@@ -28,6 +28,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.repository == 'MageLens/MageLens'
     outputs:
       status: ${{ steps.publication.outputs.status }}
+      prerelease: ${{ steps.publication.outputs.prerelease }}
     permissions:
       contents: write
       actions: read
@@ -66,6 +67,8 @@ jobs:
           STATUS="$(node .cleanup-tools/tests/release/promotion.cjs status "$RELEASE_TAG" "$RELEASE_SHA")"
           if [[ "$STATUS" == published ]]; then
             echo "$RELEASE_TAG is already published. Use Promote release to stable to promote a prerelease."
+            prerelease=$(gh release view "$RELEASE_TAG" --json isPrerelease --jq .isPrerelease)
+            echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
           else
             awk -v version="${RELEASE_TAG#v}" '
               /^## / { if (selected) exit; selected = ($2 == version); next }
@@ -143,6 +146,8 @@ jobs:
   publish:
     needs: [prepare, images]
     if: always() && needs.prepare.result == 'success' && needs.prepare.outputs.status != 'published'
+    outputs:
+      prerelease: ${{ steps.release.outputs.prerelease }}
     permissions:
       contents: write
       packages: write
@@ -186,6 +191,7 @@ jobs:
         if: needs.images.result == 'success' && steps.publication.outputs.status != 'published'
         run: node .cleanup-tools/tests/release/images.cjs manifest compose/.runtime/release-images compose/.runtime/release-images/images.json "$PWD/compose"
       - name: Publish prerelease and image manifest
+        id: release
         if: needs.images.result == 'success' && steps.publication.outputs.status != 'published'
         env:
           RELEASE_TAG: ${{ steps.publication.outputs.tag }}
@@ -208,7 +214,19 @@ jobs:
           fi
           gh release upload "$RELEASE_TAG" compose/.runtime/release-images/images.json --clobber
           gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false
+          echo 'prerelease=true' >> "$GITHUB_OUTPUT"
       - name: Clean up registry images after the release attempt
         if: always() && needs.images.result != 'skipped' && steps.publication.outputs.status != 'published'
         continue-on-error: true
         run: node .cleanup-tools/tests/release/prune-images.cjs && rm -rf .cleanup-tools
+  demo:
+    name: Publish prerelease demo
+    needs: [prepare, publish]
+    if: ${{ !cancelled() && (needs.publish.outputs.prerelease == 'true' || needs.prepare.outputs.prerelease == 'true') }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/demo-publish.yml
+    with:
+      release-sha: ${{ inputs.release-sha }}

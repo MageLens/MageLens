@@ -5,13 +5,15 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const {controllerFiles, validateCoverage, validateJourneys} = require('./coverage.cjs');
+const {controllerFiles, validateCoverage, validateJourneys, validateRevisions} = require('./coverage.cjs');
 
-const [coverage, output, runner, theme, commit, coverageOutcome = 'success'] = process.argv.slice(2);
+const [coverage, output, runner, theme, commit, coverageOutcome, receipt] = process.argv.slice(2);
 assert.ok(['success', 'failure'].includes(coverageOutcome), 'Expected the coverage step outcome');
 const resultFile = path.join(output, 'demo-result.json');
 fs.rmSync(resultFile, {force: true});
 const read = file => JSON.parse(fs.readFileSync(path.join(coverage, file), 'utf8'));
+const revisions = JSON.parse(fs.readFileSync(receipt, 'utf8'));
+validateRevisions(revisions, commit);
 const run = read('run.json');
 const report = read('.site/summary.json');
 const results = read(`${runner}-results.json`);
@@ -31,11 +33,18 @@ const percent = total ? (100 * covered / total).toFixed(2) : null;
 
 const coverageResult = {covered, total, percent, controllers};
 
-console.log(`${theme}/${runner}: ${results.totalPassed}/2 tests passed, ${covered}/${total} targeted PHP lines (${percent ?? 'unmeasured'}%).`);
-assert.equal(results.totalTests, 2);
+console.log(`${theme}/${runner}: ${results.totalPassed}/${results.totalTests} tests passed, ${covered}/${total} targeted PHP lines (${percent ?? 'unmeasured'}%).`);
+assert.equal(results.totalTests, results.tests.length);
+assert.equal(results.totalPassed, results.tests.filter(test => test.status === 'passed').length);
 validateJourneys(results.tests, coverageOutcome === 'failure');
 validateCoverage(coverageResult);
+if (coverageOutcome === 'success') {
+    const validation = read('html-validation/results.json');
+    assert.equal(validation.run, run.id, 'The HTML audit must belong to this run');
+    assert.ok(validation.audits.some(audit => !audit.notValidated && audit.test.includes('duplicate HTML attribute') &&
+        audit.messages.some(message => message.rule === 'no-dup-attr')), 'Missing the demo duplicate attribute finding');
+}
 fs.writeFileSync(resultFile, JSON.stringify({
-    commit, theme, runner, run: run.id, browser: results.browser,
+    commit, theme, runner, run: run.id, browser: results.browser, revisions,
     tests: results.tests, coverage: coverageResult
 }, null, 2) + '\n');

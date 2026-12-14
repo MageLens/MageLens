@@ -27,6 +27,7 @@ const fs = require('node:fs');
 const args = process.argv.slice(2);
 if (args[0] === 'info') process.exit(0);
 if (args[0] === 'ps') {
+    if (process.env.TEST_STANDALONE && !args.includes('label=com.docker.compose.config-hash')) console.log('runner');
     if (process.env.TEST_CHECKOUT) console.log('runner\\t' + process.env.TEST_CHECKOUT);
     process.exit(Number(process.env.TEST_INSPECT_EXIT || 0));
 }
@@ -216,6 +217,16 @@ test('another checkout using the same project is rejected before coverage, servi
         assert.equal(f.read('.env'), 'COMPOSE_PROJECT_NAME=client-shop\n');
         assert.equal(fs.existsSync(path.join(f.root, '.runtime/workflow.lock')), false);
     }
+});
+
+test('a standalone container inheriting runner image labels does not hide a genuine checkout conflict', t => {
+    const f = workspace(t);
+    const inherited = {TEST_STANDALONE: '1'};
+    const matching = f.run('bin/application-compose', ['ps'], {...inherited, TEST_CHECKOUT: f.root});
+    assert.equal(matching.status, 0, matching.stderr);
+    const conflict = f.run('bin/application-compose', ['ps'], {...inherited, TEST_CHECKOUT: workspace(t).root});
+    assert.notEqual(conflict.status, 0);
+    assert.match(conflict.stderr, /another checkout/);
 });
 
 test('matching checkout labels and filesystem aliases still allow Compose commands', t => {

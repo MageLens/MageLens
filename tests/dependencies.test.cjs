@@ -378,10 +378,10 @@ test('failed dependency resolution preserves the working manifest and lock', t =
 for (const platform of ['magento', 'mageos']) {
 for (const [theme, runner] of [['luma', 'cypress'], ['hyva', 'cypress'], ['luma', 'playwright'], ['hyva', 'playwright']]) {
 for (const containerOnly of [false, true]) {
-test(`installer selects ${platform}/${theme}/${runner} with ${containerOnly ? 'container-only' : 'host'} HTTPS`, t => {
+const checkDemo = platform === 'mageos' && theme === 'luma' && containerOnly;
+for (const [demo, debug] of checkDemo ? [[false, true], [true, false], [true, true]] : [[false, containerOnly]]) {
+test(`installer selects ${platform}/${theme}/${runner}${demo ? ' demo' : ''} in ${debug ? 'Debug' : 'Fast'} mode with ${containerOnly ? 'container-only' : 'host'} HTTPS`, t => {
     const directory = workspace(t);
-    // Container-only cases also cover Debug mode; host cases cover the default Fast mode.
-    const debug = containerOnly;
     for (const file of ['install.sh', 'bin/environment', 'bin/install', 'bin/common', 'bin/compose-project', 'bin/dependencies', 'bin/build-php-image', 'bin/prepare-images', 'bin/sync-runner-dependencies', 'bin/expose-tools', 'bin/application-domain', 'bin/production-deploy']) {
         fs.mkdirSync(path.dirname(path.join(directory, file)), {recursive: true});
         fs.copyFileSync(path.join(root, file), path.join(directory, file));
@@ -422,8 +422,25 @@ if (args.at(-1) === '/application/docker/php/xml-compiled-provenance.php') conso
 `;
     for (const command of ['docker', 'git', 'sudo']) fs.writeFileSync(path.join(commands, command), script, {mode: 0o755});
     const project = containerOnly ? `client-${platform}-${theme}-${runner}` : 'magelens';
-    execFileSync('bash', ['install.sh', ...(platform === 'mageos' ? ['--mageos'] : []), ...(theme === 'hyva' ? ['--hyva'] : []), ...(runner === 'playwright' ? ['--playwright'] : []), ...(containerOnly ? ['--container-only', '--project-name', project, '--php', phpSeries] : []), ...(debug ? ['--debug'] : []), 'shop.magelens.test'],
-        {cwd: directory, env: {...process.env, COMPOSE_PROJECT_NAME: '', PATH: `${commands}:${process.env.PATH}`}, stdio: 'pipe'});
+    fs.writeFileSync(path.join(directory, 'bin/install-demo'), 'install_demo() { :; }\nresolve_demo_dependencies() { :; }\n');
+    fs.writeFileSync(path.join(directory, 'bin/run-coverage'), `#!/bin/bash
+set -eu
+test -f .runtime/installed
+mkdir .runtime/workflow.lock
+trap 'rmdir .runtime/workflow.lock' EXIT
+echo "$MAGELENS_RUNNER" >> coverage-calls
+exit "$REPORT_EXIT"
+`, {mode: 0o755});
+    const expected = demo && runner === 'playwright' ? 23 : 0;
+    const result = spawnSync('bash', ['install.sh', ...(demo ? ['--demo'] : []), ...(debug ? ['--debug'] : []), ...(platform === 'mageos' ? ['--mageos'] : []), ...(theme === 'hyva' ? ['--hyva'] : []), ...(runner === 'playwright' ? ['--playwright'] : []), ...(containerOnly ? ['--container-only', '--project-name', project, '--php', phpSeries] : []), 'shop.magelens.test'],
+        {cwd: directory, env: {...process.env, COMPOSE_PROJECT_NAME: '', REPORT_EXIT: String(expected), PATH: `${commands}:${process.env.PATH}`}, encoding: 'utf8'});
+    assert.equal(result.status, expected, result.stderr);
+    const coverageCalls = path.join(directory, 'coverage-calls');
+    if (demo) {
+        assert.equal(fs.readFileSync(coverageCalls, 'utf8'), runner + '\n');
+        assert.doesNotMatch(result.stdout, /Prepare sample data|Run \.\/bin\/run-coverage/);
+    } else assert.equal(fs.existsSync(coverageCalls), false);
+    assert.equal(fs.existsSync(path.join(directory, '.runtime/workflow.lock')), false);
     const calls = fs.readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse);
     assert.ok(calls.filter(call => call.command === 'docker' && call.args[0] === 'compose' && !call.args.includes('version')).every(call => call.project === project));
     assert.equal(fs.readFileSync(path.join(directory, '.runtime/compose-project-name'), 'utf8'), project + '\n');
@@ -513,6 +530,7 @@ if (args.at(-1) === '/application/docker/php/xml-compiled-provenance.php') conso
     }
     assert.equal(fs.readFileSync(path.join(directory, '.runtime/installed'), 'utf8'), '7\n');
 });
+}
 }
 }
 }

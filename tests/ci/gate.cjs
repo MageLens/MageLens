@@ -33,9 +33,10 @@ function verifyCase(entry, evidence, directory, context) {
     const installation = read(path.join(directory, 'installation.json'));
     assert.ok(run.id);
     assert.equal(run.runner, entry.runner);
-    // Equivalence compares Fast mode reports only; the Debug job is qualified by its own result.
-    assert.equal(evidence.mode, 'production', 'The case did not run in Fast mode');
-    assert.deepEqual(run.mode, {magelens: 'fast', magento: 'production'}, 'The report was not collected in Fast mode');
+    const mode = entry.debug ? {magelens: 'debug', magento: 'developer'} : {magelens: 'fast', magento: 'production'};
+    const label = entry.debug ? 'Debug' : 'Fast';
+    assert.equal(evidence.mode, mode.magento, `The case did not run in ${label} mode`);
+    assert.deepEqual(run.mode, mode, `The report was not collected in ${label} mode`);
     assert.equal(results.run, run.id);
     assert.equal(summary.run, run.id);
     for (const key of ['platform', 'theme', 'runner']) assert.equal(installation[key], entry[key]);
@@ -76,9 +77,11 @@ function gate() {
     const reports = [], themeReports = [], runIds = new Set();
     const previews = previewConfiguration();
     let previewProvenance;
-    for (const entry of cases) {
+    const debugCase = cases.find(entry => entry.id === 'ubuntu-latest-mageos-luma-playwright');
+    for (const entry of [...cases, {...debugCase, debug: true}]) {
+        const name = entry.debug ? `${entry.id}-debug` : entry.id;
         try {
-            const artifact = `case-${entry.id}-attempt-${process.env.GITHUB_RUN_ATTEMPT}`;
+            const artifact = `case-${name}-attempt-${process.env.GITHUB_RUN_ATTEMPT}`;
             const directory = path.join(root, artifact, 'coverage');
             const evidence = read(path.join(root, artifact, 'evidence.json'));
             const id = verifyCase(entry, evidence, directory,
@@ -86,10 +89,12 @@ function gate() {
             if (previewProvenance === undefined) previewProvenance = evidence.dependencyPreviews || {};
             else assert.deepEqual(evidence.dependencyPreviews || {}, previewProvenance, 'Cases tested different library sources or archives');
             assert.ok(!runIds.has(id), 'Duplicate collection run ID');
+            // Debug has its own mode-sensitive expectations and is outside the eight-way comparison.
+            if (entry.debug) continue;
             runIds.add(id);
             themeReports.push({...entry, snapshot: readProjection(directory, snapshotFile)});
             reports.push(directory);
-        } catch (error) { errors.push(`${entry.id}: ${error.message}`); }
+        } catch (error) { errors.push(`${name}: ${error.message}`); }
     }
     if (reports.length === cases.length) {
         try {

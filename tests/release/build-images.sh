@@ -29,8 +29,8 @@ if [[ " $image_kinds " == *' php '* || " $image_kinds " == *' php-8.5 '* ]]; the
 fi
 for kind in $image_kinds; do
     image="magelens-release-$kind:build"
+    fingerprint=$(node bin/image-inputs.cjs inputs "$kind")
     if [[ "$kind" == php || "$kind" == php-8.5 ]]; then
-        fingerprint=$(node bin/image-inputs.cjs inputs "$kind")
         series=8.4
         [[ "$kind" != php-8.5 ]] || series=8.5
         select_php "$series"
@@ -60,6 +60,8 @@ for kind in $image_kinds; do
         fi
     fi
     [[ "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" == "$MAGELENS_IMAGE_PLATFORM" ]] || fail 'Image architecture does not match the builder.'
+    image_inputs=$(docker image inspect --format '{{index .Config.Labels "org.magelens.inputs"}}' "$image")
+    [[ "$image_inputs" == "$fingerprint" ]] || fail "$kind ($MAGELENS_IMAGE_PLATFORM) has input fingerprint $image_inputs, expected $fingerprint."
     [[ "$mode" == publish ]] || continue
     # Push directly: Docker/OCI archives never enter Actions artifact storage.
     # A retry must not move the tag off the currently published digest. GHCR

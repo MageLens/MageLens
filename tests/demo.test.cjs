@@ -8,17 +8,20 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {test} = require('node:test');
+const {Config, Parser} = require('html-validate');
+const {writeStyles} = require('@magelens/core/shared-coverage/v1');
 const {projectFile} = require('./project-path.cjs');
 const {controllerFiles} = require('./demo/coverage.cjs');
+const {verifySampleRelease} = require('./demo/verify-sample-release.cjs');
 
 const commit = 'a'.repeat(40);
-const cases = ['luma-cypress', 'luma-playwright', 'hyva-cypress', 'hyva-playwright'];
+const cases = ['luma-cypress', 'luma-playwright'];
+
+const pins = require(projectFile('docker/demo.lock.json'));
+const revisions = {magelens: {repository: 'MageLens/MageLens', commit}, pins};
 
 function journeys(status = 'passed') {
-    return [
-        {title: 'lets a reader open a published article from the blog', status: 'passed'},
-        {title: 'filters category articles and keeps unpublished content private', status}
-    ];
+    return pins.journeys.map((title, index) => ({title, status: index === 1 ? status : 'passed'}));
 }
 
 function workspace(t) {
@@ -31,10 +34,12 @@ function report(directory, name, attempt, status = 'passed') {
     const [theme, runner] = name.split('-');
     const source = path.join(directory, `demo-report-${name}-attempt-${attempt}`);
     fs.mkdirSync(source, {recursive: true});
+    writeStyles(source);
     fs.writeFileSync(path.join(source, 'index.html'), '<h1>Coverage</h1>');
     const coverage = {covered: 0, total: 8, percent: '0.00',
         controllers: controllerFiles.map(file => ({file, covered: 0, total: 4}))};
-    fs.writeFileSync(path.join(source, 'demo-result.json'), JSON.stringify({commit, theme, runner, run: name, coverage, tests: journeys(status)}));
+    fs.writeFileSync(path.join(source, 'demo-result.json'), JSON.stringify({commit, theme, runner, run: name,
+        browser: 'chrome', coverage, revisions, tests: journeys(status)}));
     fs.writeFileSync(path.join(source, 'summary.json'), JSON.stringify({run: name}));
     return source;
 }
@@ -45,29 +50,111 @@ function assemble(directory, matrixResult = 'success') {
     ], {encoding: 'utf8'});
 }
 
-test('successful demo publication requires all four reports from the current attempt', t => {
+function landingPage(directory) {
+    const site = path.join(directory, 'site');
+    const html = fs.readFileSync(path.join(site, 'index.html'), 'utf8');
+    const dom = new Parser(Config.empty().resolve()).parseHtml(html);
+    assert.equal(dom.querySelector('h1').textContent, 'MageLens demo coverage reports');
+    assert.ok(!html.includes(commit));
+    assert.doesNotMatch(html, /commit|demo-result\.json|test result/i);
+    const stylesheet = dom.querySelector('link[rel="stylesheet"]').getAttributeValue('href');
+    assert.ok(fs.existsSync(path.join(site, stylesheet)), stylesheet);
+    assert.doesNotMatch(html, /hyva|hyvä/i);
+    return dom.querySelectorAll('nav a').map(link => [link.textContent, link.getAttributeValue('href')]);
+}
+
+test('successful demo publication requires both Luma reports from the current attempt', t => {
     const directory = workspace(t);
     for (const name of cases) report(directory, name, 1);
     report(directory, 'luma-playwright', 2);
+    report(directory, 'hyva-cypress', 2);
     const partial = assemble(directory);
     assert.notEqual(partial.status, 0);
-    assert.match(partial.stderr, /Successful demo matrix is missing reports from attempt 2/);
+    assert.match(partial.stderr, /Successful demo matrix is missing reports from attempt 2: luma-cypress/);
     assert.equal(fs.existsSync(path.join(directory, 'site')), false);
 
-    for (const name of cases.filter(name => name !== 'luma-playwright')) report(directory, name, 2);
+    report(directory, 'luma-cypress', 2);
     const complete = assemble(directory);
     assert.equal(complete.status, 0, complete.stderr);
     const published = JSON.parse(fs.readFileSync(path.join(directory, 'site/publication.json'), 'utf8'));
     assert.deepEqual(published, {commit, cases, matrixResult: 'success'});
+    assert.equal(fs.existsSync(path.join(directory, 'site/hyva-cypress')), false);
+    assert.deepEqual(landingPage(directory), [
+        ['Cypress', 'luma-cypress/index.html'], ['Playwright', 'luma-playwright/index.html']
+    ]);
+});
+
+test('partial demo publication shows only the current Luma runner', t => {
+    const directory = workspace(t);
+    report(directory, 'luma-cypress', 1);
+    report(directory, 'luma-playwright', 2);
+    report(directory, 'hyva-playwright', 2);
+    const result = assemble(directory, 'failure');
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(landingPage(directory), [['Playwright', 'luma-playwright/index.html']]);
 });
 
 test('a successful matrix cannot publish a failed journey', t => {
     const directory = workspace(t);
-    for (const name of cases) report(directory, name, 2, name === 'hyva-playwright' ? 'failed' : 'passed');
+    for (const name of cases) report(directory, name, 2, name === 'luma-playwright' ? 'failed' : 'passed');
     const result = assemble(directory);
     assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /Both demo journeys must pass/);
+    assert.match(result.stderr, /All demo journeys must pass/);
     assert.equal(fs.existsSync(path.join(directory, 'site')), false);
+});
+
+test('verification reads an existing release and resolves both lightweight and annotated tags', () => {
+    const {repository, commit, tag} = pins.samples;
+    const ref = `refs/tags/${tag}`;
+    const release = {tagName: tag, isDraft: false, publishedAt: '2026-12-12T12:00:00Z'};
+    function verify(refs, metadata = release) {
+        verifySampleRelease(pins.samples, (command, args) => {
+            if (command === 'gh') {
+                assert.deepEqual(args, ['release', 'view', tag, '--repo', repository, '--json', 'tagName,isDraft,publishedAt']);
+                return JSON.stringify(metadata);
+            }
+            assert.equal(command, 'git');
+            assert.deepEqual(args, ['ls-remote', '--exit-code', '--tags', `https://github.com/${repository}.git`, ref, `${ref}^{}`]);
+            return refs;
+        });
+    }
+    verify(`${commit}\t${ref}\n`);
+    verify(`${'b'.repeat(40)}\t${ref}\n${commit}\t${ref}^{}\n`);
+    assert.throws(() => verify(`${'b'.repeat(40)}\t${ref}\n`), /resolves to .* expected/);
+    assert.throws(() => verify(`${commit}\t${ref}\n`, {...release, isDraft: true}), /Publish .* before qualifying/);
+    assert.throws(() => verifySampleRelease(pins.samples, () => { throw new Error('release not found'); }), /release not found/);
+});
+
+test('a qualification retry records the same pinned release using only the new attempt reports', t => {
+    const directory = workspace(t);
+    function qualify(attempt) {
+        const output = path.join(directory, `demo-combination-${attempt}.json`);
+        const result = spawnSync(process.execPath, [path.join(__dirname, 'demo/qualify.cjs'),
+            directory, output, commit, '42', String(attempt)], {encoding: 'utf8'});
+        return {...result, output};
+    }
+    for (const name of cases) report(directory, name, 1);
+    const initial = qualify(1);
+    assert.equal(initial.status, 0, initial.stderr);
+    const original = fs.readFileSync(initial.output, 'utf8');
+    const manifest = JSON.parse(original);
+    assert.deepEqual(manifest, {...revisions, qualification: {run: '42', attempt: 1, cases: cases.map(name => {
+        const [theme, runner] = name.split('-');
+        return {theme, runner, browser: 'chrome', passed: pins.journeys.length};
+    })}});
+
+    report(directory, 'luma-cypress', 2);
+    const partial = qualify(2);
+    assert.notEqual(partial.status, 0);
+    assert.match(partial.stderr, /missing reports from attempt 2/);
+    assert.equal(fs.existsSync(partial.output), false);
+
+    report(directory, 'luma-playwright', 2);
+    const retry = qualify(2);
+    assert.equal(retry.status, 0, retry.stderr);
+    assert.deepEqual(JSON.parse(fs.readFileSync(retry.output, 'utf8')),
+        {...manifest, qualification: {...manifest.qualification, attempt: 2}});
+    assert.equal(fs.readFileSync(initial.output, 'utf8'), original);
 });
 
 test('a failed journey with zero coverage can be staged and published for the current attempt', t => {
@@ -81,61 +168,104 @@ test('a failed journey with zero coverage can be staged and published for the cu
     }
     write('run.json', {id: 'demo', runner: 'playwright'});
     write('.site/summary.json', {run: 'demo'});
+    const receipt = path.join(directory, 'demo-install.json');
+    fs.writeFileSync(receipt, JSON.stringify(revisions));
     function verify(counters, status = 'passed', coverageOutcome = 'success') {
-        write('playwright-results.json', {run: 'demo', totalPassed: status === 'passed' ? 2 : 1,
-            totalTests: 2, tests: journeys(status)});
+        write('playwright-results.json', {run: 'demo', totalPassed: pins.journeys.length - Number(status !== 'passed'),
+            totalTests: pins.journeys.length, tests: journeys(status)});
         write('php/line-coverage.json', Object.fromEntries(controllerFiles.map(file => [file, counters])));
         return spawnSync(process.execPath, [
-            path.join(__dirname, 'demo/verify-report.cjs'), coverage, output, 'playwright', 'luma', commit, coverageOutcome
+            path.join(__dirname, 'demo/verify-report.cjs'), coverage, output, 'playwright', 'luma', commit, coverageOutcome, receipt
         ], {encoding: 'utf8'});
     }
     const resultFile = path.join(output, 'demo-result.json');
     const noHits = [0, 0, 0, 0];
+    write('html-validation/results.json', {run: 'demo', audits: []});
+    const missingAudit = verify(noHits);
+    assert.notEqual(missingAudit.status, 0);
+    assert.match(missingAudit.stderr, /Missing the demo duplicate attribute finding/);
+    write('html-validation/results.json', {run: 'demo', audits: [
+        {test: 'opens a published article with a duplicate HTML attribute', messages: [{rule: 'no-dup-attr'}]}
+    ]});
     const passingJourney = verify(noHits);
     assert.equal(passingJourney.status, 0, passingJourney.stderr);
 
+    fs.writeFileSync(receipt, JSON.stringify({...revisions, magelens: {...revisions.magelens, commit: 'b'.repeat(40)}}));
+    const mismatchedRevision = verify(noHits);
+    assert.notEqual(mismatchedRevision.status, 0);
+    assert.equal(fs.existsSync(resultFile), false);
+    fs.writeFileSync(receipt, JSON.stringify(revisions));
+
     const mismatchedOutcome = verify(noHits, 'failed');
     assert.notEqual(mismatchedOutcome.status, 0);
-    assert.match(mismatchedOutcome.stderr, /Both demo journeys must pass/);
+    assert.match(mismatchedOutcome.stderr, /All demo journeys must pass/);
     assert.equal(fs.existsSync(resultFile), false);
 
     const verified = verify(noHits, 'failed', 'failure');
     assert.equal(verified.status, 0, verified.stderr);
     fs.copyFileSync(path.join(coverage, '.site/summary.json'), path.join(output, 'summary.json'));
-    report(directory, 'hyva-cypress', 2);
-    report(directory, 'luma-cypress', 1);
+    report(directory, 'luma-cypress', 2);
 
     const publication = assemble(directory, 'failure');
     assert.equal(publication.status, 0, publication.stderr);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(directory, 'site/publication.json'), 'utf8')), {
-        commit, cases: ['luma-playwright', 'hyva-cypress'], matrixResult: 'failure'
+        commit, cases, matrixResult: 'failure'
     });
     const published = JSON.parse(fs.readFileSync(path.join(directory, 'site/luma-playwright/demo-result.json'), 'utf8'));
     assert.equal(published.tests[1].status, 'failed');
     assert.equal(published.coverage.covered, 0);
     assert.equal(published.coverage.percent, '0.00');
     assert.match(fs.readFileSync(path.join(directory, 'site/index.html'), 'utf8'), /demo jobs failed/);
+    assert.deepEqual(landingPage(directory), [
+        ['Cypress', 'luma-cypress/index.html'], ['Playwright', 'luma-playwright/index.html']
+    ]);
 });
 
 test('demo workflows verify failed runs without making CI successful', () => {
     const reports = fs.readFileSync(path.join(__dirname, '../.github/workflows/demo-reports.yml'), 'utf8');
     const coverageStep = reports.split('id: coverage')[1].split('id: verify')[0];
-    assert.match(coverageStep, /run: \.\/bin\/run-coverage/);
+    assert.match(reports, /matrix:\n\s+runner: \[cypress, playwright\]\n    env:/);
+    assert.doesNotMatch(reports, /hyva|matrix\.theme/);
+    assert.match(coverageStep, /"\$theme" == luma/);
+    assert.match(coverageStep, /--mageos --demo/);
+    assert.equal(reports.match(/\.\/install\.sh/g).length, 1);
+    assert.doesNotMatch(reports, /bin\/run-coverage/);
+    assert.match(coverageStep, /exit "\$status"/);
     assert.doesNotMatch(coverageStep, /continue-on-error/);
+    assert.match(reports, /\.\/install\.sh .*\n\s+read -r theme runner platform installed_php installed_mode/);
+    assert.match(coverageStep, /"\$installed_php" == "\$php_series" && "\$installed_mode" == fast/);
+    assert.doesNotMatch(reports, /fixtures\.cjs|demo-fixtures|SAMPLE_HTML_VALIDATION|n98-magerun2/);
     assert.match(reports, /if: .*steps\.coverage\.outcome == 'failure'/);
     assert.match(reports, /if: .*steps\.verify\.outcome == 'success'/);
+    assert.match(reports, /\npermissions:\n  contents: read\n/);
+    const qualificationJob = reports.split('\n  qualify:\n')[1];
+    assert.match(qualificationJob, /needs: report/);
+    assert.match(qualificationJob, /pattern: demo-report-\*-attempt-\$\{\{ github\.run_attempt \}\}/);
+    assert.match(qualificationJob, /name: demo-qualification-attempt-\$\{\{ github\.run_attempt \}\}/);
 
     const publisher = fs.readFileSync(path.join(__dirname, '../.github/workflows/demo-publish.yml'), 'utf8');
     assert.match(publisher, /if: .*needs\.reports\.result == 'failure'/);
+    assert.match(publisher, /on:\n  workflow_call:/);
+    assert.doesNotMatch(publisher, /^  push:/m);
+    assert.match(publisher, /release-sha: \$\{\{ inputs\.release-sha \}\}/);
+    assert.match(publisher, /Verify the MageLens prerelease before deployment/);
+
+    const release = fs.readFileSync(path.join(__dirname, '../.github/workflows/release.yml'), 'utf8');
+    const demo = release.split('\n  demo:\n')[1];
+    assert.match(demo, /needs: \[prepare, publish\]/);
+    assert.match(demo, /needs\.publish\.outputs\.prerelease == 'true' \|\| needs\.prepare\.outputs\.prerelease == 'true'/);
+    assert.match(demo, /uses: \.\/\.github\/workflows\/demo-publish\.yml/);
 });
 
-test('demo previews run only for pull requests targeting main and ignore run-ci labels', () => {
+test('demo previews run for main and demo pin updates and ignore run-ci labels', () => {
     const {decide} = require('./demo/trigger.cjs');
     const pr = (action, base, extra = {}) => ({action, pull_request: {base: {ref: base}}, ...extra});
-    const run = (event, eventName = 'pull_request') => decide(eventName, event).run;
+    const run = (event, eventName = 'pull_request', releaseSha, hasPinChange) => decide(eventName, event, releaseSha, hasPinChange).run;
     for (const action of ['opened', 'reopened', 'synchronize']) {
         assert.equal(run(pr(action, 'main')), true, `${action} to main`);
-        assert.equal(run(pr(action, 'release/next')), false, `${action} to release/next`);
+        assert.equal(run(pr(action, 'release/next')), false, `${action} to release/next without a pin update`);
+        assert.equal(run(pr(action, 'release/next'), 'pull_request', undefined, () => true), true,
+            `${action} to release/next with a pin update`);
     }
     for (const base of ['main', 'release/next']) {
         assert.equal(run(pr('labeled', base, {label: {name: 'run-ci'}})), false);
@@ -146,35 +276,57 @@ test('demo previews run only for pull requests targeting main and ignore run-ci 
     assert.equal(run(pr('edited', 'main', {changes: {base: {ref: {from: 'release/next'}}}})), true);
     assert.equal(run(pr('edited', 'release/next', {changes: {base: {ref: {from: 'main'}}}})), false);
     assert.equal(run(pr('edited', 'main', {changes: {title: {from: 'Old'}}})), false);
+    assert.equal(run(pr('edited', 'release/next', {changes: {title: {from: 'Old'}}}),
+        'pull_request', undefined, () => true), false);
     assert.equal(run(pr('closed', 'main')), false);
-    assert.equal(run({ref: 'refs/heads/main'}, 'push'), true, 'Keep the separate Pages publisher working');
-    assert.equal(run({ref: 'refs/heads/release/next'}, 'push'), false);
+    assert.equal(run({ref: 'refs/heads/main'}, 'push'), false);
+    assert.equal(run({}, 'workflow_dispatch'), false);
+    assert.equal(run({}, 'workflow_dispatch', commit), true, 'Prepare reports for a published MageLens prerelease');
 });
 
 test('demo report trigger writes its decision for the report jobs', t => {
     const directory = workspace(t);
     const event = path.join(directory, 'event.json'), output = path.join(directory, 'output');
     fs.writeFileSync(event, JSON.stringify({action: 'synchronize', pull_request: {base: {ref: 'release/next'}}}));
-    const result = spawnSync(process.execPath, [path.join(__dirname, 'demo/trigger.cjs')], {encoding: 'utf8',
-        env: {...process.env, GITHUB_EVENT_NAME: 'pull_request', GITHUB_EVENT_PATH: event, GITHUB_OUTPUT: output}});
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(fs.readFileSync(output, 'utf8'), 'run=false\n');
-    assert.match(result.stdout, /Skipping demo reports: the pull request targets release\/next\./);
+    const git = (...args) => execFileSync('git', args, {cwd: directory, stdio: 'pipe'});
+    git('init', '--quiet');
+    git('config', 'user.name', 'MageLens');
+    git('config', 'user.email', 'tests@example.com');
+    git('commit', '--quiet', '--allow-empty', '-m', 'Base');
+    git('commit', '--quiet', '--allow-empty', '-m', 'Unrelated change');
+    const check = (expected, message) => {
+        fs.writeFileSync(output, '');
+        const result = spawnSync(process.execPath, [path.join(__dirname, 'demo/trigger.cjs')], {
+            cwd: directory, encoding: 'utf8',
+            env: {...process.env, GITHUB_EVENT_NAME: 'pull_request', GITHUB_EVENT_PATH: event, GITHUB_OUTPUT: output}
+        });
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(fs.readFileSync(output, 'utf8'), `run=${expected}\n`);
+        assert.match(result.stdout, message);
+    };
+    check(false, /Skipping demo reports: .*without a qualifying change/);
+    fs.mkdirSync(path.join(directory, 'compose/docker'), {recursive: true});
+    fs.writeFileSync(path.join(directory, 'compose/docker/demo.lock.json'), JSON.stringify(pins));
+    git('add', 'compose/docker/demo.lock.json');
+    git('commit', '--quiet', '-m', 'Add demo pins');
+    check(true, /Preparing demo reports: the pull request updates the demo pins/);
 
     const workflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/demo-reports.yml'), 'utf8');
     const on = workflow.split('\non:\n')[1].split('\npermissions:')[0];
-    assert.match(on, /branches: \[main\]/);
+    assert.match(on, /branches: \[main, release\/next\]/);
+    assert.doesNotMatch(on, /^  push:/m);
     assert.match(on, /types: \[opened, reopened, synchronize, edited\]/);
     assert.doesNotMatch(on, /paths/, 'a path filter would skip mandatory runs for pull requests to main');
     const triggerJob = workflow.split('\n  trigger:\n')[1].split('\n  report:\n')[0];
     assert.match(triggerJob, /outputs:\n\s+run: \$\{\{ steps\.decide\.outputs\.run \}\}/);
-    assert.match(triggerJob, /sparse-checkout: tests\/demo\n/, 'the trigger job checks out its script');
-    assert.match(triggerJob, /- id: decide\n\s+run: node tests\/demo\/trigger\.cjs/);
+    assert.match(triggerJob, /sparse-checkout: \|\n\s+\/tests\/demo\/\n/, 'the trigger job checks out its script');
+    assert.match(triggerJob, /- id: decide\n[\s\S]*run: node tests\/demo\/trigger\.cjs/);
+    assert.match(triggerJob, /if: steps\.decide\.outputs\.run == 'true'[\s\S]*run: node tests\/demo\/verify-sample-release\.cjs/);
     const reportJob = workflow.split('\n  report:\n')[1];
     assert.match(reportJob, /needs: trigger\n\s+if: \$\{\{ needs\.trigger\.outputs\.run == 'true' \}\}/);
     // Only jobs that run may cancel a running preparation, and matrix jobs must not cancel each other.
     assert.equal(workflow.split('\njobs:')[0].includes('concurrency'), false);
-    assert.match(reportJob, /concurrency:\n\s+group: .*\$\{\{ matrix\.theme \}\}-\$\{\{ matrix\.runner \}\}\n\s+cancel-in-progress: true/);
+    assert.match(reportJob, /concurrency:\n\s+group: .*luma-\$\{\{ matrix\.runner \}\}\n\s+cancel-in-progress: true/);
 });
 
 test('Pages assembly rejects a receipt with invalid coverage counts', t => {
@@ -193,39 +345,137 @@ test('demo reinstall restores a removed spec and preserves existing user files',
     const directory = workspace(t);
     const module = path.join(directory, 'src/app/code/Magefan/Blog');
     const helper = projectFile('bin/install-demo');
-    const source = fs.readFileSync(helper, 'utf8');
-    const blog = source.match(/local blog_sha=([a-f0-9]+)/)[1];
-    const samples = source.match(/local samples_sha=([a-f0-9]+)/)[1];
+    const {samples, blog} = pins;
     function write(file, contents, options) {
         fs.mkdirSync(path.dirname(file), {recursive: true});
         fs.writeFileSync(file, contents, options);
     }
-    write(path.join(module, '.magelens-demo'), blog + '\n');
-    write(path.join(directory, '.runtime/demo-samples-playwright'), samples + '\n');
+    write(path.join(module, '.magelens-demo'), blog.commit + '\n');
+    fs.mkdirSync(path.join(directory, '.runtime'));
     write(path.join(module, 'Test/Playwright/support.js'), 'user helper');
     write(path.join(module, 'Test/Playwright/custom.spec.js'), 'user spec');
+    const imports = `// SampleTests
+
+const { test } = require('@playwright/test');
+const { prepare: blog } = require('./fixtures.cjs');`;
     for (const [file, contents] of [
-        ['Playwright/blog.spec.js', 'sample spec'],
-        ['Playwright/support.js', 'sample helper'],
-        ['Playwright/fixtures.cjs', 'Playwright sample fixtures']
+        ['Playwright/blog-admin.spec.js', imports + `
+const { signInToAdmin } = require('./helpers/admin/sign-in');
+
+test.describe('Magefan Blog Admin', () => {
+    test.describe.configure({ timeout: 180000 });
+
+});
+`],
+        ['Playwright/blog.spec.js', imports + `
+const { openBlog, seeBlog } = require('./helpers/blog/home');
+
+    test('opens a published article with a duplicate HTML attribute', async ({ page }) => {
+        const { path, invalidMarkup } = await blog('htmlAudit');
+
+        await seeArticle(page, invalidMarkup);
+    });
+`],
+        ['Playwright/runner.cjs', 'sample helper'],
+        ['Playwright/playwright.config.cjs', 'sample config'],
+        ['Playwright/package.json', '{}'],
+        ['Playwright/package-lock.json', '{}'],
+        ['Playwright/fixtures.cjs', 'Playwright sample fixtures\n\nmodule.exports = { prepare, configureStore };\n'],
+        ['Playwright/fixtures/journeys.js', 'journey definitions\n\nmodule.exports = { prepareJourney };\n']
     ]) write(path.join(directory, 'sample/Test', file), contents);
 
     const archive = path.join(directory, 'sample.tar.gz');
     execFileSync('tar', ['-czf', archive, '-C', directory, 'sample']);
     write(path.join(directory, 'commands/wget'), '#!/bin/sh\ncp "$SAMPLE_ARCHIVE" "$2"\n', {mode: 0o755});
-    const result = spawnSync('bash', ['-euc', `
+    const install = () => spawnSync('bash', ['-euc', `
+        ROOT=$(dirname "$(dirname "$1")")
         source "$1"
+        dc() { printf '%s %s %s\\n' "$SAMPLE_SHA" "$BLOG_SHA" "$BLOG_VERSION"; }
+        say() { :; }
         apply_demo_blog_patch() { :; }
         download_with_retry() { "$@"; }
         fail() { echo "$*" >&2; exit 1; }
         install_demo
     `, 'bash', helper], {
         cwd: directory, encoding: 'utf8',
-        env: {...process.env, MAGELENS_RUNNER: 'playwright', SAMPLE_ARCHIVE: archive, PATH: `${directory}/commands:${process.env.PATH}`}
+        env: {...process.env, MAGELENS_RUNNER: 'playwright', SAMPLE_ARCHIVE: archive,
+            SAMPLE_SHA: samples.commit, BLOG_SHA: blog.commit, BLOG_VERSION: blog.version, PATH: `${directory}/commands:${process.env.PATH}`}
     });
+    const result = install();
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(fs.readFileSync(path.join(module, 'Test/Playwright/blog.spec.js'), 'utf8'), 'sample spec');
-    assert.equal(fs.readFileSync(path.join(module, 'Test/Playwright/fixtures.cjs'), 'utf8'), 'Playwright sample fixtures');
+    const installed = fs.readFileSync(path.join(module, 'Test/Playwright/blog.spec.js'), 'utf8');
+    assert.match(installed, /playwright\/support\.cjs/);
+    assert.match(installed, /await mageLensValidateHtml\(page\)/);
+    assert.match(fs.readFileSync(path.join(module, 'Test/Playwright/blog-admin.spec.js'), 'utf8'), /demo\/runner\.cjs/);
+    const reinstall = install();
+    assert.equal(reinstall.status, 0, reinstall.stderr);
+    for (const file of ['fixtures.cjs', 'fixtures/journeys.js']) {
+        assert.deepEqual(fs.readFileSync(path.join(module, 'Test/Playwright', file)),
+            fs.readFileSync(path.join(directory, 'sample/Test/Playwright', file)));
+    }
     assert.equal(fs.readFileSync(path.join(module, 'Test/Playwright/support.js'), 'utf8'), 'user helper');
     assert.equal(fs.readFileSync(path.join(module, 'Test/Playwright/custom.spec.js'), 'utf8'), 'user spec');
+
+    const fixture = path.join(module, 'Test/Playwright/fixtures.cjs');
+    write(fixture, 'custom fixtures');
+    const changed = install();
+    assert.notEqual(changed.status, 0);
+    assert.match(changed.stderr, /differs from SampleTests/);
+    assert.equal(fs.readFileSync(fixture, 'utf8'), 'custom fixtures');
+    assert.equal(fs.readdirSync(path.join(directory, '.runtime')).length, 0);
+});
+
+test('the demo runner relays each journey on demand, keeping returned data off the console', t => {
+    const directory = workspace(t);
+    const demo = path.join(directory, 'docker/demo');
+    const bin = path.join(directory, 'bin');
+    fs.mkdirSync(demo, {recursive: true});
+    fs.mkdirSync(bin);
+    for (const file of ['run.sh', 'runner.cjs']) fs.copyFileSync(projectFile('docker/demo', file), path.join(demo, file));
+    fs.writeFileSync(path.join(bin, 'common'), `
+set -euo pipefail
+ROOT=$PWD
+fail() { echo "$*" >&2; exit 1; }
+`);
+    fs.writeFileSync(path.join(bin, 'n98-magerun2'), '#!/bin/sh\ntest "$MAGELENS_MAGERUN_PREPARE" = 1 && touch prepared\n', {mode: 0o755});
+    fs.writeFileSync(path.join(bin, 'environment'), `
+runner_exec() { shift 3; "$@"; }
+web_exec() { echo test-ca; }
+php_exec() {
+    if [[ "$1" == bash ]]; then echo https://shop.test/; return; fi
+    [[ -e prepared && "$*" == *"MAGENTO_BASE_URL=https://shop.test/ -e MAGENTO_DB_HOST=db -e MAGENTO_ADMIN_USER=application"* ]] || return 1
+    if [[ "\${@: -1}" == Playwright ]]; then
+        [[ "$*" != *MAGENTO_CA_FILE* ]] || return 1
+        echo configured >> requests
+        return
+    fi
+    read -r ca
+    [[ "$ca" == test-ca ]] || return 1
+    echo "\${@: -2}" >> requests
+    [[ "\${@: -1}" != invalid ]] || return 1
+    echo '{"value":"private-result"}'
+}
+`);
+    fs.writeFileSync(path.join(directory, 'suite.cjs'), `
+const {prepare} = require('./docker/demo/runner.cjs');
+const assert = require('node:assert/strict');
+(async () => {
+    assert.equal((await prepare('article')).value, 'private-result');
+    await assert.rejects(prepare('invalid'), /setup failed/);
+    assert.equal((await prepare('htmlAudit')).value, 'private-result');
+    process.exitCode = 23;
+})();
+`);
+    const run = argument => spawnSync('bash', ['docker/demo/run.sh', 'Playwright', argument], {
+        cwd: directory, encoding: 'utf8', timeout: 10000,
+        env: {...process.env, TMPDIR: directory, MAGELENS_RUNNER: 'playwright', MAGENTO_ADMIN_USER: 'application'}
+    });
+    const setup = run('--configure-store');
+    assert.equal(setup.status, 0, setup.stderr);
+    const result = run('suite.cjs');
+    assert.equal(result.status, 23, result.stderr);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-result/);
+    assert.equal(fs.readFileSync(path.join(directory, 'requests'), 'utf8'),
+        'configured\nPlaywright article\nPlaywright invalid\nPlaywright htmlAudit\n');
+    assert.ok(!fs.readdirSync(directory).some(file => file.startsWith('magelens-demo.')));
 });

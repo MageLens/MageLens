@@ -112,7 +112,9 @@ function prepare({plain = false, runtimeOnly = false, updateReadme = false, them
     fs.copyFileSync('.runtime/template-manifest.json', 'coverage/template-manifest.json');
     if (updateReadme) setBadgeSection('Coverage has not completed for the current run.');
     console.log(`Prepared fresh coverage run ${run.id}.`);
-    if (process.env.APPLICATION_DOMAIN) console.log(`Watch tests at https://${process.env.APPLICATION_DOMAIN}:${process.env.RUNNER_VIEW_PORT || process.env.CYPRESS_VIEW_PORT || 6080}/`);
+    // Compose supplies the published port (including its default). Existing-store adapters publish none.
+    const viewerPort = process.env.RUNNER_VIEW_PORT || process.env.CYPRESS_VIEW_PORT;
+    if (process.env.APPLICATION_DOMAIN && viewerPort) console.log(`Watch tests at https://${process.env.APPLICATION_DOMAIN}:${viewerPort}/`);
 }
 
 if (require.main === module) {

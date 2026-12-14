@@ -4,8 +4,11 @@
 
 name: Publish demo reports
 on:
-  push:
-    branches: [main]
+  workflow_call:
+    inputs:
+      release-sha:
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -13,8 +16,10 @@ permissions:
 jobs:
   reports:
     uses: ./.github/workflows/demo-reports.yml
+    with:
+      release-sha: ${{ inputs.release-sha }}
   publish:
-    name: Publish merged demo reports to GitHub Pages
+    name: Publish prerelease demo reports to GitHub Pages
     if: ${{ !cancelled() && (needs.reports.result == 'success' || needs.reports.result == 'failure') }}
     needs: reports
     runs-on: ubuntu-latest
@@ -27,39 +32,40 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     concurrency:
-      group: demo-pages-main
+      group: demo-pages
       cancel-in-progress: false
     env:
       DEMO_MATRIX_RESULT: ${{ needs.reports.result }}
+      RELEASE_SHA: ${{ inputs.release-sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ inputs.release-sha }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: demo-report-*-attempt-${{ github.run_attempt }}
           path: demo-reports
-      - name: Assemble site files from this merge
-        run: node tests/demo/assemble-site.cjs demo-reports demo-site "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT" "$DEMO_MATRIX_RESULT"
-      - name: Confirm this commit is still main
-        id: candidate
+      - name: Assemble site files from the prerelease
+        run: node tests/demo/assemble-site.cjs demo-reports demo-site "$RELEASE_SHA" "$GITHUB_RUN_ATTEMPT" "$DEMO_MATRIX_RESULT"
+      - name: Verify the MageLens prerelease before deployment
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          current=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
-          if [[ "$current" == "$GITHUB_SHA" ]]; then
-            echo 'deploy=true' >> "$GITHUB_OUTPUT"
-          else
-            echo 'A newer commit is on main. Keeping the current public demo.'
-          fi
+          tag="v$(jq -er .version compose/package.json)"
+          gh release view "$tag" --json isDraft,isPrerelease | jq -e '(.isDraft == false) and (.isPrerelease == true)'
+          ref="refs/tags/$tag"
+          refs=$(git ls-remote --exit-code origin "$ref" "$ref^{}")
+          commit=$(awk -v ref="$ref" '$2 == ref {tag = $1} $2 == ref "^{}" {peeled = $1} END {print (peeled ? peeled : tag)}' <<< "$refs")
+          [[ "$commit" == "$RELEASE_SHA" ]]
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
-        if: steps.candidate.outputs.deploy == 'true'
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
-        if: steps.candidate.outputs.deploy == 'true'
         with:
           name: demo-pages-attempt-${{ github.run_attempt }}
           path: demo-site
       - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
-        if: steps.candidate.outputs.deploy == 'true'
         id: deployment
         with:
           artifact_name: demo-pages-attempt-${{ github.run_attempt }}
