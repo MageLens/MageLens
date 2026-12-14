@@ -12,15 +12,40 @@ require '/application/docker/php/xml-data.php';
 use MageLens\XmlCoverage\Xml;
 $om = \Magento\Framework\App\Bootstrap::create(BP, $_SERVER)->getObjectManager();
 $reader = $om->get(\Magento\Framework\App\Config\Initial\Reader::class);
-$read = static function (array $sources) use ($reader) {
+$readDefaults = static function (array $sources) use ($reader) {
     $copy = clone $reader;
     (new ReflectionProperty($copy, '_scopePriorityScheme'))->setValue($copy, ['global']);
     (new ReflectionProperty($copy, '_fileResolver'))->setValue($copy, new class($sources) implements \Magento\Framework\Config\FileResolverInterface {
         public function __construct(private array $sources) {}
         public function get($filename, $scope = null) { return $this->sources; }
     });
-    return $copy->read()['data']['default']['journal']['title'];
+    return $copy->read()['data']['default'];
 };
+$read = static fn(array $sources) => $readDefaults($sources)['journal']['title'];
+$file = 'vendor/mage-os/module-usps/etc/config.xml';
+$source = <<<'XML'
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Store:etc/config.xsd">
+    <default><carriers><usps>
+        <price_type>EPS</price_type>
+        <price_type>COMMERCIAL</price_type>
+    </usps></carriers></default>
+</config>
+XML;
+$items = Xml::declarations($file, $source, 'config');
+$ids = array_column($items, 'id', 'node');
+$price = '/config/default/carriers/usps/price_type';
+if (array_keys($ids) !== [$price . '[1]', $price . '[2]'] || count(array_unique($ids)) !== 2
+    || array_column($items, 'path') !== ['carriers/usps/price_type', 'carriers/usps/price_type']
+    || array_column($items, 'startLine') !== [3, 4] || array_column($items, 'endLine') !== [3, 4]) {
+    throw new RuntimeException('Repeated configuration leaves lost their physical identity or source lines');
+}
+$effective = $readDefaults([$file => $source])['carriers']['usps']['price_type'];
+$symbolic = Xml::symbolicSources([$file => $source], [$file => $ids]);
+$origin = $readDefaults($symbolic['sources'])['carriers']['usps']['price_type'];
+if ($origin !== match ($effective) { 'EPS' => $ids[$price . '[1]'], 'COMMERCIAL' => $ids[$price . '[2]'] }) {
+    throw new RuntimeException('Repeated configuration origin differs from the native reader');
+}
+
 $shapes = [
     'text' => '%s', 'text-comment' => '%s<!-- explanation -->', 'comment-text' => '<!-- explanation -->%s',
     'cdata' => '<![CDATA[%s]]>', 'spaced-cdata' => "\n<![CDATA[%s]]>\n",

@@ -8,9 +8,105 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const {createInstrumenter} = require('istanbul-lib-instrument');
+const {createCoverageMap} = require('istanbul-lib-coverage');
+const {installCoveragePublisher, recordCoverageSnapshot} = require(projectFile('playwright/coverage-snapshots.cjs'));
 const Reporter = require(projectFile('playwright/reporter.cjs'));
 const {isCoverageExcluded} = require(projectFile('bin/project.cjs'));
 const {observeStorefrontReadiness} = require('./fixtures/blog/src/app/code/Application/Blog/Test/storefront-readiness.cjs');
+
+function documentWithCoverage(send) {
+    const win = {
+        crypto, send, __coverage__: {},
+        setInterval(tick) { this.tick = tick; },
+        addEventListener(name, listener) { this[name] = listener; }
+    };
+    installCoveragePublisher('send', win);
+    return win;
+}
+
+function instrument(file) {
+    const instrumenter = createInstrumenter({reportLogic: true});
+    instrumenter.instrumentSync('function check(a, b) { return a && b; } check(1, 2);', file);
+    return structuredClone(instrumenter.lastFileCoverage());
+}
+
+test('Playwright transfers Istanbul maps once per document and reconstructs exact cumulative coverage', async () => {
+    const snapshots = new Map(), ui = new Map(), messages = [];
+    const send = payload => {
+        assert.equal(typeof payload, 'string');
+        messages.push(JSON.parse(payload));
+        recordCoverageSnapshot(snapshots, ui, payload);
+    };
+    const page = documentWithCoverage(send);
+    const first = page.__coverage__['first.js'] = instrument('first.js');
+    page.__mageLensUiEffects = {snapshot: () => [{type: 'ui-rendered'}]};
+    await page.tick();
+    assert.deepEqual(messages[0].coverage, page.__coverage__);
+    first.s[0] = 4;
+    first.f[0] = 3;
+    first.b[0] = [3, 2];
+    first.bT[0] = [2, 1];
+    page.__coverage__['late.js'] = instrument('late.js');
+    await page.tick();
+    assert.deepEqual(Object.keys(messages[1].coverage['first.js']), ['s', 'f', 'b', 'bT']);
+    assert.deepEqual(messages[1].coverage['late.js'], page.__coverage__['late.js']);
+    assert.deepEqual(snapshots.get(messages[0].id).coverage, page.__coverage__);
+    first.s[0]++;
+    await page.send_flush();
+    assert.equal(messages[2].coverage['late.js'].statementMap, undefined);
+    assert.deepEqual(snapshots.get(messages[0].id).coverage, page.__coverage__);
+    assert.deepEqual([...ui.values()], [{type: 'ui-rendered'}]);
+
+    const frame = documentWithCoverage(send);
+    frame.__coverage__['first.js'] = instrument('first.js');
+    frame.__coverage__['first.js'].s[0] = 7;
+    await frame.send_flush();
+    assert.deepEqual(messages[3].coverage, frame.__coverage__);
+    const total = createCoverageMap({});
+    for (const snapshot of snapshots.values()) total.merge(snapshot.coverage);
+    assert.equal(total.fileCoverageFor('first.js').s[0], 12);
+});
+
+test('Playwright bounds periodic transfers while pagehide and explicit flush capture outstanding changes', async () => {
+    const snapshots = new Map(), ui = new Map(), messages = [];
+    const slow = Promise.withResolvers();
+    const page = documentWithCoverage(async payload => {
+        messages.push(JSON.parse(payload));
+        if (messages.length === 1) await slow.promise;
+        recordCoverageSnapshot(snapshots, ui, payload);
+    });
+    const file = page.__coverage__['test.js'] = instrument('test.js');
+    const pending = page.tick();
+    await page.tick();
+    await page.tick();
+    assert.equal(messages.length, 1);
+    file.s[0] = 2;
+    await page.pagehide();
+    assert.deepEqual(messages[1].coverage, page.__coverage__, 'Maps still in flight must accompany pagehide');
+    file.s[0] = 3;
+    await page.send_flush();
+    assert.equal(messages[2].coverage['test.js'].statementMap, undefined);
+    slow.resolve();
+    await pending;
+    assert.deepEqual(snapshots.get(messages[0].id).coverage, page.__coverage__, 'Late snapshots cannot roll counters back');
+});
+
+test('Playwright resends unacknowledged or replaced maps and propagates explicit flush failures', async () => {
+    const messages = [];
+    const page = documentWithCoverage(payload => {
+        messages.push(JSON.parse(payload).coverage);
+        if (messages.length <= 2) throw new Error('transfer failed');
+    });
+    const file = page.__coverage__['test.js'] = instrument('test.js');
+    await page.tick();
+    await assert.rejects(page.send_flush(), /transfer failed/);
+    await page.tick();
+    assert.deepEqual(messages[2], page.__coverage__);
+    file.statementMap = {...file.statementMap, 99: file.statementMap[0]};
+    await page.send_flush();
+    assert.deepEqual(messages[3], page.__coverage__);
+});
 
 test('storefront readiness observes both real message sources in either order and resets for each document', () => {
     for (const order of [['messages-loaded', 'private-content-loaded'], ['private-content-loaded', 'messages-loaded']]) {

@@ -156,7 +156,8 @@ function files(root) {
 
 function writeRuntime(project, mountRoots = project.roots) {
     fs.mkdirSync('.runtime', {recursive: true});
-    writeChanged('.runtime/project.json', JSON.stringify(project, null, 2));
+    // Theme discovery needs the configured vendor roots even if the previous run selected another theme.
+    writeChanged('.runtime/project.json', JSON.stringify({...project, mountRoots}, null, 2));
     const escape = value => value.replace(/[.*+?^${}()|[\]\\~]/g, '\\$&');
     // Keep PHP's startup filter stable. Each request exports only the selected
     // files, so changing themes does not require restarting PHP-FPM.

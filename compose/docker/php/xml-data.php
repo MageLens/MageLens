@@ -358,10 +358,12 @@ final class Xml
                 $code = $scope === 'default' ? '' : array_shift($parts);
             } else { array_shift($parts); $scope = 'default'; $code = ''; }
             $key = implode('/', $parts);
-            $id = hash('sha256', "$path\0$family\0$scope\0$code\0$key");
+            $nodePath = $node->getNodePath();
+            // Repeated config leaves share a logical key. The native reader selects the effective node.
+            $id = hash('sha256', "$path\0$family\0$scope\0$code\0$key" . ($family === 'config' ? "\0$nodePath" : ''));
             $result[] = ['id' => $id, 'path' => $key, 'family' => $family,
-                'declaredScope' => ['type' => $scope, 'code' => $code], ...$ranges[$node->getNodePath()],
-                'node' => $node->getNodePath(), 'supported' => true, 'reason' => null];
+                'declaredScope' => ['type' => $scope, 'code' => $code], ...$ranges[$nodePath],
+                'node' => $nodePath, 'supported' => true, 'reason' => null];
         }
         return $result;
     }
