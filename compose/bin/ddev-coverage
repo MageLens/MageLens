@@ -49,7 +49,8 @@ require_no_mutagen() {
     local sessions volumes
     # A paused session or a detached volume may outlive the project's performance setting.
     volumes=$(docker volume ls -q --filter "name=${name}_project_mutagen") || return 1
-    sessions=$(ddev debug mutagen sync list) || return 1
+    # Listing sessions can start the Mutagen daemon. It must not inherit the workspace lock and hold it after this run.
+    sessions=$(ddev debug mutagen sync list 9<&-) || return 1
     if grep -Fxq "${name}_project_mutagen" <<< "$volumes" || grep -Fq "URL: docker://ddev-$name-web/" <<< "$sessions"; then
         fail 'DDEV coverage requires a project without a Mutagen sync session or volume. Use a separate bind-mounted store.'
     fi

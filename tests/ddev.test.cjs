@@ -157,6 +157,8 @@ esac
     stub('ddev', `
 echo "$*" >> "$TRACE"
 if [[ $1 == debug ]]; then
+    # This command can start the Mutagen daemon, which would keep the workspace lock after the launcher exits.
+    if [[ /dev/fd/9 -ef "$WORKSPACE/.runtime" ]]; then echo 'mutagen inherited the launcher lock' >&2; exit 1; fi
     [[ \${MUTAGEN:-} != session ]] || echo 'URL: docker://ddev-shop-web/var/www/html'
 elif [[ $1 == exec && $3 == web ]]; then
     export DDEV_PROJECT=shop DDEV_PHP_VERSION=8.4 DDEV_PRIMARY_URL=https://shop.ddev.site
