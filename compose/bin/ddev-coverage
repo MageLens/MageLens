@@ -10,6 +10,7 @@ usage='Usage: bin/ddev-coverage /absolute/ddev/project [--include-machine-report
 [[ ${1:-} != --help ]] || { echo "$usage"; exit 0; }
 [[ $# -ge 1 && $# -le 2 && $1 == /* ]] || fail "$usage"
 case ${2:-} in ''|--include-machine-report|--restore) ;; *) fail "$usage" ;; esac
+[[ ${2:-} == --restore ]] || validate_record_storage
 export MAGELENS_DDEV_PROJECT
 MAGELENS_DDEV_PROJECT=$(cd -P -- "$1" && pwd)
 shift

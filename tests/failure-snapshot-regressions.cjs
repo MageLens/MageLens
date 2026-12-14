@@ -304,7 +304,7 @@ describe('module spec path anchor', () => {
 });
 `);
         const cypress = require('cypress');
-        const result = await cypress.run({project, browser: 'chrome-for-testing', headed: true});
+        const result = await cypress.run({project, browser: 'chrome-for-testing', headed: true, runnerUi: process.env.MAGELENS_CYPRESS_RUNNER_UI !== 'false'});
         assert.equal(result.totalTests, 3, JSON.stringify({totalTests: result.totalTests, failures: result.failures}));
         assert.equal(result.totalFailed, 1, JSON.stringify({totalFailed: result.totalFailed, failures: result.failures}));
         assert.equal(result.totalPassed, 2, JSON.stringify({totalPassed: result.totalPassed}));

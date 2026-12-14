@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Copyright (c)  MageLens
+# SPDX-License-Identifier: Elastic-2.0
+# License: see LICENSE in the repository root.
+
+# The caller holds the workflow lock.
+deploy_production() {
+    php_exec php /application/docker/php/theme-scope.php > .runtime/active-themes.json
+    runner_exec node bin/prepare.cjs --runtime-only --theme-roots .runtime/active-themes.json
+    local script=/application/docker/php/xml-compiled-provenance.php inputs
+    inputs=$(php_exec php "$script")
+    [[ "$inputs" =~ ^[a-f0-9]{64}$ ]] || fail 'Cannot establish the production DI inputs.'
+    php_exec php bin/magento deploy:mode:set production
+    php_exec php "$script" "$inputs"
+}

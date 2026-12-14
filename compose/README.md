@@ -65,11 +65,11 @@ bash -c "$(wget -qO- https://raw.githubusercontent.com/MageLens/MageLens/main/bo
 
 To select a specific release or prerelease, prefix the command with `MAGELENS_VERSION=TAG`, replacing `TAG` with its published tag.
 
-When upgrading an existing installation, repeat its platform, theme and runner flags to install the PHP extension required for XML coverage.
+When upgrading an existing installation, repeat its platform, theme, runner and mode flags to install the PHP extension required for XML coverage.
 
 New installations use PHP 8.5 by default. Add `--php 8.4` to select PHP 8.4. Reinstalling keeps the saved PHP series. For older profiles, MageLens checks the installed container and saved build inputs, with PHP 8.4 as the fallback. Use `--php 8.5` to switch an existing installation. PHP 8.6 is planned.
 
-Installation pulls compatible, digest-pinned Cypress or Playwright and PHP/PCOV images from GHCR when the checkout matches a published release. PHP applies a small local UID/GID layer. Use `./install.sh --build-from-source` (with your platform, theme and runner flags) to build everything locally. Unpublished or modified image inputs and unsupported architectures fall back to source builds; registry or provenance failures stop installation. Linux amd64 and arm64 images are published, including native images for Apple Silicon. GHCR retains prebuilt images for at least three years (1,096 days) after a MageLens release is published. The Latest stable release, the five most recent stable releases, pinned releases, and published prereleases keep their images beyond that window. Checkouts without published images or with modified inputs build from source. Application packages, credentials and databases remain local. Custom npm dependencies are installed when the project lock differs from the bundled dependencies.
+Installation pulls compatible, digest-pinned Cypress or Playwright and PHP/PCOV images from GHCR when the checkout matches a published release. PHP applies a small local UID/GID layer. Use `./install.sh --build-from-source` (with your platform, theme, runner and mode flags) to build everything locally. Unpublished or modified image inputs and unsupported architectures fall back to source builds; registry or provenance failures stop installation. Linux amd64 and arm64 images are published, including native images for Apple Silicon. GHCR retains prebuilt images for at least three years (1,096 days) after a MageLens release is published. The Latest stable release, the five most recent stable releases, pinned releases, and published prereleases keep their images beyond that window. Checkouts without published images or with modified inputs build from source. Application packages, credentials and databases remain local. Custom npm dependencies are installed when the project lock differs from the bundled dependencies.
 
 By default, MageLens installs Magento Open Source with Luma and Cypress. Add `--mageos` to install Mage-OS instead. On Linux and Apple Silicon macOS, both platforms are tested with every storefront and browser runner combination:
 
@@ -80,11 +80,17 @@ By default, MageLens installs Magento Open Source with Luma and Cypress. Add `--
 | `./install.sh --playwright` | `./install.sh --mageos --playwright` | Luma | Playwright |
 | `./install.sh --hyva --playwright` | `./install.sh --mageos --hyva --playwright` | Hyvä CSP | Playwright |
 
+In this checkout, `./install.sh` defaults to **Fast mode**. Magento compiles code and deploys static files in production mode. Cypress hides its Runner UI during warm-up and tests. Run `./bin/deploy-production` after code changes.
+
+For development, add `--debug` to any installation command above. **Debug mode** keeps Magento in developer mode and shows the Cypress Runner UI. Repeat `--debug` when reinstalling to keep Debug mode. Omitting it or running `./bin/deploy-production` switches the installation to Fast mode.
+
+Fast mode compresses PHP coverage records (`.pcov.gz`) to save disk space. Debug mode keeps raw `.pcov` records. Both modes keep request metadata, failure records, XML, template and browser evidence uncompressed.
+
 On Windows, run the commands from Ubuntu 24.04 under WSL2 and keep the project in the Linux filesystem. Append `--mageos --container-only` to the bootstrap command above to select the Mage-OS, Luma, and Cypress profile tested in Windows CI.
 
 On macOS with Apple Silicon (Intel Macs are not supported), run the commands with Docker (Docker Desktop or Colima with vz virtualization, e.g. `colima start --vm-type vz --cpu 4 --memory 8`). Compatible installations use the published native `linux/arm64` images, subject to the image selection and source-build conditions above. Keep the project within your user home directory so the Docker engine can mount workspace files.
 
-Each installation includes its selected runner and browser, with the same live viewer for Cypress and Playwright. Both run entirely in Docker. The installer saves the platform, theme and runner; `./bin/run-coverage` uses them automatically. Repeat the same flags when rerunning installation; omitted flags select Magento Open Source/Luma/Cypress.
+Each installation includes its selected runner and browser, with the same live viewer for Cypress and Playwright. Both run entirely in Docker. The installer saves the platform, theme, runner and mode. `./bin/run-coverage` uses those selections and stops if Magento’s mode differs. Repeat the same flags when reinstalling. The defaults are Magento Open Source, Luma, Cypress and Fast mode.
 
 Automated browser scenarios disable page-change animations for consistent navigation on both platforms.
 
@@ -195,7 +201,7 @@ Read the [coverage guide](docs/coverage.md) for collector configuration, report 
 
 MageLens extends the Compose services from the selected [Mark Shust Docker Magento](https://github.com/markshust/docker-magento) release with local mounts and coverage tooling. That release selects the PHP build recipe, nginx, MariaDB, OpenSearch, and the cache service. PHP is built from the official base for the selected PHP series. A separate image supplies the selected runner and its live desktop.
 
-The selected platform is installed through Composer. Its modules, framework, and themes live in `src/vendor/magento/` for Magento Open Source or `src/vendor/mage-os/` for Mage-OS; client modules live in `src/app/code/`. Both run in developer mode, generating code and static assets on demand, with page and block caches disabled for coverage collection.
+The selected platform is installed through Composer. Its modules, framework, and themes live in `src/vendor/magento/` for Magento Open Source or `src/vendor/mage-os/` for Mage-OS; client modules live in `src/app/code/`. Fast mode runs them in production mode with compiled code and deployed static assets. Debug mode generates code and static assets on demand. Page and block caches are disabled for coverage collection in both modes.
 
 The coverage configuration is explicit in [docker/php/env.php.sample](docker/php/env.php.sample). Installation merges this fragment into `src/app/etc/env.php`, preserving credentials and unrelated settings. HTML/PHTML and browser assets run without minification.
 
@@ -203,7 +209,7 @@ Following Mark Shust's development setup, MageLens installs [DisableTwoFactorAut
 
 ## Dependency versions
 
-Edit **[dependencies.yaml](dependencies.yaml)**, then rerun the installer with your platform, theme and runner flags. For Magento Open Source with Luma/Cypress:
+Edit **[dependencies.yaml](dependencies.yaml)**, then rerun the installer with your platform, theme, runner and mode flags. For Magento Open Source with Luma/Cypress:
 
 ```bash
 ./install.sh
@@ -234,7 +240,7 @@ This is the single place to choose the main dependency versions:
 
 Use exact release versions and keep values quoted. `RUNNER_IMAGE` is an image with a version tag. PHP images use `php:X.Y.Z-fpm-bookworm`, optionally pinned with `@sha256:<digest>`. Choose a PHP version supported by both the selected Mark Shust release and your platform. The defaults pair Magento Open Source 2.4.9 and Mage-OS 4.0.0, which share the same Magento foundation.
 
-The PHP image uses PIE 1.5.5 to install PCOV 2.1.3, including the [PIE installer security fix](https://github.com/php/pie/security/advisories/GHSA-4538-pqqf-mv67). After updating MageLens, rerun the installer with your existing platform, theme and runner flags to rebuild the PHP image.
+The PHP image uses PIE 1.5.5 to install PCOV 2.1.3, including the [PIE installer security fix](https://github.com/php/pie/security/advisories/GHSA-4538-pqqf-mv67). After updating MageLens, rerun the installer with your existing platform, theme, runner and mode flags to rebuild the PHP image.
 
 The installer updates `package.json` and `package-lock.json` for your selected runner and coverage tools. You do not need to install Cypress or Playwright separately. Hyvä upgrades also require a matching package list in `docker/php/hyva-packages.json` for the selected `HYVA_VERSION`.
 
@@ -255,7 +261,7 @@ After installation, Magento's full source is available in **`src/`** and bind-mo
 Copy them into their normal Magento locations, for example `src/app/code/YourVendor/YourModule` or `src/app/design/frontend/YourVendor/your-theme`, then run:
 
 ```bash
-./install.sh # repeat your --mageos, --hyva and --playwright selections
+./install.sh # repeat your --mageos, --hyva, --playwright and --debug selections
 ./bin/run-coverage
 ```
 
@@ -269,15 +275,17 @@ Before the first installation, place your complete Magento or Mage-OS project in
 
 For a fresh local database, omit the copied `app/etc/env.php`. To use existing data, import your database into the local `db` service and configure `env.php` for the local services before running `./install.sh`. The database host must be `db`.
 
-Rerun `./install.sh` with the same platform, theme and runner flags after module or theme changes to refresh setup and static assets. See the [coverage guide](docs/coverage.md#use-your-project) for adding scenarios and optional test fixtures.
+Rerun `./install.sh` with the same platform, theme, runner and mode flags after module or theme changes to refresh setup and static assets. See the [coverage guide](docs/coverage.md#use-your-project) for adding scenarios and optional test fixtures.
 
 ## Everyday commands
 
 Run these from the installed project root. The test, viewer, and service commands work the same way with Cypress and Playwright:
 
 ```bash
-./install.sh                              # install Luma/Cypress; repeat your flags to refresh another mode
-./install.sh shop.test                    # configure a different local domain; include your platform/theme/runner flags
+./install.sh                              # install Luma/Cypress in Fast mode
+./install.sh --debug                      # install Luma/Cypress in Debug mode
+./bin/deploy-production                   # switch to Fast mode or redeploy changes
+./install.sh shop.test                    # configure a different local domain with your usual flags
 ./bin/run-coverage                        # full suite, fresh reports, and badges
 ./bin/run-coverage --start                # start stopped services, then run the full suite
 ./bin/runner node --version               # use the selected runner's container tools
@@ -297,13 +305,13 @@ Use `./bin/run-coverage` for tests and reports, and `./bin/runner COMMAND` for c
 
 Installation also makes Mark Shust's Magento tools available in `bin/`. Commands such as `bin/magento`, `bin/composer`, `bin/node`, and `bin/npm` operate on the Magento application in `src/`; use `./bin/runner node` or `./bin/runner npm` for the test workspace. If you already have npm on the host, `npm run coverage` is an optional alias for `./bin/run-coverage`; the older `npm run cy:coverage` alias remains supported with either runner.
 
-The default Docker project name is `magelens`. To name a new installation, run `./install.sh --project-name client-shop client-shop.test`, adding your platform, theme and runner flags as needed. Names must start with a lowercase letter or digit and contain only lowercase letters, digits, hyphens or underscores.
+The default Docker project name is `magelens`. To name a new installation, run `./install.sh --project-name client-shop client-shop.test`, adding your platform, theme, runner and mode flags as needed. Names must start with a lowercase letter or digit and contain only lowercase letters, digits, hyphens or underscores.
 
 The installer selects the name from `--project-name`, then a nonempty `COMPOSE_PROJECT_NAME` environment variable, then the saved `.env` value, then `magelens`. It saves the selection in `.env` for installation reruns, coverage, runner and service commands. Existing installations reject a conflicting name; unset conflicting environment overrides and keep the saved name to reuse the same database volumes. Use a separate directory for another project.
 
 For multiple copies, choose a different project name and domain for each and set non-conflicting `APPLICATION_PORT`, `APPLICATION_HTTPS_PORT` and `RUNNER_VIEW_PORT` values in each `.env` before installing. Commands reject application containers belonging to another checkout with the same project name; run commands from the owning checkout. Project naming does not change the domain or ports. Stopping or removing one project's services and volumes leaves the other projects running.
 
-Rerun `./install.sh` with your platform, theme and runner flags to resume interrupted setup or rebuild after Dockerfile changes. Existing database contents, configuration, and media are preserved.
+Rerun `./install.sh` with your platform, theme, runner and mode flags to resume interrupted setup or rebuild after Dockerfile changes. Existing database contents, configuration, and media are preserved.
 
 Avoid changing application data while the tests run. See the [coverage guide](docs/coverage.md#run-lifecycle) for optional refreshes and recovery.
 

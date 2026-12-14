@@ -25,7 +25,7 @@ Run maintainer checks from the repository root. The installable project is in `c
 | `ubuntu-latest` | Mage-OS | Luma | Playwright | 1 |
 | `windows-latest` | Mage-OS | Luma | Cypress | 1 |
 
-The same `run-ci` run also tests coverage on existing Warden and DDEV stores. Both jobs must pass for the required CI gate.
+All eight cases run in Fast mode. The gate separately verifies a Debug report for Mage-OS/Luma/Playwright on Linux with PHP 8.4. The Warden and DDEV jobs must also pass.
 
 The disposable cases use the installed Magento backend theme for Admin journeys. Mage-OS selects it through its Admin theme setting. Storefront coverage follows each case’s Luma or Hyvä CSP selection.
 
@@ -51,7 +51,7 @@ Set the repository Actions variable **COMPOSER_AUTH** to the Composer `auth.json
 
 ## Reports and debugging
 
-Each `case-OS-PLATFORM-THEME-RUNNER-attempt-N` artifact contains `evidence.json` and sanitized `coverage/` JSON. Evidence records commit SHA, workflow run/attempt, OS image, architecture, memory, dependency pins, matrix case, step outcomes and test counts. Coverage includes the shared application counters needed for the original comparison, plus `equivalence.json.gz` and `xml/coverage-summary.json.gz` with complete outcomes and aggregate totals. Both projections are lossless gzip-compressed JSON. Private paths, source and warning text are represented by stable hashes. `qualification-N` contains `qualification.json`, `theme-report-comparison.json` and, when all eight reports exist, `matrix-comparison.json`.
+Each `case-OS-PLATFORM-THEME-RUNNER-attempt-N` artifact, and `case-ubuntu-latest-mageos-luma-playwright-debug-attempt-N` from the Debug job, contains `evidence.json` and sanitized `coverage/` JSON. Evidence records the mode, commit SHA, workflow run/attempt, OS image, architecture, memory, dependency pins, matrix case, step outcomes and test counts. Coverage includes the shared application counters needed for the original comparison, plus `equivalence.json.gz` and `xml/coverage-summary.json.gz` with complete outcomes and aggregate totals. Both projections are lossless gzip-compressed JSON. Private paths, source and warning text are represented by stable hashes. `qualification-N` contains `qualification.json`, `theme-report-comparison.json` and, when all eight reports exist, `matrix-comparison.json`.
 
 The gate compares all four Luma reports with each other (including Windows) and all four Hyvä CSP reports with each other. It checks PHP lines, JavaScript statements/functions/branches, template statements/functions/branches, DOM observations, XML declaration outcomes, source fingerprints, generated-script links, inventories, warnings and totals. Host paths, line endings, ordering and per-run metadata are normalized. Hit counts become covered/uncovered outcomes because repeated event/render execution can vary; differing coverage outcomes still fail. Missing snapshots and any same-theme difference block qualification and release publishing. The comparison lists differing files and coordinates; diagnostics are bounded without limiting what is compared.
 
@@ -128,7 +128,9 @@ To reproduce a PR run, fetch its merge candidate from MageLens while it is avail
 
 The workflow reuses `tests/e2e-isolated.sh` unchanged in its acceptance behavior. `npm run test:e2e` is available for focused local investigation; the full `npm run test:e2e:matrix` belongs in CI unless explicitly requested locally. Magento uses `MAGELENS_COMPOSER_AUTH_FILE` or `MAGELENS_COMPOSER_AUTH_VOLUME`; Mage-OS never copies those credentials.
 
-Use `MAGELENS_E2E_MODE=production bash tests/e2e-isolated.sh` to run the same acceptance suite against a compiled deployment. The harness deploys the disposable installation with `./bin/deploy-production` and exercises `./bin/run-coverage --refresh-assets`.
+Use `MAGELENS_E2E_MODE=production bash tests/e2e-isolated.sh` to run the same acceptance suite against a compiled deployment. The harness installs in Debug mode, stages its fixtures and runs its proofs, then deploys the disposable installation with `./bin/deploy-production`, which selects Fast mode, and exercises `./bin/run-coverage --refresh-assets`. CI and `npm run test:e2e:matrix` use production mode for the eight equivalence cases by default. CI also runs Mage-OS / Luma / Playwright in Debug mode.
+
+To compare raw and compressed PHP records in the same Magento mode, set `MAGELENS_RECORDS=raw` or `MAGELENS_RECORDS=compressed` for `./bin/run-coverage`. By default, Fast mode compresses records and Debug mode keeps raw records.
 
 By default, the test installs Luma with Cypress using the versions in `compose/dependencies.yaml`, runs the first-party fixture suites, and verifies PHP, JavaScript, template and XML coverage reports. It also checks that reports belong to the current run, original source files are unchanged, and test data is cleaned up. The installer uses `--container-only` to generate HTTPS inside Docker; it does not edit host DNS or certificate trust.
 
@@ -140,7 +142,7 @@ For focused local investigation, `MAGELENS_E2E_KEEP_ON_FAILURE=1` retains a fail
 
 Layout CLI proofs in a retained disposable workspace use the harness’s `-d auto_prepend_file=/application/docker/php/e2e/xml-layout-early-hooks.php` option. It installs native observers before application bootstrap; later collector subscribers use the shared dispatcher. The capability tests deliberately omit that prelude to verify that late installation blocks publication.
 
-Use `MAGELENS_E2E_FOCUS=default-coverage bash tests/e2e-isolated.sh` for an isolated Magento Open Source, Luma and Cypress installation with the first-party Blog fixture. It runs `./bin/run-coverage` twice with the installer-selected cache settings. Both runs verify report publication and check that the Blog layouts earn current-run block, template and argument coverage after warm-up.
+Use `MAGELENS_E2E_FOCUS=default-coverage bash tests/e2e-isolated.sh` to exercise the default Fast installation with Magento Open Source, Luma, Cypress and the first-party Blog fixture. Set `MAGELENS_E2E_MODE=developer` to check a Debug installation instead. The harness runs `./bin/run-coverage` twice with the installer-selected cache settings. Both runs verify report publication and check that the Blog layouts earn current-run block, template and argument coverage after warm-up.
 
 The source-attribution fixtures disable block HTML and full-page caches. Dedicated block-cache and built-in full-page-cache fixtures temporarily enable their request-local cache state, use unique keys and remove those entries after cold/warm checks. The full-page fixture also removes its namespaced entries through the existing interruption cleanup lifecycle. Separate native processes also verify cold layout construction, warm package/handle/schedule caches and a stale programmatic provider. Those proofs use isolated native cache keys, remove their entries, and validate bounded source evidence through the report pipeline. Native registry proofs separately exercise cold inputs, warm-cache zero hits, equal-valued replacements and missing-hook failures. The instruction inventory and platform evidence are recorded in [the layout XML inventory](layout-xml-inventory.md).
 

@@ -87,9 +87,9 @@ jobs:
           if [[ "$DEMO_RUNNER" == playwright ]]; then options+=(--playwright); fi
           status=0
           ./install.sh "${options[@]}" magelens-demo.test || status=$?
-          read -r theme runner platform installed_php < .runtime/install-profile
+          read -r theme runner platform installed_php installed_mode < .runtime/install-profile
           [[ "$theme" == luma && "$runner" == "$DEMO_RUNNER" && "$platform" == mageos ]]
-          [[ "$installed_php" == "$php_series" ]]
+          [[ "$installed_php" == "$php_series" && "$installed_mode" == fast ]]
           exit "$status"
       - name: Verify the demo report and test results
         id: verify

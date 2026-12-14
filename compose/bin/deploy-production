@@ -8,11 +8,9 @@ source "$ROOT/bin/environment"
 [[ $# == 0 ]] || fail 'Usage: ./bin/deploy-production'
 preflight
 [[ -f .runtime/installed ]] || fail 'Run ./install.sh first.'
+source "$ROOT/bin/production-deploy"
 lock_workflow
-php_exec php /application/docker/php/theme-scope.php > .runtime/active-themes.json
-runner_exec node bin/prepare.cjs --runtime-only --theme-roots .runtime/active-themes.json
-script=/application/docker/php/xml-compiled-provenance.php
-inputs=$(php_exec php "$script")
-[[ "$inputs" =~ ^[a-f0-9]{64}$ ]] || fail 'Cannot establish the production DI inputs.'
-php_exec php bin/magento deploy:mode:set production
-php_exec php "$script" "$inputs"
+deploy_production
+# A production deployment is Fast mode; run-coverage checks the saved selection against Magento.
+printf '%s %s %s %s fast\n' "$MAGELENS_THEME" "$MAGELENS_RUNNER" "$MAGELENS_PLATFORM" "$MAGELENS_PHP_SERIES" > .runtime/install-profile.next
+mv .runtime/install-profile.next .runtime/install-profile

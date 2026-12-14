@@ -383,10 +383,10 @@ for (const platform of ['magento', 'mageos']) {
 for (const [theme, runner] of [['luma', 'cypress'], ['hyva', 'cypress'], ['luma', 'playwright'], ['hyva', 'playwright']]) {
 for (const containerOnly of [false, true]) {
 const checkDemo = platform === 'mageos' && theme === 'luma' && containerOnly;
-for (const demo of checkDemo ? [false, true] : [false]) {
-test(`installer selects ${platform}/${theme}/${runner}${demo ? ' demo' : ''} with ${containerOnly ? 'container-only' : 'host'} HTTPS`, t => {
+for (const [demo, debug] of checkDemo ? [[false, true], [true, false], [true, true]] : [[false, containerOnly]]) {
+test(`installer selects ${platform}/${theme}/${runner}${demo ? ' demo' : ''} in ${debug ? 'Debug' : 'Fast'} mode with ${containerOnly ? 'container-only' : 'host'} HTTPS`, t => {
     const directory = workspace(t);
-    for (const file of ['install.sh', 'bin/environment', 'bin/install', 'bin/common', 'bin/compose-project', 'bin/dependencies', 'bin/build-php-image', 'bin/prepare-images', 'bin/sync-runner-dependencies', 'bin/expose-tools', 'bin/application-domain']) {
+    for (const file of ['install.sh', 'bin/environment', 'bin/install', 'bin/common', 'bin/compose-project', 'bin/dependencies', 'bin/build-php-image', 'bin/prepare-images', 'bin/sync-runner-dependencies', 'bin/expose-tools', 'bin/application-domain', 'bin/production-deploy']) {
         fs.mkdirSync(path.dirname(path.join(directory, file)), {recursive: true});
         fs.copyFileSync(path.join(root, file), path.join(directory, file));
     }
@@ -422,6 +422,7 @@ fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({command: require('node
 if (args.includes('version')) console.log('2.24.4');
 if (args.includes('--print')) console.log('https://shop.magelens.test/');
 if (args.includes('--print-viewer')) console.log('https://shop.magelens.test:6080/');
+if (args.at(-1) === '/application/docker/php/xml-compiled-provenance.php') console.log('a'.repeat(64));
 `;
     for (const command of ['docker', 'git', 'sudo']) fs.writeFileSync(path.join(commands, command), script, {mode: 0o755});
     const project = containerOnly ? `client-${platform}-${theme}-${runner}` : 'magelens';
@@ -435,7 +436,7 @@ echo "$MAGELENS_RUNNER" >> coverage-calls
 exit "$REPORT_EXIT"
 `, {mode: 0o755});
     const expected = demo && runner === 'playwright' ? 23 : 0;
-    const result = spawnSync('bash', ['install.sh', ...(demo ? ['--demo'] : []), ...(platform === 'mageos' ? ['--mageos'] : []), ...(theme === 'hyva' ? ['--hyva'] : []), ...(runner === 'playwright' ? ['--playwright'] : []), ...(containerOnly ? ['--container-only', '--project-name', project, '--php', phpSeries] : []), 'shop.magelens.test'],
+    const result = spawnSync('bash', ['install.sh', ...(demo ? ['--demo'] : []), ...(debug ? ['--debug'] : []), ...(platform === 'mageos' ? ['--mageos'] : []), ...(theme === 'hyva' ? ['--hyva'] : []), ...(runner === 'playwright' ? ['--playwright'] : []), ...(containerOnly ? ['--container-only', '--project-name', project, '--php', phpSeries] : []), 'shop.magelens.test'],
         {cwd: directory, env: {...process.env, COMPOSE_PROJECT_NAME: '', REPORT_EXIT: String(expected), PATH: `${commands}:${process.env.PATH}`}, encoding: 'utf8'});
     assert.equal(result.status, expected, result.stderr);
     const coverageCalls = path.join(directory, 'coverage-calls');
@@ -472,7 +473,7 @@ exit "$REPORT_EXIT"
     assert.ok(runnerBuild.args.includes('--pull'), 'Refresh the published runner base separately');
     assert.equal(build.theme, theme);
     assert.equal(build.runner, runner);
-    assert.equal(fs.readFileSync(path.join(directory, '.runtime/install-profile'), 'utf8'), `${theme} ${runner} ${platform} ${phpSeries}\n`);
+    assert.equal(fs.readFileSync(path.join(directory, '.runtime/install-profile'), 'utf8'), `${theme} ${runner} ${platform} ${phpSeries} ${debug ? 'debug' : 'fast'}\n`);
     assert.equal(build.platform, platform);
     assert.equal(build.platformVersion, platform === 'mageos' ? configured('MAGEOS_VERSION') : '2.4.9');
     assert.equal(fs.existsSync(path.join(directory, '.runtime/compose.runner.yaml')), false, 'Retire the overlay that hid the Playwright viewer');
@@ -519,7 +520,19 @@ exit "$REPORT_EXIT"
     assert.equal(calls.some(call => call.args.includes('exec') && call.args.includes('runner') && call.args.includes('cypress') && call.args.includes('verify')), runner === 'cypress');
     assert.ok(calls.some(call => call.args.includes('--print-viewer')), 'Every runner advertises the viewer');
     assert.ok(calls.some(call => call.args.includes('/opt/magelens/browser-smoke.cjs')));
-    assert.equal(fs.readFileSync(path.join(directory, '.runtime/installed'), 'utf8'), '6\n');
+    const deploy = calls.find(call => call.args.includes('deploy:mode:set'));
+    if (debug) {
+        assert.equal(deploy, undefined, 'Debug mode keeps the developer installation');
+    } else {
+        assert.deepEqual(deploy.args.slice(deploy.args.indexOf('deploy:mode:set')), ['deploy:mode:set', 'production']);
+        const smoke = calls.find(call => call.args.includes('/opt/magelens/browser-smoke.cjs'));
+        const provenance = calls.findLast(call => call.args.includes('/application/docker/php/xml-compiled-provenance.php'));
+        assert.ok(calls.indexOf(smoke) < calls.indexOf(deploy), 'Deploy production after the developer smoke checks');
+        assert.deepEqual(provenance.args.slice(-2), ['/application/docker/php/xml-compiled-provenance.php', 'a'.repeat(64)],
+            'Record the compiled DI provenance after the deployment');
+        assert.ok(calls.indexOf(deploy) < calls.indexOf(provenance));
+    }
+    assert.equal(fs.readFileSync(path.join(directory, '.runtime/installed'), 'utf8'), '7\n');
 });
 }
 }

@@ -130,7 +130,7 @@ FROM attempt_hits ah JOIN records r USING (record_id) JOIN attempts a USING (att
 -- Measurements of the run itself, written only with --measure while the run goes on
 -- (manifest collector `measurements`). NULL means the value could not be measured, never 0.
 CREATE TABLE measurement_environment (
-    name  TEXT PRIMARY KEY,   -- commit, platform, theme, runner, container-architecture, container-cpus, container-memory-bytes, or a pin from dependencies.yaml
+    name  TEXT PRIMARY KEY,   -- commit, platform, theme, runner, php-records, container-architecture, container-cpus, container-memory-bytes, or a pin from dependencies.yaml
     value TEXT
 ) STRICT;
 
