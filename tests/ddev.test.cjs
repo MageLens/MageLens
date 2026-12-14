@@ -90,7 +90,7 @@ function launcherFixture(t) {
     const overrideContents = 'services:\n  web:\n    build:\n      args:\n        MAGELENS_TEST_OVERRIDE: preserve\n';
     const trace = path.join(dir, 'trace');
     const original = 'sha256:' + 'a'.repeat(64);
-    for (const file of ['dependencies.yaml', 'bin/common', 'bin/dependencies', 'bin/coverage-cleanup', 'bin/host-process',
+    for (const file of ['dependencies.yaml', 'bin/common', 'bin/dependencies', 'bin/coverage-cleanup', 'bin/host-process', 'bin/adapter-arguments',
         'bin/ddev-coverage', 'bin/run-coverage', 'docker/warden/runner-image', 'docker/ddev/adapter.sh',
         'docker/ddev/Dockerfile', 'docker/php/storefront-ready.sh', 'docker/php/store-preflight.php',
         ...['composer.json', 'composer.lock', 'coverage.ini', 'collect.php', 'php-layout-compatibility.php',

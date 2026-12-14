@@ -6,20 +6,9 @@
 source "$(dirname "$0")/common"
 source "$ROOT/bin/coverage-cleanup"
 source "$ROOT/bin/host-process"
-usage='Usage: bin/ddev-coverage /absolute/ddev/project ([--cypress] [--include-machine-report] | --restore)'
-[[ ${1:-} != --help ]] || { echo "$usage"; exit 0; }
-[[ $# -ge 1 && $1 == /* ]] || fail "$usage"
-export MAGELENS_STORE_RUNNER=playwright
-arguments=("$1")
-for option in "${@:2}"; do
-    case $option in
-        --cypress) [[ $MAGELENS_STORE_RUNNER == playwright ]] || fail "$usage"; MAGELENS_STORE_RUNNER=cypress ;;
-        --include-machine-report|--restore) (( ${#arguments[@]} == 1 )) || fail "$usage"; arguments+=("$option") ;;
-        *) fail "$usage" ;;
-    esac
-done
-[[ ${arguments[1]:-} != --restore || $MAGELENS_STORE_RUNNER == playwright ]] || fail "$usage"
-set -- "${arguments[@]}"
+source "$ROOT/bin/adapter-arguments"
+parse_adapter_arguments 'Usage: bin/ddev-coverage /absolute/ddev/project ([--cypress] [--include-machine-report] | --restore)' "$@"
+set -- "${adapter_arguments[@]}"
 export MAGELENS_DDEV_PROJECT
 MAGELENS_DDEV_PROJECT=$(cd -P -- "$1" && pwd)
 shift
