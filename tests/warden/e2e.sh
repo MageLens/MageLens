@@ -9,8 +9,10 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 runner=${1:-playwright}
 case $runner in
-    playwright) specs=Test/Playwright spec=$root/tests/warden/todo.spec.js failing=failing.spec.js options=() ;;
-    cypress) specs=Test/Cypress spec=$root/tests/fixtures/todo/todo.cy.js failing=failing.cy.js options=(--cypress) ;;
+    # The Playwright spec holds the interrupted run itself; Cypress gets a separate spec for that run.
+    playwright) specs=Test/Playwright spec=$root/tests/warden/todo.spec.js failing=failing.spec.js options=() interrupt='' ;;
+    cypress) specs=Test/Cypress spec=$root/tests/fixtures/todo/todo.cy.js failing=failing.cy.js options=(--cypress)
+        interrupt=$root/tests/warden/interrupt.cy.js ;;
     *) echo 'Usage: tests/warden/e2e.sh [playwright|cypress]' >&2; exit 2 ;;
 esac
 project=$(mktemp -d "$WARDEN_HOME_DIR/shop-XXXXXXXX")
@@ -186,6 +188,7 @@ mkdir -p "$runtime/warden-session" .magelens-coverage.lock
 [[ $(warden env ps -q php-fpm nginx db) == "$original_containers" ]]
 
 touch web/var/magelens-warden-interrupt
+[[ -z $interrupt ]] || cp "$interrupt" "$module/$specs/"
 setsid "${warden_coverage[@]}" > "$project/interrupted.log" 2>&1 &
 launcher_pid=$!
 end=$((SECONDS+600))
@@ -232,6 +235,7 @@ launcher_pid=
 cat "$project/restore.log"
 [[ $(docker image inspect --format '{{.Id}}' "$php_tag") == "$nginx_image" ]]
 [[ $(docker image inspect --format '{{.Id}}' "$nginx_tag") == "$php_image" ]]
+[[ -z $interrupt ]] || rm "$module/$specs/${interrupt##*/}"
 snapshot > "$project/recovered"
 diff -u "$project/before" "$project/recovered"
 check_store

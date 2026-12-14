@@ -237,11 +237,15 @@ test('Warden can retry after host process lookup fails and enter coverage discov
 test('warden-coverage rejects a relative project path and unknown options before touching the project', () => {
     const command = path.resolve(__dirname, '../compose/bin/warden-coverage');
     for (const args of [[], ['shop'], ['/shop', '--start'], ['/shop', '--restore', 'extra'], ['/shop', '--cypress', '--restore'],
-        ['/shop', '--restore', '--cypress'], ['/shop', '--cypress', '--cypress'], ['/shop', '--cypress', '--include-machine-report', 'extra']]) {
+        ['/shop', '--restore', '--cypress'], ['/shop', '--cypress', '--cypress'], ['/shop', '--cypress', '--include-machine-report', 'extra'],
+        ['/shop', '--include-machine-report', '--restore'], ['/shop', '--include-machine-report', '--include-machine-report']]) {
         const result = spawnSync(command, args, {encoding: 'utf8', env: {...process.env, PATH: '/usr/bin:/bin'}});
         assert.equal(result.status, 1, args.join(' '));
         assert.match(result.stderr, /Usage: bin\/warden-coverage/);
     }
+    const help = spawnSync(command, ['--help'], {encoding: 'utf8', env: {...process.env, PATH: '/usr/bin:/bin'}});
+    assert.equal(help.status, 0, help.stderr);
+    assert.match(help.stdout, /^Usage: bin\/warden-coverage \/absolute\/warden\/project \(\[--cypress\] \[--include-machine-report\] \| --restore\)$/m);
 });
 
 test('Warden recovery uses ps to distinguish active sessions from stale PIDs without Linux procfs', t => {
