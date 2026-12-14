@@ -6,6 +6,10 @@ License: see LICENSE in the repository root.
 
 # Release notes
 
+## Unreleased
+
+- Run Cypress specs on an existing DDEV store with `./bin/ddev-coverage /absolute/path/to/ddev-store --cypress`. Without the flag DDEV runs Playwright as before. ([#172](https://github.com/MageLens/MageLens/issues/172))
+
 ## 1.11.1 - Unreleased
 
 - Run `./install.sh --demo` to install SampleTests v2.1.0, run the tests and generate coverage in one command. Each test prepares its own data. Use `./bin/run-coverage` for subsequent runs. ([#175](https://github.com/MageLens/MageLens/pull/175))

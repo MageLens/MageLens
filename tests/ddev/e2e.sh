@@ -6,7 +6,14 @@ set -euo pipefail
 
 # Installs a disposable Mage-OS store on DDEV, covers it from this checkout and checks
 # that the store is unchanged afterwards. DDEV_E2E_DIR is an empty directory outside the checkout.
+# Usage: tests/ddev/e2e.sh [playwright|cypress]
 root=$(cd "$(dirname "$0")/../.." && pwd)
+runner=${1:-playwright}
+case $runner in
+    playwright) specs=Test/Playwright spec=$root/tests/ddev/todo.spec.js failing=failing.spec.js options=() ;;
+    cypress) specs=Test/Cypress spec=$root/tests/fixtures/todo/todo.cy.js failing=failing.cy.js options=(--cypress) ;;
+    *) echo 'Usage: tests/ddev/e2e.sh [playwright|cypress]' >&2; exit 2 ;;
+esac
 project=$(mktemp -d "${DDEV_E2E_DIR:?Set DDEV_E2E_DIR to a directory outside the checkout}/shop-XXXXXXXX")
 evidence=$(mktemp -d "$DDEV_E2E_DIR/evidence-XXXXXXXX")
 name=magelens-ddev-e2e-$(basename "$project" | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9-')
@@ -24,7 +31,7 @@ cleanup() {
     exit "$rc"
 }
 trap cleanup EXIT
-ddev config --project-type=magento2 --php-version=8.4 --docroot=pub --project-name="$name" --disable-settings-management
+ddev config --project-type=magento2 --php-version=8.4 --docroot=pub --project-name="$name" --disable-settings-management --performance-mode=none
 ddev add-on get ddev/ddev-opensearch --version 2.2.2
 cat > .ddev/docker-compose.override.yaml <<'YAML'
 services:
@@ -39,9 +46,9 @@ ddev composer create-project --no-install --no-interaction --no-progress --prefe
 ddev exec bash -s < "$root/compose/docker/php/configure-composer-advisories.sh"
 ddev composer install --no-interaction --no-progress --prefer-dist
 module=app/code/Vitalii/TodoList
-mkdir -p "$module/Test/Playwright"
+mkdir -p "$module/$specs"
 cp -R "$root/tests/fixtures/todo/module/." "$module/"
-cp "$root/tests/ddev/todo.spec.js" "$module/Test/Playwright/"
+cp "$spec" "$module/$specs/"
 url=$(ddev exec printenv DDEV_PRIMARY_URL)/
 run_php() { ddev exec "$(printf '%q ' "$@")"; }
 run_php php bin/magento setup:install --base-url="$url" --base-url-secure="$url" --use-secure=1 --use-secure-admin=1 \
@@ -85,7 +92,7 @@ check_store
 snapshot > "$evidence/before"
 # Losing the launcher leaves its coverage child alive and recovery must refuse.
 session="$root/compose/.runtime/ddev-session"
-"$root/compose/bin/ddev-coverage" "$project" &
+"$root/compose/bin/ddev-coverage" "$project" ${options[@]+"${options[@]}"} &
 pid=$!
 until [[ -e "$root/compose/coverage/.active-run" ]]; do kill -0 "$pid"; sleep 1; done
 read -r coverage_pid _ < "$session/coverage.pid"
@@ -105,10 +112,26 @@ grep -Fq 'Coverage is still running.' "$evidence/active.log"
 snapshot > "$evidence/after-restore"
 diff -u "$evidence/before" "$evidence/after-restore"
 check_store
-"$root/compose/bin/ddev-coverage" "$project"
+# A failing suite still publishes its report, exits non-zero and leaves the store unchanged.
+sed 's/Tasks for today/Text that the page never shows/' "$spec" > "$module/$specs/$failing"
+if "$root/compose/bin/ddev-coverage" "$project" ${options[@]+"${options[@]}"}; then
+    echo 'A failing suite was reported as passing.' >&2
+    exit 1
+fi
+rm "$module/$specs/$failing"
+node -e 'const r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+    if (r.totalFailed !== 1 || r.totalPassed !== 1) process.exit(1);' "$root/compose/coverage/$runner-results.json"
+[[ -s "$root/compose/coverage/index.html" ]]
+if [[ $runner == cypress ]]; then
+    [[ -n $(find "$root/compose/cypress/screenshots" -name '*.png' -print -quit) ]]
+fi
+snapshot > "$evidence/after-failure"
+diff -u "$evidence/before" "$evidence/after-failure"
+check_store
+"$root/compose/bin/ddev-coverage" "$project" ${options[@]+"${options[@]}"}
 snapshot > "$evidence/after"
 diff -u "$evidence/before" "$evidence/after"
 [[ -z $(docker ps -aq --filter "name=^ddev-$name-runner\$") ]]
 check_store
 cd "$root/compose"
-node "$root/tests/warden/verify.cjs" "$project/$module"
+node "$root/tests/warden/verify.cjs" "$project/$module" "$runner"
