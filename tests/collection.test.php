@@ -96,8 +96,8 @@ check(file_get_contents('/coverage/compress/d.pcov') === 'small record' && !file
     'Compression onto a full disk must keep the raw record and publish nothing');
 // Reports read each record through the path its run's storage implies and refuse records of the other kind.
 mkdir('/coverage/records');
-touch('/coverage/records/b.123.pcov.gz');
-touch('/coverage/records/a.pcov.gz');
+file_put_contents('/coverage/records/b.123.pcov.gz', gzencode($bytes));
+file_put_contents('/coverage/records/a.pcov.gz', gzencode($bytes));
 touch('/coverage/records/c.pcov.gz.tmp');
 check(coverageRecords('/coverage/records', 'compressed') === [
     'a' => 'compress.zlib:///coverage/records/a.pcov.gz',
@@ -112,6 +112,9 @@ $refused = static function (string $storage) {
     return null;
 };
 check($refused('raw') === 'PHP records do not match the run storage: raw', 'A raw run must refuse compressed records');
+file_put_contents('/coverage/records/raw.pcov.gz', 'uncompressed record');
+check(str_contains((string) $refused('compressed'), 'Invalid gzip header'), 'A gzip suffix must not disguise raw bytes');
+unlink('/coverage/records/raw.pcov.gz');
 touch('/coverage/records/d.pcov');
 check($refused('compressed') === 'PHP records do not match the run storage: compressed (a raw record remains; a request may have been interrupted during compression)', 'A compressed run must refuse raw records');
 mkdir('/coverage/raw-records');

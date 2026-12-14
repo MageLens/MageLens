@@ -134,6 +134,12 @@ start_php_for_setup() {
         fail 'PHP-FPM could not start. See its health-check results and container logs above.'
     fi
 }
+validate_record_storage() {
+    case ${MAGELENS_RECORDS:-} in
+        ''|raw|compressed) ;;
+        *) fail 'MAGELENS_RECORDS must be raw or compressed.' ;;
+    esac
+}
 preflight() {
     command -v docker >/dev/null || fail 'Install Docker with Compose v2.24.4 or newer, then rerun ./install.sh.'
     docker info >/dev/null 2>&1 || fail 'Docker is unavailable. Start Docker and ensure your user can run docker info.'

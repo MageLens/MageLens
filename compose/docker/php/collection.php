@@ -115,6 +115,10 @@ function coverageRecords(string $directory, ?string $storage): array
     $suffix = $compressed ? '.pcov.gz' : '.pcov';
     $records = [];
     foreach (glob("$directory/*$suffix") as $path) {
+        // The zlib wrapper passes plain files through unchanged. Require gzip with DEFLATE.
+        if ($compressed && @file_get_contents($path, false, null, 0, 3) !== "\x1f\x8b\x08") {
+            throw new RuntimeException('Invalid gzip header in PHP coverage record: ' . basename($path));
+        }
         $records[basename($path, $suffix)] = ($compressed ? 'compress.zlib://' : '') . $path;
     }
     ksort($records, SORT_STRING);

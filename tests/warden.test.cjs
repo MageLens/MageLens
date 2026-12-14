@@ -197,6 +197,21 @@ else if (!['info', 'network', 'image', 'ps', 'rm', 'tag', 'build'].includes(comm
         calls: () => fs.readFileSync(trace, 'utf8').trim().split('\n').map(JSON.parse)};
 }
 
+test('Warden rejects invalid record storage before attachment but still allows recovery', t => {
+    const {project, session, lease, command, env, run} = recoveryFixture(t);
+    env.MAGELENS_RECORDS = 'zip';
+    const restore = run();
+    assert.equal(restore.status, 0, restore.stderr);
+    assert.equal(fs.existsSync(session), false);
+    assert.equal(fs.existsSync(lease), false);
+    fs.writeFileSync(env.TRACE, '');
+    const result = spawnSync(command, [project], {encoding: 'utf8', env});
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /MAGELENS_RECORDS must be raw or compressed/);
+    assert.equal(fs.readFileSync(env.TRACE, 'utf8'), '');
+    for (const entry of [session, lease]) assert.equal(fs.existsSync(entry), false, entry);
+});
+
 test('Warden can retry after host process lookup fails and enter coverage discovery through ps', t => {
     const {project, runtime, session, lease, command, env, startup, calls} = recoveryFixture(t);
     fs.rmdirSync(session);

@@ -16,7 +16,8 @@ function workflow(t, args = [], failure = '', interrupted = false, runner = 'cyp
     const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-workflow-')));
     t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
     for (const name of ['bin', '.runtime', 'coverage']) fs.mkdirSync(path.join(directory, name));
-    for (const file of ['run-coverage', 'coverage-cleanup', 'environment', 'project.cjs', 'public-report.cjs']) {
+    fs.copyFileSync(projectFile('dependencies.yaml'), path.join(directory, 'dependencies.yaml'));
+    for (const file of ['common', 'dependencies', 'run-coverage', 'coverage-cleanup', 'environment', 'project.cjs', 'public-report.cjs']) {
         fs.copyFileSync(projectFile('bin', file), path.join(directory, 'bin', file));
     }
     fs.writeFileSync(path.join(directory, '.runtime/installed'), installedVersion + '\n');
@@ -25,9 +26,9 @@ function workflow(t, args = [], failure = '', interrupted = false, runner = 'cyp
 echo cli-relay >> calls
 [[ "$TEST_FAILURE" != cli && "$TEST_FAILURE" != both ]]
 `, {mode: 0o755});
-    fs.writeFileSync(path.join(directory, 'bin/common'), `
-set -euo pipefail
-ROOT=$PWD
+    fs.appendFileSync(path.join(directory, 'bin/common'), `
+MAGELENS_PLATFORM=mageos
+MAGELENS_THEME=hyva
 MAGELENS_RUNNER=${runner}
 MAGELENS_MODE=\${TEST_MODE-fast}
 preflight() { :; }
@@ -102,7 +103,7 @@ dc() {
     setup(directory);
     const started = Date.now();
     const result = spawnSync('bash', ['bin/run-coverage', ...args], {
-        cwd: directory, encoding: 'utf8', env: {...process.env, ...workflow.env, TEST_FAILURE: failure, RUN_ID: runId, MAGELENS_PLATFORM: 'mageos', MAGELENS_THEME: 'hyva',
+        cwd: directory, encoding: 'utf8', env: {...process.env, ...workflow.env, TEST_FAILURE: failure, RUN_ID: runId,
             MEASURE_SCRIPT: projectFile('bin/measure.cjs'),
             DISCOVERY_NODE_PATH: path.dirname(path.dirname(require.resolve('playwright/package.json')))},
     });
@@ -692,6 +693,17 @@ test(`${runner}: warm-up timeout cleans hooks before collection and does not run
     assert.equal(fs.existsSync(path.join(result.directory, '.runtime/hooks-active')), false);
 });
 
+test(`${runner}: reinstall guidance preserves the saved mode`, t => {
+    t.after(() => { delete workflow.env; });
+    for (const mode of ['debug', 'fast']) {
+        workflow.env = {TEST_MODE: mode};
+        const result = workflow(t, [], '', false, runner, '6');
+        assert.equal(result.status, 1);
+        assert.equal(result.stderr.includes('--debug'), mode === 'debug', result.stderr);
+        assert.equal(result.calls, '');
+    }
+});
+
 test(`${runner}: old installations require an update before launching a headed browser`, t => {
     for (const version of ['2', '3', '4', '5', '6']) {
         const result = workflow(t, [], '', false, runner, version);
@@ -730,10 +742,13 @@ test('coverage uses the installed Playwright runner without a command-line overr
 });
 
 test('coverage refuses an uninstalled runner before touching services or collection', t => {
+    workflow.env = {TEST_MODE: 'debug'};
+    t.after(() => { delete workflow.env; });
     for (const [installed, requested] of [['cypress', 'playwright'], ['playwright', 'cypress']]) {
         const result = workflow(t, ['--runner=' + requested], '', false, installed);
         assert.equal(result.status, 1);
         assert.match(result.stderr, /not installed/);
+        assert.match(result.stderr, /install\.sh --debug/);
         assert.equal(result.calls, '');
     }
 });

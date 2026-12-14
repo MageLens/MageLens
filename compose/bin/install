@@ -54,6 +54,7 @@ while (( $# )); do
     esac
     shift
 done
+if (( demo )); then validate_record_storage; fi
 select_platform
 if [[ -f src/.application-source-ready && -f .runtime/install-profile && "$previous_platform" != "$MAGELENS_PLATFORM" ]]; then
     fail "This installation uses $previous_platform. Repeat its platform flag when reinstalling. To use $MAGELENS_PLATFORM, install in a separate directory; changing platforms in place is not supported."

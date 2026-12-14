@@ -57,15 +57,16 @@ done
 (( !measure || ${#report_options[@]} )) \
     || fail '--measure requires --include-machine-report: measurements are stored in coverage/report.sqlite.'
 (( measure )) && report_options+=(--measure)
-[[ -z "${MAGELENS_RECORDS:-}" || "$MAGELENS_RECORDS" == raw || "$MAGELENS_RECORDS" == compressed ]] \
-    || fail 'MAGELENS_RECORDS must be raw or compressed.'
-[[ "$runner" == "${MAGELENS_RUNNER:-cypress}" ]] || fail 'This runner is not installed. Rerun ./install.sh with the required runner selection.'
+validate_record_storage
+reinstall='./install.sh'
+if [[ ${MAGELENS_MODE:-} == debug ]]; then reinstall+=' --debug'; fi
+[[ "$runner" == "${MAGELENS_RUNNER:-cypress}" ]] || fail "This runner is not installed. Rerun $reinstall with the required runner selection."
 preflight
 if [[ -z ${MAGELENS_STORE_ADAPTER:-} ]]; then
     [[ -f .runtime/installed ]] || fail 'Run ./install.sh first.'
     installed_runtime=$(cat .runtime/installed)
     [[ "$installed_runtime" == 7 ]] \
-        || fail 'Rerun ./install.sh with your saved platform, theme and runner flags to install the current browser runner and PHP coverage hooks.'
+        || fail "Rerun $reinstall with your saved platform, theme and runner flags to install the current browser runner and PHP coverage hooks."
 fi
 case ${MAGELENS_STORE_ADAPTER:-} in
     warden) [[ .runtime/workflow.lock -ef .runtime/warden-session/workflow.lock ||
@@ -114,7 +115,7 @@ if [[ -f .runtime/runner-suite ]]; then
 fi
 if [[ "$runner" == playwright ]]; then
     runner_exec node -e "require.resolve('@magelens/magento-template-coverage/playwright')" >/dev/null \
-        || fail 'Playwright coverage requires template coverage 1.2 or newer. Update dependencies.yaml and rerun ./install.sh --playwright.'
+        || fail "Playwright coverage requires template coverage 1.2 or newer. Update dependencies.yaml and rerun $reinstall --playwright."
 fi
 php_exec php /application/docker/php/collection.php stop || fail 'Cannot prepare PHP collection. If services are stopped, use --start.'
 report_ready=0
@@ -252,7 +253,7 @@ records=${MAGELENS_RECORDS:-$([[ "$mode" == fast ]] && echo compressed || echo r
 # Older running containers need the new report mount and static location.
 if [[ -n "$report_link" ]]; then
     web_exec sh -c 'test -d /var/www/coverage && grep -q "location ^~ /media/coverage/" /etc/nginx/conf.d/default.conf' \
-        || fail 'Rerun ./install.sh with your saved platform, theme and runner flags to enable report publication.'
+        || fail "Rerun $reinstall with your saved platform, theme and runner flags to enable report publication."
     mkdir -p src/pub/media
 fi
 if (( refresh_cache && !refresh_assets )); then
