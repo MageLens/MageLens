@@ -47,6 +47,15 @@ test('the DDEV runner belongs to the project and reaches the store through the D
     assert.equal(runner.volumes.find(v => v.target === '/workspace/src').read_only, true);
 });
 
+test('the DDEV runner service runs the selected browser runner, Playwright by default', () => {
+    const options = {workspace: '/work/magelens', source: '/shop', runner: 'runner:1',
+        url: 'https://shop.ddev.site:30001/', uid: 501, gid: 20, name: 'shop', phpVersion: '8.4'};
+    assert.equal(overlay(options, []).services.runner.environment.MAGELENS_RUNNER, 'playwright');
+    const {environment} = overlay({...options, browser: 'cypress'}, []).services.runner;
+    assert.equal(environment.MAGELENS_RUNNER, 'cypress');
+    assert.equal(environment.CYPRESS_BASE_URL, 'https://shop.ddev.site:30001/');
+});
+
 test('ddev-coverage rejects a relative project path and unknown options before touching the project', () => {
     const command = path.resolve(__dirname, '../compose/bin/ddev-coverage');
     for (const args of [[], ['shop'], ['/shop', '--start'], ['/shop', '--restore', 'extra']]) {
