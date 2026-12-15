@@ -15,7 +15,7 @@ async function runAgainstFixture(cypress, fixture, project) {
         // Compose points at the shop. This separate runner regression project
         // must use its own server, including Cypress's environment resolution.
         process.env.CYPRESS_BASE_URL = fixture.baseUrl;
-        return await cypress.run({project, browser: 'chrome-for-testing', headed: true});
+        return await cypress.run({project, browser: 'chrome-for-testing', headed: true, runnerUi: process.env.MAGELENS_CYPRESS_RUNNER_UI !== 'false'});
     } finally {
         if (previous === undefined) delete process.env.CYPRESS_BASE_URL;
         else process.env.CYPRESS_BASE_URL = previous;

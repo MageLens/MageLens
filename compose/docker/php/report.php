@@ -18,8 +18,9 @@ use SebastianBergmann\CodeCoverage\Report\Clover;
 $runData = json_decode(file_get_contents('/coverage/run.json'), true, flags: JSON_THROW_ON_ERROR);
 $run = $runData['id'];
 $state = json_decode(file_get_contents('/coverage/collector.json'), true, flags: JSON_THROW_ON_ERROR);
-$records = glob("/coverage/raw/php/$run/*.pcov");
 $errors = glob("/coverage/raw/php/$run/*.error");
+// A failed request leaves its .error beside the raw record; name that cause before checking the record kind.
+$records = $errors ? [] : coverageRecords("/coverage/raw/php/$run", $state['records'] ?? null);
 if (!$records || $errors) {
     throw new RuntimeException('Missing or failed PHP collection. ' . coverageCollectionFailureSummary($errors)
         . '. Inspect coverage/raw/php and PHP-FPM logs.');
@@ -37,8 +38,8 @@ $merged = [];
 $byAttempt = [];
 $requests = [];
 $commands = [];
-foreach ($records as $path) {
-    $metadata = json_decode(file_get_contents(substr($path, 0, -5) . '.json'), true, flags: JSON_THROW_ON_ERROR);
+foreach ($records as $name => $path) {
+    $metadata = json_decode(file_get_contents("/coverage/raw/php/$run/$name.json"), true, flags: JSON_THROW_ON_ERROR);
     if ($metadata['run'] !== $run || $metadata['pcov'] !== phpversion('pcov')) {
         throw new RuntimeException('Stale request or incorrect PCOV distribution');
     }
@@ -57,10 +58,9 @@ foreach ($records as $path) {
     unset($metadata['xml']);
     if (isset($metadata['commandId'])) {
         $id = $metadata['commandId'];
-        $name = basename($path, '.pcov');
         if (!preg_match('/^[a-f0-9]{32}$/D', $id)
             || !preg_match('/^' . $id . '(?:\.[1-9][0-9]*)?$/D', $name)
-            || !is_file(dirname($path) . '/' . $id . '.pcov')) {
+            || !isset($records[$id])) {
             throw new RuntimeException('CLI record identifier mismatch');
         }
         if ($name === $id) $commands[] = $metadata;
@@ -69,7 +69,7 @@ foreach ($records as $path) {
     }
 }
 if ($state['manifest']) {
-    $result = pcov_manifest_merge($state['manifest'], $records);
+    $result = pcov_manifest_merge($state['manifest'], array_values($records));
     if (!$result['coverage_complete']) {
         // Keep the immutable manifest and raw evidence, but fence it from reuse.
         file_put_contents($state['manifestTarget'] . '.invalid', 'Native full fallback requires fresh discovery');
@@ -84,7 +84,7 @@ if ($state['manifest']) {
     // reusable only once execution has discovered every file in its scope.
     if ($files === array_keys($state['scope'])) {
         // New immutable generations are published at unique paths, never overwritten.
-        pcov_manifest_bootstrap($state['manifestTarget'], $state['identity']['id'], $records);
+        pcov_manifest_bootstrap($state['manifestTarget'], $state['identity']['id'], array_values($records));
         if (pcov_record_load($state['manifestTarget'])['fingerprints'] !== $state['scope']) {
             throw new RuntimeException('Manifest fingerprints do not match the complete source inventory');
         }

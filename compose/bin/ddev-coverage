@@ -20,6 +20,7 @@ for option in "${@:2}"; do
 done
 [[ ${arguments[1]:-} != --restore || $MAGELENS_STORE_RUNNER == playwright ]] || fail "$usage"
 set -- "${arguments[@]}"
+[[ ${2:-} == --restore ]] || validate_record_storage
 export MAGELENS_DDEV_PROJECT
 MAGELENS_DDEV_PROJECT=$(cd -P -- "$1" && pwd)
 shift

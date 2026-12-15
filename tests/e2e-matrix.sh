@@ -6,6 +6,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 result=0
+export MAGELENS_E2E_MODE=${MAGELENS_E2E_MODE:-production}
 export MAGELENS_MATRIX_REPORT=${MAGELENS_MATRIX_REPORT:-$PWD/compose/.runtime/e2e/matrix-comparison.json}
 mkdir -p "$(dirname "$MAGELENS_MATRIX_REPORT")"
 printf '{"passed":false,"status":"running"}\n' > "$MAGELENS_MATRIX_REPORT"

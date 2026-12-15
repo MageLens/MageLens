@@ -265,6 +265,20 @@ test('DDEV refuses a symlinked Cypress screenshots directory before changing the
     for (const entry of [session, lease, overlay]) assert.equal(fs.existsSync(entry), false, entry);
 });
 
+test('DDEV rejects invalid record storage before attachment but still allows recovery', t => {
+    const {session, workflow, lease, overlay, run, calls} = launcherFixture(t);
+    const invalid = {MAGELENS_RECORDS: 'zip'};
+    const result = run([], invalid);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /MAGELENS_RECORDS must be raw or compressed/);
+    assert.equal(calls(), '');
+    for (const entry of [session, lease, overlay, workflow]) assert.equal(fs.existsSync(entry), false, entry);
+    fs.mkdirSync(session);
+    const restore = run(['--restore'], invalid);
+    assert.equal(restore.status, 0, restore.stderr);
+    assert.equal(fs.existsSync(session), false);
+});
+
 test('DDEV refuses a busy workspace and Mutagen stores before changing the project', t => {
     const {session, workflow, lease, overlay, run, calls} = launcherFixture(t);
     fs.mkdirSync(workflow);
