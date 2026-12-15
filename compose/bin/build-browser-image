@@ -23,13 +23,6 @@ cp .dockerignore package.json package-lock.json "$context/"
 cp bin/{sync-dependencies.cjs,sync-runner-dependencies} "$context/bin/"
 cp -R docker/runner "$context/docker/"
 touch "$context/.runtime/template-package/.keep"
-if [[ -f .runtime/template-coverage.tgz ]]; then
-    TEMPLATE_COVERAGE_PACKAGE=$(tooling_node -p 'require("./bin/image-inputs.cjs").templatePackage(process.cwd())')
-    if [[ -n "$TEMPLATE_COVERAGE_PACKAGE" ]]; then
-        cp "$TEMPLATE_COVERAGE_PACKAGE" "$context/.runtime/"
-        cp "$TEMPLATE_COVERAGE_PACKAGE" "$context/.runtime/template-package/"
-    fi
-fi
 
 cd "$context"
 ROOT=$context

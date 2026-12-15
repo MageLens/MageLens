@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {createHash} = require('node:crypto');
 const {execFileSync} = require('node:child_process');
-const {syncDependencies, syncContributorDependencies} = require(projectFile('bin/sync-dependencies.cjs'));
+const {syncDependencies} = require(projectFile('bin/sync-dependencies.cjs'));
 const repositories = {
     templateCoverage: {name: 'MageLens/MagentoTemplateCoverage', previous: ['MageLens/magento-template-coverage', 'VitaliyBoyko/magento-template-coverage']},
     pcov: {name: 'MageLens/PCOV', previous: ['MageLens/pcov', 'VitaliyBoyko/pcov']}
@@ -93,9 +93,8 @@ function prepare(root = process.cwd()) {
             fs.copyFileSync(archive, path.join(root, '.runtime/template-coverage.tgz'));
             fs.mkdirSync(path.join(root, 'compose/.runtime'), {recursive: true});
             fs.copyFileSync(archive, path.join(root, 'compose/.runtime/template-coverage.tgz'));
-            const env = {...process.env, ...pins, TEMPLATE_COVERAGE_PACKAGE: '.runtime/template-coverage.tgz'};
-            syncContributorDependencies(root, env);
-            syncDependencies(path.join(root, 'compose'), {...env, MAGELENS_RUNNER: process.env.MAGELENS_E2E_RUNNER || 'cypress'});
+            syncDependencies(root, {...process.env, ...pins, MAGELENS_RUNNER: 'cypress', TEMPLATE_COVERAGE_PACKAGE: '.runtime/template-coverage.tgz'});
+            syncDependencies(path.join(root, 'compose'), {...process.env, ...pins, MAGELENS_RUNNER: process.env.MAGELENS_E2E_RUNNER || 'cypress', TEMPLATE_COVERAGE_PACKAGE: '.runtime/template-coverage.tgz'});
         } else {
             const header = fs.readFileSync(path.join(source, 'php_pcov.h'), 'utf8');
             assert.equal(header.match(/^#define PHP_PCOV_VERSION "([^"]+)"/m)?.[1], entry.version);

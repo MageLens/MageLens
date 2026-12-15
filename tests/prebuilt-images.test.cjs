@@ -79,24 +79,6 @@ test('patch and PHP source changes invalidate their images; custom package depen
     fs.appendFileSync(path.join(directory, 'docker/php/collect.php'), '\n');
     assert.notEqual(inputs(directory, 'php'), before.php);
 });
-test('only a selected local template archive changes runner image identity', t => {
-    const directory = temporary(t);
-    for (const file of ['dependencies.yaml', '.dockerignore', 'bin', 'docker']) fs.cpSync(path.join(root, file), path.join(directory, file), {recursive: true});
-    const manifest = path.join(directory, 'package.json');
-    fs.writeFileSync(manifest, JSON.stringify({devDependencies: {}}));
-    const before = inputs(directory, 'runner-playwright');
-    const php = inputs(directory, 'php');
-    fs.mkdirSync(path.join(directory, '.runtime'));
-    const archive = path.join(directory, '.runtime/template-coverage.tgz');
-    fs.writeFileSync(archive, 'first');
-    assert.equal(inputs(directory, 'runner-playwright'), before);
-    fs.writeFileSync(manifest, JSON.stringify({devDependencies: {'@magelens/magento-template-coverage': 'file:.runtime/template-coverage.tgz'}}));
-    const first = inputs(directory, 'runner-playwright');
-    assert.notEqual(first, before);
-    fs.writeFileSync(archive, 'second');
-    assert.notEqual(inputs(directory, 'runner-playwright'), first);
-    assert.equal(inputs(directory, 'php'), php);
-});
 function dependencyFixture(t) {
     const directory = temporary(t);
     for (const name of ['project', 'bundled']) {

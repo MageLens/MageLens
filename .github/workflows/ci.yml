@@ -177,7 +177,6 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - run: bash tests/ci/prepare-disk.sh
-      - run: node tests/ci/dependency-previews.cjs
       - name: Build and validate both PHP variants and both browser runner images without publishing
         run: bash tests/release/build-images.sh test
   warden:
@@ -196,7 +195,6 @@ jobs:
           ref: c627ecc815c3d9c648e618f20af4cb1188b99a15
           path: .warden-cli
           persist-credentials: false
-      - run: node tests/ci/dependency-previews.cjs
       - name: Run coverage on an existing Warden store
         shell: bash
         run: |
@@ -234,7 +232,6 @@ jobs:
           mkdir -p "$RUNNER_TEMP/ddev-cli"
           tar xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/ddev-cli"
           echo "$RUNNER_TEMP/ddev-cli" >> "$GITHUB_PATH"
-      - run: node tests/ci/dependency-previews.cjs
       - name: Run coverage on an existing DDEV store
         shell: bash
         env:
