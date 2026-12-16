@@ -10,7 +10,17 @@ License: see LICENSE in the repository root.
             <block name="magelens.layout.acl-dashboard" aclResource="Magento_Backend::dashboard" template="MageLens_Compatibility::layout-structure.phtml"/>
             <block name="magelens.layout.acl-blog" aclResource="Application_Blog::manage" template="MageLens_Compatibility::layout-structure.phtml"/>
             <block name="magelens.layout.acl-alias" acl="Application_Blog::manage" template="MageLens_Compatibility::layout-structure.phtml"/>
-            <uiComponent name="magelens_layout_ui_acl_dashboard" aclResource="Magento_Backend::dashboard"/>
+            <uiComponent name="magelens_layout_ui_acl_dashboard" aclResource="Magento_Backend::dashboard">
+                <visibilityCondition name="fixture_visibility" className="MageLens\Compatibility\Model\LayoutVisibility">
+                    <arguments>
+                        <argument name="visible" xsi:type="boolean">true</argument>
+                        <argument name="nested" xsi:type="array"><item name="token" xsi:type="string">ui-condition</item></argument>
+                    </arguments>
+                </visibilityCondition>
+            </uiComponent>
+            <uiComponent name="magelens_layout_ui_no_arguments">
+                <visibilityCondition name="fixture_visibility" className="MageLens\Compatibility\Model\LayoutVisibility"/>
+            </uiComponent>
             <uiComponent name="magelens_layout_ui_acl_blog" aclResource="Application_Blog::manage"/>
         </referenceContainer>
     </body>
