@@ -10,8 +10,9 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 runner=${1:-playwright}
 case $runner in
-    playwright) specs=Test/Playwright spec=$root/tests/ddev/todo.spec.js failing=failing.spec.js options=() ;;
-    cypress) specs=Test/Cypress spec=$root/tests/fixtures/todo/todo.cy.js failing=failing.cy.js options=(--cypress) ;;
+    playwright) specs=Test/Playwright spec=$root/tests/ddev/todo.spec.js failing=failing.spec.js options=() download='' passing=1 ;;
+    cypress) specs=Test/Cypress spec=$root/tests/fixtures/todo/todo.cy.js failing=failing.cy.js options=(--cypress)
+        download=$root/tests/ddev/download.cy.js passing=2 ;;
     *) echo 'Usage: tests/ddev/e2e.sh [playwright|cypress]' >&2; exit 2 ;;
 esac
 project=$(mktemp -d "${DDEV_E2E_DIR:?Set DDEV_E2E_DIR to a directory outside the checkout}/shop-XXXXXXXX")
@@ -114,13 +115,15 @@ diff -u "$evidence/before" "$evidence/after-restore"
 check_store
 # A failing suite still publishes its report, exits non-zero and leaves the store unchanged.
 sed 's/Tasks for today/Text that the page never shows/' "$spec" > "$module/$specs/$failing"
+[[ -z $download ]] || cp "$download" "$module/$specs/"
 if "$root/compose/bin/ddev-coverage" "$project" ${options[@]+"${options[@]}"}; then
     echo 'A failing suite was reported as passing.' >&2
     exit 1
 fi
 rm "$module/$specs/$failing"
+[[ -z $download ]] || rm "$module/$specs/${download##*/}"
 node -e 'const r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
-    if (r.totalFailed !== 1 || r.totalPassed !== 1) process.exit(1);' "$root/compose/coverage/$runner-results.json"
+    if (r.totalFailed !== 1 || r.totalPassed !== Number(process.argv[2])) process.exit(1);' "$root/compose/coverage/$runner-results.json" "$passing"
 [[ -s "$root/compose/coverage/index.html" ]]
 if [[ $runner == cypress ]]; then
     [[ -n $(find "$root/compose/cypress/screenshots" -name '*.png' -print -quit) ]]

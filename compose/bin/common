@@ -140,6 +140,14 @@ validate_record_storage() {
         *) fail 'MAGELENS_RECORDS must be raw or compressed.' ;;
     esac
 }
+prepare_cypress_outputs() {
+    local directory
+    # The adapter runner writes through these mounts and deletes old results there.
+    for directory in cypress cypress/screenshots cypress/downloads; do
+        [[ ! -L "$directory" ]] || fail "The Cypress directory $directory must not be a symlink."
+    done
+    mkdir -p cypress/screenshots cypress/downloads
+}
 preflight() {
     command -v docker >/dev/null || fail 'Install Docker with Compose v2.24.4 or newer, then rerun ./install.sh.'
     docker info >/dev/null 2>&1 || fail 'Docker is unavailable. Start Docker and ensure your user can run docker info.'

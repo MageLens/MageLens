@@ -57,12 +57,15 @@ test('the DDEV runner service runs the selected browser runner, Playwright by de
     const {volumes} = overlay({...options, browser: 'cypress'}, []).services.runner;
     assert.deepEqual(volumes.find(volume => volume.target === '/workspace/cypress.config.cjs'), {type: 'bind',
         source: '/work/magelens/cypress.config.cjs', target: '/workspace/cypress.config.cjs', read_only: true, bind: {create_host_path: false}});
-    // Cypress writes failure screenshots under the read-only cypress/ mount. Every runner can write there, so
-    // preparation can clear screenshots a previous Cypress run left in the same checkout.
+    // Cypress writes failure screenshots and downloads under the read-only cypress/ mount. Every runner can write
+    // there, so preparation can clear screenshots a previous Cypress run left in the same checkout.
     for (const runner of [overlay(options, []).services.runner, overlay({...options, browser: 'cypress'}, []).services.runner]) {
-        assert.deepEqual(runner.volumes.find(volume => volume.target === '/workspace/cypress/screenshots'), {type: 'bind',
-            source: '/work/magelens/cypress/screenshots', target: '/workspace/cypress/screenshots', read_only: false,
-            bind: {create_host_path: false}});
+        assert.equal(runner.volumes.find(volume => volume.target === '/workspace/cypress').read_only, true);
+        for (const directory of ['cypress/screenshots', 'cypress/downloads']) {
+            assert.deepEqual(runner.volumes.find(volume => volume.target === '/workspace/' + directory), {type: 'bind',
+                source: '/work/magelens/' + directory, target: '/workspace/' + directory, read_only: false,
+                bind: {create_host_path: false}});
+        }
     }
 });
 
@@ -242,7 +245,9 @@ test('DDEV runs the Cypress suite with --cypress and Playwright without it', t =
         assert.match(calls(), new RegExp(`^docker 8\\.4 runner ${browser}$`, 'm'));
         assert.match(calls(), new RegExp(`^docker 8\\.4 prepared ${browser}$`, 'm'));
         assert.match(calls(), new RegExp(`bin/project\\.cjs' '${browser}'`));
-        assert.ok(fs.statSync(path.join(workspace, 'cypress/screenshots')).isDirectory(), args.join(' '));
+        for (const directory of ['cypress/screenshots', 'cypress/downloads']) {
+            assert.ok(fs.statSync(path.join(workspace, directory)).isDirectory(), args.join(' '));
+        }
         fs.rmSync(path.join(workspace, 'cypress'), {recursive: true, force: true});
     }
 });
@@ -254,16 +259,21 @@ test('run-coverage rejects an unknown adapter browser runner before discovery', 
     assert.match(result.stderr, /Unknown browser runner: webdriver/);
 });
 
-test('DDEV refuses a symlinked Cypress screenshots directory before changing the project', t => {
-    const {workspace, project, session, lease, overlay, run, calls} = launcherFixture(t);
-    fs.mkdirSync(path.join(workspace, 'cypress'));
-    fs.symlinkSync(project, path.join(workspace, 'cypress/screenshots'));
-    const result = run(['--cypress']);
-    assert.equal(result.status, 1, result.stderr);
-    assert.match(result.stderr, /cypress\/screenshots must not be a symlink/);
-    assert.doesNotMatch(calls(), /^(start|restart)\b/m);
-    for (const entry of [session, lease, overlay]) assert.equal(fs.existsSync(entry), false, entry);
-});
+for (const directory of ['cypress', 'cypress/screenshots', 'cypress/downloads']) {
+    test(`DDEV refuses a symlinked ${directory} directory before changing the project`, t => {
+        const {workspace, project, session, lease, overlay, run, calls} = launcherFixture(t);
+        const target = path.join(workspace, directory);
+        fs.mkdirSync(path.dirname(target), {recursive: true});
+        fs.symlinkSync(project, target);
+        const before = fs.readdirSync(project);
+        const result = run(['--cypress']);
+        assert.equal(result.status, 1, result.stderr);
+        assert.match(result.stderr, new RegExp(`directory ${directory} must not be a symlink`));
+        assert.doesNotMatch(calls(), /^(start|restart)\b/m);
+        assert.deepEqual(fs.readdirSync(project), before);
+        for (const entry of [session, lease, overlay]) assert.equal(fs.existsSync(entry), false, entry);
+    });
+}
 
 test('DDEV rejects invalid record storage before attachment but still allows recovery', t => {
     const {session, workflow, lease, overlay, run, calls} = launcherFixture(t);

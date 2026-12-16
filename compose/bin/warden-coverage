@@ -239,8 +239,8 @@ mkdir "$session/workflow.lock"
 # Link into the parent directory so an existing workflow lock is never followed.
 ln -s "$session/workflow.lock" "$ROOT/.runtime/" || fail 'Another install or coverage workflow owns this workspace.'
 [[ ! -L .nyc_output ]] || fail 'The Warden JavaScript coverage directory .nyc_output must not be a symlink.'
-[[ ! -L cypress/screenshots ]] || fail 'The Cypress screenshots directory cypress/screenshots must not be a symlink.'
-mkdir -p .runtime/pcov coverage .nyc_output cypress/screenshots
+prepare_cypress_outputs
+mkdir -p .runtime/pcov coverage .nyc_output
 mkdir -p "$session/assets/pub/static" "$session/assets/var/view_preprocessed"
 # Magento keeps its static deployment version and web server controls beside
 # generated assets. Preserve those inputs while regenerating the assets locally.
