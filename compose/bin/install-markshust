@@ -31,7 +31,7 @@ source_container() {
 }
 
 check_source() {
-    local files file project db_volume address database metadata size tables unsupported space available required
+    local files file project db_volume address database metadata size tables unsupported space
     local config=() paths=()
     [[ $(docker context inspect --format '{{.Endpoints.docker.Host}}') == unix://* ]] ||
         fail 'Select the local Docker context before migrating.'
@@ -63,7 +63,7 @@ check_source() {
     source_identity="$project $db_volume $database"
     metadata=$(source_php php -d display_errors=0 -- "$shop" "$(docker inspect -f '{{json .Mounts}}' "$source_fpm")" \
         "$(docker inspect -f '{{json .Mounts}}' "$source_app")" "$address" "$database" < docker/php/markshust-source.php)
-    read -r MAGELENS_PLATFORM store_version series lock_hash <<< "$metadata"
+    read -r MAGELENS_PLATFORM store_version series lock_hash store_name <<< "$metadata"
     [[ "$lock_hash" =~ ^[a-f0-9]{64}$ ]] || fail 'Could not identify the source Composer lock.'
     select_php "$series"
     source_php composer --no-plugins --no-scripts check-platform-reqs --lock --no-dev </dev/null >/dev/null 2>&1 ||
@@ -71,13 +71,31 @@ check_source() {
     space=$(source_database size) || fail 'Cannot read the local MariaDB schema. Check the db service credentials.'
     read -r size tables unsupported <<< "$space"
     [[ "$size" =~ ^[0-9]+$ && "$tables" -gt 0 && "$unsupported" == 0 ]] || fail 'A consistent export requires a populated local InnoDB database.'
-    space=$(source_php du -sk . </dev/null)
-    space=${space%%[[:space:]]*}
-    [[ "$space" =~ ^[0-9]+$ ]] || fail 'Cannot measure the source filesystem.'
+    database_size=$size
+    say "Found $project at $shop ($store_name $store_version, PHP $series, $tables tables)."
+}
+
+check_migration_space() {
+    local available space required=1048576 # Reserve 1 GiB for setup.
+    if [[ ! -f src/.magelens-markshust ]]; then
+        space=$(source_php du -sk . </dev/null)
+        space=${space%%[[:space:]]*}
+        [[ "$space" =~ ^[0-9]+$ ]] || fail 'Cannot measure the source filesystem.'
+        required=$((required + space))
+    fi
+    if [[ ! -f "$migration/database" ]]; then required=$((required + 2 * database_size)); fi
     available=$(df -Pk "$destination" | awk 'END {print $4}')
-    required=$(( space + 2 * size + 1048576 ))
-    (( available >= required )) || fail "Free at least $required KiB in the destination before retrying."
-    say "Found $project at $shop ($MAGELENS_PLATFORM $store_version, PHP $series, $tables tables)."
+    (( available >= required )) || fail "The remaining migration needs $required KiB free in the destination. Free space and retry."
+}
+
+# Only remove previous mktemp directories from this migration, under the workflow lock.
+clean_abandoned_copies() {
+    local stage
+    [[ -f "$migration/plan" && ! -L "$migration" ]] || return 0
+    for stage in "$migration"/copy.*; do
+        [[ ${stage##*/} =~ ^copy\.[a-zA-Z0-9]{8}$ && -d "$stage" && ! -L "$stage" ]] || continue
+        rm -rf -- "$stage"
+    done
 }
 
 migration_ports() {
@@ -131,8 +149,10 @@ plan_migration() {
         viewer=$(migration_ports 16080)
     fi
     say "Destination $destination/src/ ($requested_project), https://$requested_domain:$https/ (HTTP $http, viewer $viewer)"
-    if (( dry_run )); then exit 0; fi
+    if (( dry_run )); then check_migration_space; exit 0; fi
     lock_workflow
+    clean_abandoned_copies
+    check_migration_space
     if [[ ! -f "$migration/plan" ]]; then
         mkdir -p "$migration"
         printf '%s %s %s\n' "$http" "$https" "$viewer" > "$migration/ports"
@@ -144,7 +164,7 @@ plan_migration() {
     fi
 }
 
-copy_store() {
+copy_store() (
     local stage
     if [[ -f src/.magelens-markshust ]]; then
         [[ -f src/composer.json && -f src/composer.lock && -f src/vendor/autoload.php && ! -L src ]] || fail 'Restore the migrated application before resuming.'
@@ -153,14 +173,36 @@ copy_store() {
     [[ ! -e src && ! -L src && ! -f "$migration/database" ]] || fail 'Refusing to overwrite destination files or data. Restore the migrated src/ tree.'
     say 'Copying application, locked vendor packages and media from the running PHP filesystem'
     stage=$(mktemp -d "$migration/copy.XXXXXXXX")
-    source_php tar --exclude=.git --exclude=auth.json --exclude=.env --exclude=./app/etc/env.php \
+    trap 'rm -rf -- "$stage"' EXIT
+    source_php tar --exclude=.git --exclude=auth.json --exclude=.env \
         --exclude='./.magelens*' --exclude='./.application-source*' --exclude=node_modules \
         --exclude='./var/*' --exclude='./generated/*' --exclude='./pub/static/frontend' --exclude='./pub/static/adminhtml' \
         -cf - . </dev/null | tar -xpf - --no-same-owner -C "$stage" || fail 'Source copy failed. Retry with the same options.'
-    [[ ! -L "$stage/app" && ! -L "$stage/app/etc" && ! -e "$stage/app/etc/env.php" ]] || fail 'Unsafe application configuration path.'
+    [[ ! -L "$stage/app" && ! -L "$stage/app/etc" && -f "$stage/app/etc/env.php" && ! -L "$stage/app/etc/env.php" ]] || fail 'Unsafe application configuration path.'
     [[ ! -e src && ! -L src ]] || fail 'Destination src/ appeared during copying. Refusing to overwrite it.'
+    chmod 600 "$stage/app/etc/env.php"
+    # Bind an empty private file until the imported database has been verified.
+    (umask 077; touch "$migration/env.php")
     touch "$stage/.magelens-markshust"
     mv "$stage" src
+)
+
+migrated_schema() {
+    local schema
+    [[ -f "$migration/database" ]] && schema=$(cat "$migration/database") && [[ "$schema" =~ ^ml[a-f0-9]{16}$ ]] ||
+        fail 'Missing or invalid migrated database name. Restore the migration state before continuing.'
+    printf '%s\n' "$schema"
+}
+
+check_migrated_workspace() {
+    [[ -f "$migration/plan" && -s "$migration/env.php" && -f src/.magelens-markshust && -f src/.magelens-imported &&
+       -f src/.application-source-ready && -f src/app/etc/env.php && -f src/app/etc/config.php &&
+       -f src/composer.json && -f src/composer.lock && -f src/vendor/autoload.php && ! -L src &&
+       -f .env && -f .runtime/install-profile && -f .runtime/compose-project-name ]] ||
+        fail 'Incomplete migrated workspace. Restore the missing files or resume with the original --from-markshust command.'
+    migrated_schema >/dev/null
+    [[ $demo == 0 && "$MAGELENS_THEME" == luma ]] ||
+        fail 'Omit --demo and --hyva to preserve the migrated dependencies and theme.'
 }
 
 import_store() {
@@ -177,12 +219,12 @@ import_store() {
         printf '%s\n' "$schema" > "$migration/database.tmp"
         mv "$migration/database.tmp" "$migration/database"
     fi
-    schema=$(cat "$migration/database")
-    say 'Verifying the imported database and configuring local services'
-    if [[ ! -e src/app/etc/env.php ]]; then
-        source_php php -d display_errors=0 -r '
-            $env = require "app/etc/env.php";
-            $env["db"] = ["table_prefix" => $env["db"]["table_prefix"] ?? ""];
-            echo json_encode($env, JSON_THROW_ON_ERROR);' </dev/null
-    fi | dc run -T --rm --no-deps phpfpm php /application/docker/php/markshust-env.php "$schema"
+}
+
+configure_migrated_store() {
+    local schema
+    schema=$(migrated_schema)
+    say 'Verifying the imported database and local service settings'
+    dc run -T --rm --no-deps -v "$ROOT/$migration:/migration" phpfpm \
+        php /application/docker/php/markshust-env.php "$schema" </dev/null
 }

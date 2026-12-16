@@ -13,6 +13,7 @@ requested_domain=''
 requested_project=''
 php_requested=0
 markshust=''
+migrated=0
 dry_run=0
 usage='Usage: ./install.sh [--from-markshust PATH [--dry-run]] [--build-from-source] [--project-name NAME] [--php 8.4|8.5] [--mageos] [--hyva] [--playwright] [--debug] [--demo] [--container-only] [domain]'
 previous_platform=$MAGELENS_PLATFORM
@@ -67,14 +68,22 @@ done
 if [[ -n "$markshust" ]]; then
     source "$ROOT/bin/install-markshust"
     plan_migration
-    store_theme="existing theme"
+    migrated=1
 elif (( dry_run )); then
     fail '--dry-run requires --from-markshust PATH.'
-elif [[ -f .runtime/markshust/plan || -f src/.magelens-markshust ]]; then
-    fail 'This is a migrated workspace. Resume with the original --from-markshust command or use bin/start and ./bin/run-coverage.'
+elif [[ -d .runtime/markshust || -f src/.magelens-markshust ]]; then
+    source "$ROOT/bin/install-markshust"
+    check_migrated_workspace
+    migrated=1
 fi
 if (( demo )); then validate_record_storage; fi
 select_platform
+store_label="$MAGELENS_PLATFORM_NAME $MAGELENS_PLATFORM_VERSION"
+if (( migrated )); then
+    store_theme="existing theme"
+    store_label="migrated store"
+    if [[ -n "$markshust" ]]; then store_label="$store_name $store_version"; fi
+fi
 if [[ -f src/.application-source-ready && -f .runtime/install-profile && "$previous_platform" != "$MAGELENS_PLATFORM" ]]; then
     fail "This installation uses $previous_platform. Repeat its platform flag when reinstalling. To use $MAGELENS_PLATFORM, install in a separate directory; changing platforms in place is not supported."
 fi
@@ -133,17 +142,17 @@ download_with_retry dc pull app db redis opensearch
 # Refresh an old volume from the bundled lock, or install custom dependencies once.
 dc run --rm --no-deps --user root runner chown -R "$LOCAL_UID:$LOCAL_GID" /workspace/node_modules
 dc run --rm --no-deps runner node /opt/magelens/sync-node-modules.cjs
-say "Preparing Composer for $MAGELENS_PLATFORM_NAME ${store_version:-$MAGELENS_PLATFORM_VERSION}"
+say "Preparing Composer for $store_label"
 start_php_for_setup
-if [[ "$MAGELENS_PLATFORM" == magento && -z "$markshust" ]]; then
+if [[ "$MAGELENS_PLATFORM" == magento && $migrated == 0 ]]; then
     "$ROOT/bin/setup-composer-auth"
 fi
-if [[ -z "$markshust" && ! -f src/.magelens-imported && ( ! -f src/composer.json || -f src/.application-source-ready ) ]]; then
+if [[ $migrated == 0 && ! -f src/.magelens-imported && ( ! -f src/composer.json || -f src/.application-source-ready ) ]]; then
     say "Installing $MAGELENS_PLATFORM_NAME Composer packages (core code stays in vendor/)"
     "$ROOT/bin/clinotty" bash /application/docker/php/download-magento.sh
 fi
 dc stop -t 60 app phpfpm
-say "Preparing local $MAGELENS_PLATFORM_NAME source in src/ (preserving an existing installation)"
+say "Preparing local $store_label source in src/ (preserving an existing installation)"
 dc run --rm --no-deps workspace
 mkdir -p src/app/code
 if (( demo )); then
@@ -163,7 +172,8 @@ if (( demo )); then resolve_demo_dependencies; fi
 say 'Starting the application database and search services'
 start_dependencies
 if [[ -n "$markshust" ]]; then import_store; fi
-say "Installing/configuring $MAGELENS_PLATFORM_NAME and discovered custom modules"
+if (( migrated )); then configure_migrated_store; fi
+say "Installing/configuring $store_label and discovered custom modules"
 dc run --rm --no-deps --user root phpfpm bash /application/docker/php/install-magento.sh
 if (( demo )) && [[ ! -f .runtime/demo-enabled ]]; then
     dc run --rm --no-deps phpfpm php bin/magento config:set mfblog/general/enabled 1
@@ -201,7 +211,7 @@ if [[ "$MAGELENS_MODE" == fast ]]; then
     source "$ROOT/bin/production-deploy"
     deploy_production
 fi
-if [[ -n "$markshust" ]]; then
+if (( migrated )); then
     php_exec php bin/magento setup:db:status
     php_exec bash /application/docker/php/storefront-ready.sh "$(php_exec bash /application/docker/php/base-url.sh --print)" migrated
     say "Edit the independent copy in $ROOT/src/."
@@ -209,7 +219,7 @@ fi
 printf '7\n' > .runtime/installed
 say "MageLens is ready. Open $(php_exec bash /application/docker/php/base-url.sh --print)"
 say "Watch tests at $(php_exec bash /application/docker/php/base-url.sh --print-viewer)"
-printf 'Installed %s %s, %s with %s in %s mode.\n' "$MAGELENS_PLATFORM_NAME" "${store_version:-$MAGELENS_PLATFORM_VERSION}" "${store_theme:-$MAGELENS_THEME}" "$MAGELENS_RUNNER" "$MAGELENS_MODE"
+printf 'Installed %s, %s with %s in %s mode.\n' "$store_label" "${store_theme:-$MAGELENS_THEME}" "$MAGELENS_RUNNER" "$MAGELENS_MODE"
 if (( demo )); then
     # Installation has finished. Hand off to the normal locked coverage command.
     rmdir "$ROOT/.runtime/workflow.lock"

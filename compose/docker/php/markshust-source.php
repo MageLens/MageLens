@@ -35,15 +35,54 @@ function applicationMounts(string $mounts, string $root): array
     return $paths;
 }
 
-function localDatabase(array $env, string $database, string $address, array|false $resolved, array $environment): bool
+function installedProduct(array $versions): array
 {
-    $connections = $env['db']['connection'] ?? [];
+    // Commerce installations may also include the community metapackage.
+    if (isset($versions['magento/product-enterprise-edition'])) {
+        return ['magento', $versions['magento/product-enterprise-edition'], 'Adobe Commerce'];
+    }
+    if (isset($versions['mage-os/product-community-edition'])) {
+        return ['mageos', $versions['mage-os/product-community-edition'], 'Mage-OS'];
+    }
+    return ['magento', $versions['magento/product-community-edition'] ?? '', 'Magento Open Source'];
+}
+
+function matchesComposerLock(array $lock, array $installed): bool
+{
+    $packages = array_column($installed['packages'], null, 'name');
+    $required = array_column($lock['packages'], null, 'name');
+    $development = array_column($lock['packages-dev'] ?? [], null, 'name');
+    $locked = $required + $development;
+    if ($installed['dev'] ?? false) $required = $locked;
+    if (array_diff_key($required, $packages) || array_diff_key($packages, $locked)) return false;
+    foreach ($packages as $name => $package) {
+        if ($package['version'] !== $locked[$name]['version']) return false;
+        foreach (['source', 'dist'] as $type) {
+            if (($package[$type]['reference'] ?? null) !== ($locked[$name][$type]['reference'] ?? null)) return false;
+        }
+    }
+    return true;
+}
+
+function localDatabaseSettings(array $config, array $env, string $database, array $environment): bool
+{
+    // Match Magento's DeploymentConfig reader without bootstrapping the store.
+    $effective = array_replace_recursive($config, $env);
+    foreach ($effective['resource'] ?? [] as $resource) {
+        if (($resource['connection'] ?? '') !== 'default') return false;
+    }
+    $connections = $effective['db']['connection'] ?? [];
     $db = $connections['default'] ?? [];
-    return array_keys($connections) === ['default'] && !isset($env['db']['slave_connection'])
+    return array_keys($connections) === ['default'] && !isset($effective['db']['slave_connection'])
         && ($db['host'] ?? '') === 'db' && ($db['dbname'] ?? '') === $database
         && (string)($db['port'] ?? 3306) === '3306' && !isset($db['unix_socket']) && !isset($db['dsn'])
-        && filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) && $resolved === [$address]
-        && !preg_grep('/^MAGENTO_DC__(DB|OVERRIDE)/', array_keys($environment));
+        && !preg_grep('/^MAGENTO_DC__?(DB|RESOURCE|OVERRIDE)/i', array_keys($environment));
+}
+
+function localDatabase(array $env, string $database, string $address, array|false $resolved, array $environment, array $config = []): bool
+{
+    return filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) && $resolved === [$address]
+        && localDatabaseSettings($config, $env, $database, $environment);
 }
 
 if ($argv[0] !== __FILE__) return;
@@ -59,21 +98,22 @@ foreach (['composer.json', 'composer.lock', 'vendor/autoload.php', 'vendor/compo
 $lock = json_decode(file_get_contents('composer.lock'), true, flags: JSON_THROW_ON_ERROR);
 $installed = json_decode(file_get_contents('vendor/composer/installed.json'), true, flags: JSON_THROW_ON_ERROR);
 $versions = array_column($installed['packages'], 'version', 'name');
-foreach ($lock['packages'] as $package) {
-    if (($versions[$package['name']] ?? null) !== $package['version']) rejectSource('Installed dependencies differ from composer.lock. Run Composer install in the source first.');
+if (!matchesComposerLock($lock, $installed)) {
+    rejectSource('Installed dependencies differ from composer.lock. Run Composer install in the source first.');
 }
-$mageos = isset($versions['mage-os/product-community-edition']);
-$version = $versions[$mageos ? 'mage-os/product-community-edition' : 'magento/product-community-edition'] ?? '';
-if (!preg_match('/^\d+\.\d+\.\d+(-p\d+)?$/D', $version) || isset($versions['magento/product-enterprise-edition'])) {
-    rejectSource('Expected Magento Open Source or Mage-OS in the installed Composer lock.');
+[$platform, $version, $product] = installedProduct($versions);
+if (!preg_match('/^\d+\.\d+\.\d+(-p\d+)?$/D', $version)) {
+    rejectSource('Expected Magento Open Source, Adobe Commerce or Mage-OS in the installed Composer lock.');
 }
 $env = require 'app/etc/env.php';
-if (!localDatabase($env, $database, $address, gethostbynamel('db'), getenv())) {
+$config = require 'app/etc/config.php';
+if (!localDatabase($env, $database, $address, gethostbynamel('db'), getenv(), $config)) {
     rejectSource('Expected a single local database on this project’s db service. Remote, overridden or ambiguous connections cannot be migrated.');
 }
+$env = array_replace_recursive($config, $env);
 if (empty($env['crypt']['key']) || ($env['remote_storage']['driver'] ?? 'file') !== 'file' ||
     !preg_match('/^[a-zA-Z0-9_]*$/D', $env['db']['table_prefix'] ?? '')) {
     rejectSource('Expected local media storage, a standard table prefix and an installed encryption key.');
 }
-printf("%s %s %d.%d %s\n", $mageos ? 'mageos' : 'magento', $version, PHP_MAJOR_VERSION, PHP_MINOR_VERSION,
-    hash_file('sha256', 'composer.lock'));
+printf("%s %s %d.%d %s %s\n", $platform, $version, PHP_MAJOR_VERSION, PHP_MINOR_VERSION,
+    hash_file('sha256', 'composer.lock'), $product);

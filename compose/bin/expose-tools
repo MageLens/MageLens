@@ -38,6 +38,18 @@ fi
 exec ./bin/application-compose "$@"
 SCRIPT
 
+# The upstream helper selects the bootstrap database. Migrated stores use their own schema.
+if [[ -f src/.magelens-markshust ]]; then
+    cat > bin/mysql <<'SCRIPT'
+#!/usr/bin/env bash
+source "$(dirname "$0")/common"
+source "$ROOT/bin/install-markshust"
+schema=$(migrated_schema)
+exec ./bin/docker-compose exec db sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" exec mariadb -u "$MYSQL_USER" "$@"' sh "$schema" "$@"
+SCRIPT
+    chmod +x bin/mysql
+fi
+
 # Start the application services and the selected runner's viewing desktop.
 cat > bin/start <<'SCRIPT'
 #!/usr/bin/env bash

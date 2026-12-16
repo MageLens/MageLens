@@ -254,3 +254,37 @@ test('configuration rendering does not require ownership of running containers',
     assert.equal(calls.length, 1);
     assert.equal(calls[0].args.at(-1), 'config');
 });
+
+test('a migrated workspace supports ordinary installation and routes mysql to the saved schema', t => {
+    const f = workspace(t, 'COMPOSE_PROJECT_NAME=copy\nAPPLICATION_DOMAIN=copy.test\n');
+    fs.copyFileSync(projectFile('bin/install-markshust'), path.join(f.root, 'bin/install-markshust'));
+    for (const child of ['src/app/etc', 'src/vendor', '.runtime/markshust', '.runtime/docker-magento/compose/bin',
+        '.runtime/docker-magento/compose/env', '.runtime/docker-magento/compose/lib']) {
+        fs.mkdirSync(path.join(f.root, child), {recursive: true});
+    }
+    for (const file of ['.magelens-markshust', '.magelens-imported', '.application-source-ready',
+        'app/etc/env.php', 'app/etc/config.php', 'composer.json', 'composer.lock', 'vendor/autoload.php']) f.write('src/' + file, 'local');
+    f.write('.runtime/docker-magento/compose/bin/mysql', '#!/bin/sh\nexit 99\n');
+    f.write('.runtime/docker-magento/compose/env/local.env', 'TEST=1\n');
+    f.write('.runtime/install-profile', 'luma cypress magento 8.5 debug\n');
+    f.write('.runtime/compose-project-name', 'copy\n');
+    f.write('.runtime/markshust/plan', '/removed-source\n');
+    f.write('.runtime/markshust/env.php', 'separate runtime settings');
+    const schema = 'ml0123456789abcdef';
+    f.write('.runtime/markshust/database', schema + '\n');
+    const install = f.install(['--debug']);
+    assert.equal(install.status, 29, install.stderr); // Reached the normal Git fetch boundary.
+    assert.equal(f.read('src/composer.lock'), 'local');
+    assert.equal(f.read('.runtime/markshust/database'), schema + '\n');
+    assert.equal(f.run('bin/expose-tools').status, 0);
+    const query = f.run('bin/mysql', ['-e', 'SELECT DATABASE()']);
+    assert.equal(query.status, 0, query.stderr);
+    const call = JSON.parse(f.read('calls.jsonl').trim().split('\n').at(-1));
+    assert.equal(call.project, 'copy');
+    assert.ok(call.args.some(arg => arg.endsWith('/docker/markshust.yaml')));
+    assert.deepEqual(call.args.slice(-3), [schema, '-e', 'SELECT DATABASE()']);
+    assert.ok(call.args.includes('-T'));
+    f.write('.runtime/markshust/database', 'magento\n');
+    assert.equal(f.run('bin/mysql').status, 1);
+    assert.equal(f.install().status, 1);
+});
