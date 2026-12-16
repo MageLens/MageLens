@@ -100,6 +100,11 @@ if [[ -z "$markshust" ]]; then preflight; fi
 verify_compose_project_checkout
 command -v git >/dev/null || fail 'Install Git, then rerun ./install.sh.'
 if [[ -z "$markshust" ]]; then lock_workflow; else copy_store; fi
+# Older migrations kept the active settings in src/. Initialize the private PHP
+# mount under the workflow lock and populate it only after database validation.
+if (( migrated )) && [[ ! -e "$migration/env.php" ]]; then
+    (umask 077; set -C; : > "$migration/env.php")
+fi
 # A legacy profile can recover its installed PHP after the project is validated.
 if [[ -f .runtime/install-profile && -z "${saved_php:-}" ]] && (( ! php_requested )); then
     select_php "$(legacy_php_series)"

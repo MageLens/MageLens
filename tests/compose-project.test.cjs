@@ -269,12 +269,16 @@ test('a migrated workspace supports ordinary installation and routes mysql to th
     f.write('.runtime/install-profile', 'luma cypress magento 8.5 debug\n');
     f.write('.runtime/compose-project-name', 'copy\n');
     f.write('.runtime/markshust/plan', '/removed-source\n');
-    f.write('.runtime/markshust/env.php', 'separate runtime settings');
     const schema = 'ml0123456789abcdef';
     f.write('.runtime/markshust/database', schema + '\n');
     const install = f.install(['--debug']);
     assert.equal(install.status, 29, install.stderr); // Reached the normal Git fetch boundary.
     assert.equal(f.read('src/composer.lock'), 'local');
+    assert.equal(f.read('src/app/etc/env.php'), 'local');
+    assert.equal(f.read('.runtime/markshust/env.php'), ''); // Private mount for an older workspace.
+    f.write('.runtime/markshust/env.php', 'separate runtime settings');
+    assert.equal(f.install(['--debug']).status, 29);
+    assert.equal(f.read('.runtime/markshust/env.php'), 'separate runtime settings');
     assert.equal(f.read('.runtime/markshust/database'), schema + '\n');
     assert.equal(f.run('bin/expose-tools').status, 0);
     const query = f.run('bin/mysql', ['-e', 'SELECT DATABASE()']);

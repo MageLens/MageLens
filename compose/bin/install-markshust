@@ -181,8 +181,6 @@ copy_store() (
     [[ ! -L "$stage/app" && ! -L "$stage/app/etc" && -f "$stage/app/etc/env.php" && ! -L "$stage/app/etc/env.php" ]] || fail 'Unsafe application configuration path.'
     [[ ! -e src && ! -L src ]] || fail 'Destination src/ appeared during copying. Refusing to overwrite it.'
     chmod 600 "$stage/app/etc/env.php"
-    # Bind an empty private file until the imported database has been verified.
-    (umask 077; touch "$migration/env.php")
     touch "$stage/.magelens-markshust"
     mv "$stage" src
 )
@@ -195,7 +193,7 @@ migrated_schema() {
 }
 
 check_migrated_workspace() {
-    [[ -f "$migration/plan" && -s "$migration/env.php" && -f src/.magelens-markshust && -f src/.magelens-imported &&
+    [[ -f "$migration/plan" && -f src/.magelens-markshust && -f src/.magelens-imported &&
        -f src/.application-source-ready && -f src/app/etc/env.php && -f src/app/etc/config.php &&
        -f src/composer.json && -f src/composer.lock && -f src/vendor/autoload.php && ! -L src &&
        -f .env && -f .runtime/install-profile && -f .runtime/compose-project-name ]] ||
