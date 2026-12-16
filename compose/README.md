@@ -36,6 +36,7 @@ Use the same browser-based flows for **functional testing** by mocking external 
 | Your setup | Start here |
 | --- | --- |
 | Create a local store with Docker Compose (Mark Shust) | [Docker Compose](#docker-compose) |
+| Keep my existing Mark Shust project | [Copy a running store](#copy-a-running-mark-shust-project) |
 | Keep your existing Warden store | [Warden](#warden) |
 | Keep your existing DDEV store | [DDEV](#ddev) |
 
@@ -133,6 +134,24 @@ With the default domain and ports:
 Fresh installations create the Admin account `application` / `ApplicationOnly123456!`.
 
 Open the live runner before starting `./bin/run-coverage` to watch either runner's browser through noVNC. The viewer is read-only. Use your selected domain in these URLs if you changed it during setup.
+
+### Copy a running Mark Shust project
+
+Leave the original store running. In an empty directory beside it, use the bootstrap command with a release that includes `--from-markshust`. Pass the Docker Magento root containing `compose.yaml`, one level above `src/`.
+
+```bash
+bash -c "$(wget -qO- https://raw.githubusercontent.com/MageLens/MageLens/main/bootstrap.sh)" -- --from-markshust ../my-shop
+```
+
+In a fresh MageLens workspace, run `./install.sh --from-markshust ../my-shop`. Add `--dry-run` to preview the detected store, destination, domain and ports. Add `--debug` for development or `--playwright` for Playwright. The installer detects PHP and the platform and keeps the configured storefront theme.
+
+Use a trusted local Magento Open Source or Mage-OS installation with PHP 8.4 or 8.5, installed Composer dependencies matching the lock, and one running `app`, `phpfpm` and MariaDB `db` service. The web and PHP services must see the same application at `/var/www/html` through the standard `src/` binds or Docker volumes. Use local media and a single InnoDB database on `db`. For remote services, custom mounts or a different layout, [copy the project manually](#copy-a-complete-magento-project).
+
+MageLens copies the running PHP container’s application tree, including uncommitted changes visible there, modules, themes, vendor packages, Composer lock and media. It skips Git history, Composer credentials and generated caches. It streams a database snapshot into a separate Docker project, keeps the encryption key and redirects local services and store URLs. Avoid changing files or running schema upgrades during the copy. Review any external integrations before using the copy.
+
+Open the printed HTTPS URL and edit the new `src/`. Run `./bin/run-coverage` after adding a first spec if needed. The two stores do not sync. Stop the copy with `./bin/application-compose stop` in MageLens.
+
+If interrupted, keep the workspace and repeat the same options with `./install.sh`. Check for active runs before removing a stale `.runtime/workflow.lock`. MageLens reuses the copied source and completed import. An interrupted import uses a fresh schema on retry and leaves partial data in the destination volume. Repeating a completed migration leaves local edits and data alone. Use a fresh directory for a new snapshot.
 
 ### Use an existing store
 

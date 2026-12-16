@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Elastic-2.0
 # License: see LICENSE in the repository root.
 
+invocation=$PWD
 MAGELENS_DEFER_LEGACY_PHP=1 source "$(dirname "$0")/common"
 source "$ROOT/bin/environment"
 container_only=0
@@ -11,12 +12,20 @@ demo=0
 requested_domain=''
 requested_project=''
 php_requested=0
-usage='Usage: ./install.sh [--build-from-source] [--project-name NAME] [--php 8.4|8.5] [--mageos] [--hyva] [--playwright] [--debug] [--demo] [--container-only] [domain]'
+markshust=''
+dry_run=0
+usage='Usage: ./install.sh [--from-markshust PATH [--dry-run]] [--build-from-source] [--project-name NAME] [--php 8.4|8.5] [--mageos] [--hyva] [--playwright] [--debug] [--demo] [--container-only] [domain]'
 previous_platform=$MAGELENS_PLATFORM
 export MAGELENS_THEME=luma MAGELENS_RUNNER=cypress MAGELENS_PLATFORM=magento MAGELENS_MODE=fast
 while (( $# )); do
     argument=$1
     case "$argument" in
+        --from-markshust)
+            [[ $# -gt 1 && -n "$2" && "$2" != -* && -z "$markshust" ]] || fail '--from-markshust requires one Docker Magento project root.'
+            markshust=$2
+            [[ "$markshust" == /* ]] || markshust="$invocation/$markshust"
+            shift ;;
+        --dry-run) dry_run=1 ;;
         --project-name)
             [[ $# -gt 1 && -n "$2" && "$2" != -* ]] || fail '--project-name requires a name, for example: --project-name client-shop.'
             requested_project=$2
@@ -40,6 +49,7 @@ while (( $# )); do
         --debug) MAGELENS_MODE=debug ;;
         --help|-h)
             printf '%s\n' "$usage"
+            printf 'Migration: --from-markshust PATH copies a running Docker Magento project into an unused workspace. Add --dry-run to preview without copying.\n'
             printf 'Default: Magento Open Source, Luma and Cypress. --mageos selects Mage-OS; --hyva selects Hyva CSP; --playwright selects Playwright. Legacy non-CSP Hyva is no longer supported.\n'
             printf 'PHP: new installations default to 8.5. Use --php 8.4 or --php 8.5 to select a version. Reinstallation keeps the saved PHP version unless you specify one.\n'
             printf 'Mode: Fast by default, with Magento in production mode. --debug selects Debug mode, with Magento in developer mode, for changing code.\n'
@@ -54,6 +64,15 @@ while (( $# )); do
     esac
     shift
 done
+if [[ -n "$markshust" ]]; then
+    source "$ROOT/bin/install-markshust"
+    plan_migration
+    store_theme="existing theme"
+elif (( dry_run )); then
+    fail '--dry-run requires --from-markshust PATH.'
+elif [[ -f .runtime/markshust/plan || -f src/.magelens-markshust ]]; then
+    fail 'This is a migrated workspace. Resume with the original --from-markshust command or use bin/start and ./bin/run-coverage.'
+fi
 if (( demo )); then validate_record_storage; fi
 select_platform
 if [[ -f src/.application-source-ready && -f .runtime/install-profile && "$previous_platform" != "$MAGELENS_PLATFORM" ]]; then
@@ -68,10 +87,10 @@ if [[ "$MAGELENS_RUNNER" == playwright ]]; then
 fi
 source "$ROOT/bin/compose-project"
 resolve_compose_project "$requested_project"
-preflight
+if [[ -z "$markshust" ]]; then preflight; fi
 verify_compose_project_checkout
 command -v git >/dev/null || fail 'Install Git, then rerun ./install.sh.'
-lock_workflow
+if [[ -z "$markshust" ]]; then lock_workflow; else copy_store; fi
 # A legacy profile can recover its installed PHP after the project is validated.
 if [[ -f .runtime/install-profile && -z "${saved_php:-}" ]] && (( ! php_requested )); then
     select_php "$(legacy_php_series)"
@@ -114,12 +133,12 @@ download_with_retry dc pull app db redis opensearch
 # Refresh an old volume from the bundled lock, or install custom dependencies once.
 dc run --rm --no-deps --user root runner chown -R "$LOCAL_UID:$LOCAL_GID" /workspace/node_modules
 dc run --rm --no-deps runner node /opt/magelens/sync-node-modules.cjs
-say "Preparing Composer for $MAGELENS_PLATFORM_NAME $MAGELENS_PLATFORM_VERSION"
+say "Preparing Composer for $MAGELENS_PLATFORM_NAME ${store_version:-$MAGELENS_PLATFORM_VERSION}"
 start_php_for_setup
-if [[ "$MAGELENS_PLATFORM" == magento ]]; then
+if [[ "$MAGELENS_PLATFORM" == magento && -z "$markshust" ]]; then
     "$ROOT/bin/setup-composer-auth"
 fi
-if [[ ! -f src/.magelens-imported && ( ! -f src/composer.json || -f src/.application-source-ready ) ]]; then
+if [[ -z "$markshust" && ! -f src/.magelens-imported && ( ! -f src/composer.json || -f src/.application-source-ready ) ]]; then
     say "Installing $MAGELENS_PLATFORM_NAME Composer packages (core code stays in vendor/)"
     "$ROOT/bin/clinotty" bash /application/docker/php/download-magento.sh
 fi
@@ -143,6 +162,7 @@ dc run --rm --no-deps runner node bin/prepare.cjs --plain
 if (( demo )); then resolve_demo_dependencies; fi
 say 'Starting the application database and search services'
 start_dependencies
+if [[ -n "$markshust" ]]; then import_store; fi
 say "Installing/configuring $MAGELENS_PLATFORM_NAME and discovered custom modules"
 dc run --rm --no-deps --user root phpfpm bash /application/docker/php/install-magento.sh
 if (( demo )) && [[ ! -f .runtime/demo-enabled ]]; then
@@ -181,10 +201,15 @@ if [[ "$MAGELENS_MODE" == fast ]]; then
     source "$ROOT/bin/production-deploy"
     deploy_production
 fi
+if [[ -n "$markshust" ]]; then
+    php_exec php bin/magento setup:db:status
+    php_exec bash /application/docker/php/storefront-ready.sh "$(php_exec bash /application/docker/php/base-url.sh --print)" migrated
+    say "Edit the independent copy in $ROOT/src/."
+fi
 printf '7\n' > .runtime/installed
 say "MageLens is ready. Open $(php_exec bash /application/docker/php/base-url.sh --print)"
 say "Watch tests at $(php_exec bash /application/docker/php/base-url.sh --print-viewer)"
-printf 'Installed %s %s, %s with %s in %s mode.\n' "$MAGELENS_PLATFORM_NAME" "$MAGELENS_PLATFORM_VERSION" "$MAGELENS_THEME" "$MAGELENS_RUNNER" "$MAGELENS_MODE"
+printf 'Installed %s %s, %s with %s in %s mode.\n' "$MAGELENS_PLATFORM_NAME" "${store_version:-$MAGELENS_PLATFORM_VERSION}" "${store_theme:-$MAGELENS_THEME}" "$MAGELENS_RUNNER" "$MAGELENS_MODE"
 if (( demo )); then
     # Installation has finished. Hand off to the normal locked coverage command.
     rmdir "$ROOT/.runtime/workflow.lock"
@@ -195,6 +220,14 @@ spec_status=0
 runner_exec node bin/project.cjs "$MAGELENS_RUNNER" || spec_status=$?
 case "$spec_status" in
     0) printf 'Run ./bin/run-coverage (no host Node required).\n' ;;
-    3) ;; # The discovery command already printed the empty-suite message.
+    3)
+        if [[ -n "$markshust" ]]; then
+            if [[ "$MAGELENS_RUNNER" == playwright ]]; then
+                echo 'Add your first test in playwright/e2e/store.spec.js.'
+            else
+                echo 'Add your first test in cypress/e2e/store.cy.js.'
+            fi
+            echo 'Then run ./bin/run-coverage.'
+        fi ;;
     *) exit "$spec_status" ;;
 esac

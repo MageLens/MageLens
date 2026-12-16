@@ -1,0 +1,188 @@
+#!/usr/bin/env bash
+# Copyright (c)  MageLens
+# SPDX-License-Identifier: Elastic-2.0
+# License: see LICENSE in the repository root.
+
+# Sourced by bin/install. Only read from the running source containers, by ID.
+migration=.runtime/markshust
+source_php() { docker exec -i -w /var/www/html "$source_fpm" "$@"; }
+source_database() {
+    docker exec "$source_db" sh -ec '
+        export MYSQL_PWD="${MARIADB_PASSWORD:-$MYSQL_PASSWORD}"
+        user=${MARIADB_USER:-$MYSQL_USER}
+        database=${MARIADB_DATABASE:-$MYSQL_DATABASE}
+        case "$1" in
+            name) printf "%s" "$database" ;;
+            size) exec mariadb --protocol=socket -u "$user" "$database" -Nse "
+                SELECT COALESCE(SUM(data_length+index_length),0) DIV 1024,
+                    COUNT(*), SUM(engine <> \"InnoDB\")
+                FROM information_schema.tables WHERE table_schema=DATABASE() AND engine IS NOT NULL" ;;
+            dump) exec mariadb-dump --protocol=socket -u "$user" --single-transaction --quick --hex-blob --skip-lock-tables "$database" ;;
+        esac
+    ' sh "$1" 2>/dev/null
+}
+
+source_container() {
+    local id
+    id=$(docker ps --no-trunc --filter "label=com.docker.compose.project.working_dir=$shop" \
+        --filter "label=com.docker.compose.service=$1" --filter label=com.docker.compose.oneoff=False -q)
+    [[ "$id" =~ ^[0-9a-f]{64}$ ]] || fail "Expected one running $1 service in $shop. Start the stock stack and resolve duplicate projects before retrying."
+    printf '%s' "$id"
+}
+
+check_source() {
+    local files file project db_volume address database metadata size tables unsupported space available required
+    local config=() paths=()
+    [[ $(docker context inspect --format '{{.Endpoints.docker.Host}}') == unix://* ]] ||
+        fail 'Select the local Docker context before migrating.'
+    source_fpm=$(source_container phpfpm)
+    source_app=$(source_container app)
+    source_db=$(source_container db)
+    project=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$source_fpm")
+    files=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.config_files"}}' "$source_fpm")
+    IFS=, read -ra paths <<< "$files"
+    for file in "${paths[@]}"; do
+        [[ "$file" == "$shop/"* && -f "$file" ]] || fail 'Use Compose files in the Docker Magento root and restart the source services.'
+        config+=(-f "$file")
+    done
+    # Use the actual project and overlay order, including compose.dev and detected versions.
+    local compose=(docker compose --project-directory "$shop" -p "$project" "${config[@]}")
+    "${compose[@]}" config --quiet 2>/dev/null || fail 'Cannot resolve the running Compose configuration. Check the source files.'
+    [[ $("${compose[@]}" ps -q app 2>/dev/null) == "$source_app" &&
+       $("${compose[@]}" ps -q phpfpm 2>/dev/null) == "$source_fpm" &&
+       $("${compose[@]}" ps -q db 2>/dev/null) == "$source_db" ]] || fail 'Ambiguous Compose services. Check the source project and overlays.'
+    [[ $(docker inspect -f '{{.Config.Image}}' "$source_fpm") == markoshust/magento-php[:@]* &&
+       $(docker inspect -f '{{.Config.Image}}' "$source_app") == markoshust/magento-nginx[:@]* &&
+       $(docker inspect -f '{{.Config.Image}}' "$source_db") == mariadb[:@]* ]] || fail 'Expected Mark Shust PHP and nginx with a local MariaDB service.'
+    db_volume=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/lib/mysql"}}{{.Name}}{{end}}{{end}}' "$source_db")
+    [[ -n "$db_volume" && $(docker volume inspect -f '{{.Driver}}:{{len .Options}}' "$db_volume") == local:0 ]] ||
+        fail 'Expected a local MariaDB volume at /var/lib/mysql. Custom database mounts are unsupported.'
+    address=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{println .IPAddress}}{{end}}' "$source_db")
+    database=$(source_database name)
+    [[ "$database" =~ ^[A-Za-z0-9_]+$ ]] || fail 'Set a standard local database name in the db service.'
+    source_identity="$project $db_volume $database"
+    metadata=$(source_php php -d display_errors=0 -- "$shop" "$(docker inspect -f '{{json .Mounts}}' "$source_fpm")" \
+        "$(docker inspect -f '{{json .Mounts}}' "$source_app")" "$address" "$database" < docker/php/markshust-source.php)
+    read -r MAGELENS_PLATFORM store_version series lock_hash <<< "$metadata"
+    [[ "$lock_hash" =~ ^[a-f0-9]{64}$ ]] || fail 'Could not identify the source Composer lock.'
+    select_php "$series"
+    source_php composer --no-plugins --no-scripts check-platform-reqs --lock --no-dev </dev/null >/dev/null 2>&1 ||
+        fail 'Resolve the source PHP and Composer platform requirements before migrating.'
+    space=$(source_database size) || fail 'Cannot read the local MariaDB schema. Check the db service credentials.'
+    read -r size tables unsupported <<< "$space"
+    [[ "$size" =~ ^[0-9]+$ && "$tables" -gt 0 && "$unsupported" == 0 ]] || fail 'A consistent export requires a populated local InnoDB database.'
+    space=$(source_php du -sk . </dev/null)
+    space=${space%%[[:space:]]*}
+    [[ "$space" =~ ^[0-9]+$ ]] || fail 'Cannot measure the source filesystem.'
+    available=$(df -Pk "$destination" | awk 'END {print $4}')
+    required=$(( space + 2 * size + 1048576 ))
+    (( available >= required )) || fail "Free at least $required KiB in the destination before retrying."
+    say "Found $project at $shop ($MAGELENS_PLATFORM $store_version, PHP $series, $tables tables)."
+}
+
+migration_ports() {
+    local port=$1 published
+    published=$(docker ps --format '{{.Ports}}')
+    while (( port < $1 + 1000 )); do
+        if [[ "$published" != *":$port->"* ]] && ! (: >"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+            printf '%s\n' "$port"
+            return
+        fi
+        (( port += 1 ))
+    done
+    fail 'No free local port found. Free a port and retry.'
+}
+
+plan_migration() {
+    local key http https viewer plan
+    destination=$(pwd -P)
+    if (( dry_run )); then destination=${MAGELENS_PREVIEW_DIRECTORY:-$destination}; fi
+    shop=$(cd -- "$markshust" && pwd -P) || fail 'Pass the running Docker Magento project root after --from-markshust.'
+    [[ "$shop/" != "$destination/"* && "$destination/" != "$shop/"* && -f "$shop/compose.yaml" ]] ||
+        fail 'Use a separate destination outside the Docker Magento project and pass its root containing compose.yaml.'
+    [[ -z "$requested_project$requested_domain" && $demo == 0 && $php_requested == 0 &&
+       "$MAGELENS_THEME" == luma && "$MAGELENS_PLATFORM" == magento ]] ||
+        fail 'Migration detects platform and PHP, preserves themes and selects a project and domain. Omit --demo, --php, --mageos, --hyva, --project-name and domain.'
+    unset COMPOSE_PROJECT_NAME APPLICATION_DOMAIN APPLICATION_PORT APPLICATION_HTTPS_PORT RUNNER_VIEW_PORT CYPRESS_VIEW_PORT
+    if [[ -f "$migration/plan" ]]; then
+        [[ $(head -1 "$migration/plan") == "$shop" ]] || fail 'This destination belongs to another migration. Use an empty workspace.'
+        if [[ -f .runtime/installed ]]; then
+            say "Already migrated. Continue editing $ROOT/src/ and run ./bin/run-coverage. Nothing was copied."
+            exit 0
+        fi
+    elif [[ -e .env || -e .runtime/install-profile || -e src || -L src ]]; then
+        fail 'Migration requires an unused destination with no .env, install profile or src/. Use a fresh MageLens workspace.'
+    fi
+    preflight
+    check_source
+    key=$(printf '%s' "$destination" | cksum | awk '{print $1}')
+    requested_project="ml-$key"
+    requested_domain="$requested_project.test"
+    plan=$(printf '%s\n' "$shop" "$requested_project" "$source_identity" "$lock_hash" "$series $MAGELENS_RUNNER $MAGELENS_MODE $container_only")
+    if [[ -f "$migration/plan" ]]; then
+        [[ $(cat "$migration/plan") == "$plan" ]] || fail 'Source lock, destination or options changed. Resume with the original inputs.'
+        read -r http https viewer < "$migration/ports"
+    else
+        [[ -z $(docker ps -aq --filter "label=com.docker.compose.project=$requested_project") &&
+           -z $(docker volume ls -q --filter "name=^${requested_project}_") &&
+           -z $(docker network ls -q --filter "name=^${requested_project}_") ]] || fail 'Destination Docker resources already exist. Choose another directory.'
+        http=$(migration_ports 18080)
+        https=$(migration_ports 18443)
+        viewer=$(migration_ports 16080)
+    fi
+    say "Destination $destination/src/ ($requested_project), https://$requested_domain:$https/ (HTTP $http, viewer $viewer)"
+    if (( dry_run )); then exit 0; fi
+    lock_workflow
+    if [[ ! -f "$migration/plan" ]]; then
+        mkdir -p "$migration"
+        printf '%s %s %s\n' "$http" "$https" "$viewer" > "$migration/ports"
+        printf '%s\n' "$plan" > "$migration/plan.tmp"
+        mv "$migration/plan.tmp" "$migration/plan"
+    fi
+    if [[ ! -e .env ]]; then
+        printf 'APPLICATION_PORT=%s\nAPPLICATION_HTTPS_PORT=%s\nRUNNER_VIEW_PORT=%s\n' "$http" "$https" "$viewer" > .env
+    fi
+}
+
+copy_store() {
+    local stage
+    if [[ -f src/.magelens-markshust ]]; then
+        [[ -f src/composer.json && -f src/composer.lock && -f src/vendor/autoload.php && ! -L src ]] || fail 'Restore the migrated application before resuming.'
+        return
+    fi
+    [[ ! -e src && ! -L src && ! -f "$migration/database" ]] || fail 'Refusing to overwrite destination files or data. Restore the migrated src/ tree.'
+    say 'Copying application, locked vendor packages and media from the running PHP filesystem'
+    stage=$(mktemp -d "$migration/copy.XXXXXXXX")
+    source_php tar --exclude=.git --exclude=auth.json --exclude=.env --exclude=./app/etc/env.php \
+        --exclude='./.magelens*' --exclude='./.application-source*' --exclude=node_modules \
+        --exclude='./var/*' --exclude='./generated/*' --exclude='./pub/static/frontend' --exclude='./pub/static/adminhtml' \
+        -cf - . </dev/null | tar -xpf - --no-same-owner -C "$stage" || fail 'Source copy failed. Retry with the same options.'
+    [[ ! -L "$stage/app" && ! -L "$stage/app/etc" && ! -e "$stage/app/etc/env.php" ]] || fail 'Unsafe application configuration path.'
+    [[ ! -e src && ! -L src ]] || fail 'Destination src/ appeared during copying. Refusing to overwrite it.'
+    touch "$stage/.magelens-markshust"
+    mv "$stage" src
+}
+
+import_store() {
+    local schema
+    if [[ ! -f "$migration/database" ]]; then
+        say 'Streaming a consistent MariaDB snapshot into a new local schema'
+        # Each attempt uses an empty schema. Never drop or replay SQL over a partial or completed import.
+        schema=ml$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
+        [[ "$schema" =~ ^ml[a-f0-9]{16}$ ]] || fail 'Cannot generate a database name.'
+        printf "CREATE DATABASE \`%s\`; GRANT ALL ON \`%s\`.* TO 'magento'@'%%';\n" "$schema" "$schema" |
+            dc exec -T db sh -ec 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mariadb -uroot'
+        source_database dump | dc exec -T db sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" exec mariadb -u magento "$1"' sh "$schema" 2>/dev/null ||
+            fail 'Database transfer interrupted. Retry with the same options to import into a fresh schema.'
+        printf '%s\n' "$schema" > "$migration/database.tmp"
+        mv "$migration/database.tmp" "$migration/database"
+    fi
+    schema=$(cat "$migration/database")
+    say 'Verifying the imported database and configuring local services'
+    if [[ ! -e src/app/etc/env.php ]]; then
+        source_php php -d display_errors=0 -r '
+            $env = require "app/etc/env.php";
+            $env["db"] = ["table_prefix" => $env["db"]["table_prefix"] ?? ""];
+            echo json_encode($env, JSON_THROW_ON_ERROR);' </dev/null
+    fi | dc run -T --rm --no-deps phpfpm php /application/docker/php/markshust-env.php "$schema"
+}
