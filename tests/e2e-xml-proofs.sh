@@ -47,6 +47,11 @@ prove_stock_admin_layout() (
     }
     trap cleanup_stock_admin EXIT
     ./bin/application-compose exec -T phpfpm php bin/magento cache:clean config
+    # Probe configured vendor themes without adding them to the shared cross-platform report.
+    printf '%s\n' '{"roots":["vendor/mage-os/theme-adminhtml-backend"],"mountRoots":["vendor/mage-os/theme-adminhtml-backend","vendor/mage-os/theme-adminhtml-m137"]}' \
+        > .runtime/stock-admin-project.json
+    ./bin/application-compose run -T --rm --no-deps -v "$PWD/.runtime/stock-admin-project.json:/application/project.json:ro" \
+        phpfpm php /application/docker/php/theme-scope.php > .runtime/stock-admin-themes.json
     ./bin/application-compose exec -T phpfpm php /application/docker/php/theme-scope.php > .runtime/active-themes.json
     ./bin/runner node bin/prepare.cjs --theme-roots .runtime/active-themes.json
     ./bin/application-compose exec -T phpfpm php /application/docker/php/xml-manifest.php

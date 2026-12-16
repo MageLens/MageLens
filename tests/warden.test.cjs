@@ -84,7 +84,7 @@ function recoveryFixture(t) {
         fs.mkdirSync(path.dirname(target), {recursive: true});
         fs.copyFileSync(path.resolve(__dirname, '../compose', file), target);
     }
-    // Keep the 30-second readiness deadline test deterministic.
+    // Keep the readiness deadline tests deterministic.
     const startup = path.join(dir, 'bash-env');
     fs.writeFileSync(startup, 'sleep() { SECONDS=$((SECONDS + 10)); }\n');
     fs.writeFileSync(path.join(dir, 'warden'), `#!/bin/bash
@@ -287,6 +287,15 @@ for (const record of ['pid', 'coverage.pid']) {
         for (const entry of [session, lease, path.join(runtime, 'workflow.lock')]) assert.ok(fs.existsSync(entry), entry);
     });
 }
+
+test('Warden recovery allows stock PHP startup to outlast the first 30 seconds of 502s', t => {
+    const {session, run, attached, calls} = recoveryFixture(t);
+    attached();
+    const recovered = run(['502', '502', '502', '502', '200']);
+    assert.equal(recovered.status, 0, recovered.stderr);
+    assert.equal(calls().filter(call => call[0] === 'curl').length, 5);
+    assert.equal(fs.existsSync(session), false);
+});
 
 test('Warden recovery waits through a Traefik 404 and requires a successful storefront response', t => {
     const {session, runtime, lease, run, attached, calls} = recoveryFixture(t);

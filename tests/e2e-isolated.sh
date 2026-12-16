@@ -250,6 +250,7 @@ fi
     ./bin/application-compose exec -T -e MAGELENS_REPORT_DATA=/application/docker/php/report-data.php phpfpm \
         php -d pcov.directory=/tmp -d pcov.exclude= /application/docker/php/e2e/php-report.test.php
     ./bin/application-compose exec -T phpfpm php /var/www/html/app/code/Application/Blog/Test/Configuration/merge.test.php
+    if [[ "$runner" == playwright ]]; then ./bin/runner node tests/verify-block-loader.cjs; fi
     run_xml_proofs "$theme" "$platform" "$mode"
     if [[ "$runner" == playwright ]]; then prove_parallel_attempts; fi
     run_ui_component_proofs

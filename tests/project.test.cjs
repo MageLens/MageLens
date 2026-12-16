@@ -53,6 +53,10 @@ test('explicit vendor roots support selected Composer themes and modules without
     fs.writeFileSync('coverage.config.json', JSON.stringify({vendorRoots: ['vendor/acme/theme', 'vendor/acme/module/src']}));
     assert.deepEqual(withThemeRoots(discover(), ['vendor/acme/theme']).roots, ['vendor/acme/module/src', 'vendor/acme/theme']);
     assert.deepEqual(withThemeRoots(discover(), []).roots, ['vendor/acme/module/src']);
+    writeRuntime(withThemeRoots(discover(), []), discover().roots);
+    const saved = JSON.parse(fs.readFileSync('.runtime/project.json'));
+    assert.deepEqual(saved.roots, ['vendor/acme/module/src']);
+    assert.ok(saved.mountRoots.includes('vendor/acme/theme'), 'An inactive vendor theme stays eligible for the next run');
     fs.writeFileSync('coverage.config.json', JSON.stringify({vendorRoots: ['vendor/acme/../../outside']}));
     assert.throws(() => discover(), /Invalid/);
 });
