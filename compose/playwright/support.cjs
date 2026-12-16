@@ -17,6 +17,7 @@ const {newAttemptId, projectPath, startAttempt, finishAttempt, recordJavascript}
 const {sparseCounters} = require('../bin/javascript-attempts.cjs');
 const {failureHtmlFilename, failureSnapshotDocument, failureSnapshotUnavailable} = require('../cypress/support/failure-html.cjs');
 const {observeTestFailures} = require('./failure-snapshot-hooks.cjs');
+const {installCoveragePublisher, recordCoverageSnapshot} = require('./coverage-snapshots.cjs');
 
 const snapshotTimeoutMs = 1200;
 
@@ -206,18 +207,8 @@ function withCoverage(base = playwright.test) {
             const snapshots = new Map();
             const uiCandidates = new Map();
             const binding = '__magelensJS' + randomUUID().replaceAll('-', '');
-            await context.exposeBinding(binding, (_source, snapshot) => {
-                snapshots.set(snapshot.id, snapshot.coverage);
-                for (const entry of snapshot.ui) uiCandidates.set(JSON.stringify(entry), entry);
-            });
-            await context.addInitScript(({binding}) => {
-                const id = crypto.randomUUID?.() || Date.now() + '-' + Math.random().toString(36).slice(2);
-                const publish = () => window[binding]({id, coverage: window.__coverage__ || {},
-                    ui: window.__mageLensUiEffects?.snapshot() ?? []});
-                window[binding + '_flush'] = publish;
-                setInterval(() => publish().catch(() => {}), 250);
-                addEventListener('pagehide', () => publish().catch(() => {}));
-            }, {binding});
+            await context.exposeBinding(binding, (_source, payload) => recordCoverageSnapshot(snapshots, uiCandidates, payload));
+            await context.addInitScript(installCoveragePublisher, binding);
             const flush = async page => {
                 for (const frame of page.frames()) {
                     try { await frame.evaluate(key => window[key]?.(), binding + '_flush'); }
@@ -245,7 +236,7 @@ function withCoverage(base = playwright.test) {
                 try {
                     for (const entry of uiCandidates.values()) recordXmlBrowserEvidence({...entry, candidate: true});
                     const coverage = createCoverageMap({});
-                    for (const snapshot of snapshots.values()) coverage.merge(snapshot);
+                    for (const snapshot of snapshots.values()) coverage.merge(snapshot.coverage);
                     fs.mkdirSync('.nyc_output', {recursive: true});
                     fs.writeFileSync(`.nyc_output/playwright-${randomUUID()}.json`, JSON.stringify(coverage));
                     checkAdminDependencies();

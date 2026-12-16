@@ -8,6 +8,19 @@ const {readXmlJson} = require(projectFile('bin/xml-report/json.cjs'));
 const report = readXmlJson(process.argv[2] || 'coverage/xml/coverage.json');
 const file = report.files.find(item => item.path === 'app/code/MageLens/Compatibility/view/adminhtml/layout/adminhtml_dashboard_index.xml');
 assert.ok(file);
+const visibility = name => {
+    const component = file.declarations.find(item => item.layout.kind === 'ui-placement' && item.layout.element === name);
+    return file.declarations.find(item => item.node === component.node + '/visibilityCondition');
+};
+const empty = visibility('magelens_layout_ui_no_arguments');
+const supplied = visibility('magelens_layout_ui_acl_dashboard');
+const argument = file.declarations.find(item => item.layout.kind === 'visibility-argument'
+    && item.node.startsWith(supplied.node + '/arguments/') && item.layout.element === 'token');
+assert.ok(report.requests.some(request => {
+    const has = (source, type) => request.events.some(event => event.id === source.id && event.type === type);
+    return has(empty, 'layout-condition-denied') && has(supplied, 'layout-condition-allowed')
+        && has(argument, 'layout-condition-argument-applied');
+}), 'The same dashboard request attributes argument-free and nested visibility decisions');
 for (const suffix of ['dashboard', 'blog']) {
     const name = 'magelens_layout_ui_acl_' + suffix;
     const placement = file.declarations.find(item => item.layout.kind === 'ui-placement' && item.layout.element === name);

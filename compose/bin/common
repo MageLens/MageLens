@@ -61,12 +61,15 @@ legacy_php_series() {
     printf '%s\n' 8.4
 }
 
+unset MAGELENS_MODE
 if [[ -f .runtime/install-profile ]]; then
-    read -r MAGELENS_THEME MAGELENS_RUNNER MAGELENS_PLATFORM saved_php extra < .runtime/install-profile
+    read -r MAGELENS_THEME MAGELENS_RUNNER MAGELENS_PLATFORM saved_php saved_mode extra < .runtime/install-profile
+    # Profiles created before the Fast/Debug selection were installed in developer mode.
+    MAGELENS_MODE=${saved_mode:-debug}
     # Profiles created before Mage-OS support contain just the theme and runner.
     MAGELENS_PLATFORM=${MAGELENS_PLATFORM:-magento}
     [[ "$MAGELENS_THEME" != hyva-legacy ]] || unsupported_legacy_hyva
-    [[ "$MAGELENS_THEME" == luma || "$MAGELENS_THEME" == hyva ]] && [[ "$MAGELENS_RUNNER" == cypress || "$MAGELENS_RUNNER" == playwright ]] && [[ "$MAGELENS_PLATFORM" == magento || "$MAGELENS_PLATFORM" == mageos ]] && [[ -z "${extra:-}" ]] && { [[ -z "$saved_php" ]] || valid_php_series "$saved_php"; } \
+    [[ "$MAGELENS_THEME" == luma || "$MAGELENS_THEME" == hyva ]] && [[ "$MAGELENS_RUNNER" == cypress || "$MAGELENS_RUNNER" == playwright ]] && [[ "$MAGELENS_PLATFORM" == magento || "$MAGELENS_PLATFORM" == mageos ]] && [[ "$MAGELENS_MODE" == fast || "$MAGELENS_MODE" == debug ]] && [[ -z "${extra:-}" ]] && { [[ -z "$saved_php" ]] || valid_php_series "$saved_php"; } \
         || { printf 'Invalid .runtime/install-profile.\n' >&2; exit 1; }
     if [[ -n "$saved_php" ]]; then
         select_php "$saved_php"
@@ -130,6 +133,20 @@ start_php_for_setup() {
         fi
         fail 'PHP-FPM could not start. See its health-check results and container logs above.'
     fi
+}
+validate_record_storage() {
+    case ${MAGELENS_RECORDS:-} in
+        ''|raw|compressed) ;;
+        *) fail 'MAGELENS_RECORDS must be raw or compressed.' ;;
+    esac
+}
+prepare_output_directories() {
+    local directory
+    # The adapter runner writes through these mounts and deletes old results there.
+    for directory in coverage .nyc_output cypress cypress/screenshots cypress/downloads; do
+        [[ ! -L "$directory" ]] || fail "The output directory $directory must not be a symlink."
+    done
+    mkdir -p coverage .nyc_output cypress/screenshots cypress/downloads
 }
 preflight() {
     command -v docker >/dev/null || fail 'Install Docker with Compose v2.24.4 or newer, then rerun ./install.sh.'

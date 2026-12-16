@@ -9,6 +9,7 @@ source "$ROOT/bin/host-process"
 source "$ROOT/bin/adapter-arguments"
 parse_adapter_arguments 'Usage: bin/warden-coverage /absolute/warden/project ([--cypress] [--include-machine-report] | --restore)' "$@"
 set -- "${adapter_arguments[@]}"
+[[ ${2:-} == --restore ]] || validate_record_storage
 export MAGELENS_WARDEN_PROJECT
 MAGELENS_WARDEN_PROJECT=$(cd -P -- "$1" && pwd)
 shift
@@ -142,7 +143,8 @@ restore() {
         if [[ -s "$session/url" ]]; then url=$(cat "$session/url") || return 1
         else url=$(php_exec php < "$ROOT/docker/php/store-preflight.php") || return 1
         fi
-        php_exec bash -s -- "$url" Warden < "$ROOT/docker/php/storefront-ready.sh" || return 1
+        # Stock Warden may still be installing Node before PHP-FPM listens, even after Compose --wait.
+        php_exec bash -s -- "$url" Warden 120 < "$ROOT/docker/php/storefront-ready.sh" || return 1
     fi
     ids=$(runner_ids -aq) || return 1
     if [[ -n "$ids" ]]; then
@@ -235,9 +237,8 @@ exec 7<&- 8<&-
 mkdir "$session/workflow.lock"
 # Link into the parent directory so an existing workflow lock is never followed.
 ln -s "$session/workflow.lock" "$ROOT/.runtime/" || fail 'Another install or coverage workflow owns this workspace.'
-[[ ! -L .nyc_output ]] || fail 'The Warden JavaScript coverage directory .nyc_output must not be a symlink.'
-[[ ! -L cypress/screenshots ]] || fail 'The Cypress screenshots directory cypress/screenshots must not be a symlink.'
-mkdir -p .runtime/pcov coverage .nyc_output cypress/screenshots
+prepare_output_directories
+mkdir -p .runtime/pcov
 mkdir -p "$session/assets/pub/static" "$session/assets/var/view_preprocessed"
 # Magento keeps its static deployment version and web server controls beside
 # generated assets. Preserve those inputs while regenerating the assets locally.

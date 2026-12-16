@@ -20,7 +20,7 @@ MageLens provides a local Magento Open Source or Mage-OS environment with Cypres
 4. Inspect coverage and measurement warnings. Add assertions and scenarios for meaningful uncovered behavior; coverage percentages alone do not prove correctness.
 5. Run the application suite in this project's own CI and retain the test results and reports, including diagnostics from failed runs.
 
-Use Magento developer mode for LLM-to-TDD so code changes are visible during the red/green loop. Use the production deployment workflow for fast runs; follow the commands in [README.md](README.md).
+Install with `./install.sh --debug` for LLM-to-TDD so code changes are visible during the red/green loop. In Fast mode, run `./bin/deploy-production` after changing code.
 
 ## Choose an installation
 
@@ -36,18 +36,20 @@ Run commands from the installed project root. Docker with Compose 2.24.4+, Git, 
 | PHP 8.4 | `--php 8.4` |
 | Cypress | Default |
 | Playwright | `--playwright` |
+| Fast mode (Magento production) | Default |
+| Debug mode (Magento developer) | `--debug` |
 | Magefan Blog and the selected browser sample suite | `--demo` |
 | Automated setup without host DNS or certificate changes | `--container-only [domain]` |
 
 Combine options as needed. For Mage-OS with Playwright:
 
 ```bash
-./install.sh --mageos --playwright --demo
+./install.sh --mageos --playwright --demo --debug
 ```
 
 Open `coverage/index.html` when installation finishes. Run `./bin/run-coverage` for subsequent runs.
 
-Before reinstalling an existing environment, read its saved selection in `.runtime/install-profile` and repeat the platform, theme and runner flags. Older profiles containing only a theme and runner use Magento Open Source. Omitting flags selects Magento Open Source/Luma/Cypress. The installer keeps the saved PHP series unless you pass `--php 8.4` or `--php 8.5`. For older profiles, MageLens checks the installed container and saved build inputs, with PHP 8.4 as the fallback. Coverage and service commands automatically use the saved selection.
+Before reinstalling an existing environment, read its saved selection in `.runtime/install-profile` and repeat the platform, theme, runner and mode flags. Older profiles without a mode are treated as Debug until reinstallation. Older profiles containing only a theme and runner use Magento Open Source. Omitting flags selects Magento Open Source/Luma/Cypress in Fast mode. The installer keeps the saved PHP series unless you pass `--php 8.4` or `--php 8.5`. For older profiles, MageLens checks the installed container and saved build inputs, with PHP 8.4 as the fallback. Coverage and service commands automatically use the saved selection.
 
 Legacy non-CSP Hyvä is unsupported. `--nocsp` and saved `hyva-legacy` profiles fail before changes. Back up the application and database, then migrate customizations to CSP in a separate checkout with the same platform and a different Docker project, domain and ports. Keep the old profile and data unchanged; manage that installation with the previous MageLens release.
 

@@ -232,7 +232,8 @@ test('demo workflows verify failed runs without making CI successful', () => {
     assert.doesNotMatch(reports, /bin\/run-coverage/);
     assert.match(coverageStep, /exit "\$status"/);
     assert.doesNotMatch(coverageStep, /continue-on-error/);
-    assert.match(reports, /\.\/install\.sh .*\n\s+read -r theme runner platform installed_php/);
+    assert.match(reports, /\.\/install\.sh .*\n\s+read -r theme runner platform installed_php installed_mode/);
+    assert.match(coverageStep, /"\$installed_php" == "\$php_series" && "\$installed_mode" == fast/);
     assert.doesNotMatch(reports, /fixtures\.cjs|demo-fixtures|SAMPLE_HTML_VALIDATION|n98-magerun2/);
     assert.match(reports, /if: .*steps\.coverage\.outcome == 'failure'/);
     assert.match(reports, /if: .*steps\.verify\.outcome == 'success'/);

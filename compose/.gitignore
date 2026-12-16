@@ -35,6 +35,7 @@
 !/bin/compose-project
 !/bin/dependencies
 !/bin/deploy-production
+!/bin/production-deploy
 !/bin/environment
 !/bin/expose-tools
 !/bin/export-coverage
@@ -83,6 +84,7 @@
 /node_modules/
 /.nyc_output/
 /coverage/
+/cypress/downloads/
 /cypress/screenshots/
 /cypress/videos/
 /.idea/

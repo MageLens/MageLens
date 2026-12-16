@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Private Entrepreneur Vitalii Boiko
+// Copyright (c)  MageLens
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
@@ -12,7 +12,7 @@ const {execFileSync, spawn} = require('node:child_process');
 const {gzipSync} = require('node:zlib');
 
 async function worker(project) {
-    const result = await require('cypress').run({project, browser: 'chrome-for-testing', headed: true});
+    const result = await require('cypress').run({project, browser: 'chrome-for-testing', headed: true, runnerUi: process.env.MAGELENS_CYPRESS_RUNNER_UI !== 'false'});
     fs.writeFileSync(path.join(project, 'result.json'), JSON.stringify(result, null, 2));
     assert.equal(result.totalTests, 3);
     assert.equal(result.totalPassed, 3);
