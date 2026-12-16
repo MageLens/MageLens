@@ -240,7 +240,7 @@ test('Warden can retry after host process lookup fails and enter coverage discov
     for (const entry of [session, lease, path.join(runtime, 'workflow.lock')]) assert.equal(fs.existsSync(entry), false);
 });
 
-for (const directory of ['cypress', 'cypress/screenshots', 'cypress/downloads']) {
+for (const directory of ['coverage', '.nyc_output', 'cypress', 'cypress/screenshots', 'cypress/downloads']) {
     test(`Warden refuses a symlinked ${directory} directory before changing the project`, t => {
         const {workspace, project, runtime, session, lease, command, env, calls} = recoveryFixture(t);
         fs.rmdirSync(session);
@@ -249,6 +249,7 @@ for (const directory of ['cypress', 'cypress/screenshots', 'cypress/downloads'])
         fs.writeFileSync(path.join(project, 'app/etc/env.php'), '<?php return [];\n');
         const target = path.join(workspace, directory);
         fs.mkdirSync(path.dirname(target), {recursive: true});
+        fs.rmSync(target, {recursive: true, force: true});
         fs.symlinkSync(project, target);
         const before = fs.readdirSync(project);
         const result = spawnSync(command, [project], {encoding: 'utf8', timeout: 10000,

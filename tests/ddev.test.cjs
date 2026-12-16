@@ -259,7 +259,7 @@ test('run-coverage rejects an unknown adapter browser runner before discovery', 
     assert.match(result.stderr, /Unknown browser runner: webdriver/);
 });
 
-for (const directory of ['cypress', 'cypress/screenshots', 'cypress/downloads']) {
+for (const directory of ['coverage', '.nyc_output', 'cypress', 'cypress/screenshots', 'cypress/downloads']) {
     test(`DDEV refuses a symlinked ${directory} directory before changing the project`, t => {
         const {workspace, project, session, lease, overlay, run, calls} = launcherFixture(t);
         const target = path.join(workspace, directory);
