@@ -8,7 +8,9 @@ source "$ROOT/bin/coverage-cleanup"
 if [[ -n ${MAGELENS_STORE_ADAPTER:-} ]]; then
     [[ $MAGELENS_STORE_ADAPTER == warden || $MAGELENS_STORE_ADAPTER == ddev ]] || fail "Unknown store adapter: $MAGELENS_STORE_ADAPTER"
     source "$ROOT/docker/$MAGELENS_STORE_ADAPTER/adapter.sh"
-    export MAGELENS_RUNNER=playwright
+    MAGELENS_RUNNER=${MAGELENS_STORE_RUNNER:-playwright}
+    [[ $MAGELENS_RUNNER == playwright || $MAGELENS_RUNNER == cypress ]] || fail "Unknown browser runner: $MAGELENS_RUNNER"
+    export MAGELENS_RUNNER
 else
     source "$ROOT/bin/environment"
 fi

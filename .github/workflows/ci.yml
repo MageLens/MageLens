@@ -215,9 +215,13 @@ jobs:
 
   ddev:
     if: github.event.label.name == 'run-ci'
-    name: DDEV · Mage-OS · Luma · Playwright
+    name: DDEV · Mage-OS · Luma · ${{ matrix.runner == 'cypress' && 'Cypress' || 'Playwright' }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [playwright, cypress]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -238,12 +242,13 @@ jobs:
           DDEV_NO_INSTRUMENTATION: 'true'
           # ddev add-on get reads the add-on release through the GitHub API.
           DDEV_GITHUB_TOKEN: ${{ github.token }}
+          DDEV_E2E_RUNNER: ${{ matrix.runner }}
         run: |
           set -euo pipefail
           sudo sysctl -w vm.max_map_count=262144
           mkcert -install
           ddev config global --instrumentation-opt-in=false
-          DDEV_E2E_DIR=$(mktemp -d) bash tests/ddev/e2e.sh
+          DDEV_E2E_DIR=$(mktemp -d) bash tests/ddev/e2e.sh "$DDEV_E2E_RUNNER"
 
   gate:
     name: Required CI gate
