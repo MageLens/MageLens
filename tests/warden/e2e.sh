@@ -189,9 +189,12 @@ mkdir -p "$runtime/warden-session" .magelens-coverage.lock
 
 touch web/var/magelens-warden-interrupt
 [[ -z $interrupt ]] || cp "$interrupt" "$module/$specs/"
+# The first Cypress launch may need to build the runner from source before warm-up.
+startup_minutes=10
+if [[ $runner == cypress ]]; then startup_minutes=35; fi
 setsid "${warden_coverage[@]}" > "$project/interrupted.log" 2>&1 &
 launcher_pid=$!
-end=$((SECONDS+600))
+end=$((SECONDS + startup_minutes * 60))
 until [[ -f "$coverage/warden-interrupt-ready" ]]; do
     if ! kill -0 "$launcher_pid" 2>/dev/null || (( SECONDS >= end )); then
         cat "$project/interrupted.log" >&2
