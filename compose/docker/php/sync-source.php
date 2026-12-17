@@ -1,6 +1,6 @@
 <?php
 /*
- * SPDX-FileCopyrightText: Private Entrepreneur Vitalii Boiko
+ * Copyright (c)  MageLens
  * SPDX-License-Identifier: Elastic-2.0
  * License: see LICENSE in the repository root.
  */
@@ -43,7 +43,7 @@ function checkSourcePlatform(string $root, string $expected): void
 function sourceVersion(string $root): string
 {
     $project = json_decode(file_get_contents("$root/composer.json"), true, flags: JSON_THROW_ON_ERROR);
-    foreach (['mage-os/product-community-edition', 'magento/product-community-edition', 'magento/product-enterprise-edition'] as $package) {
+    foreach (['mage-os/product-community-edition', 'magento/product-enterprise-edition', 'magento/product-community-edition'] as $package) {
         if (isset($project['require'][$package]) && preg_match('/^\d+\.\d+\.\d+(?:-p\d+)?$/D', $project['require'][$package])) {
             return $project['require'][$package];
         }

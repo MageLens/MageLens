@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-FileCopyrightText: Private Entrepreneur Vitalii Boiko
+# Copyright (c)  MageLens
 # SPDX-License-Identifier: Elastic-2.0
 # License: see LICENSE in the repository root.
 
@@ -7,7 +7,12 @@ set -euo pipefail
 cd /var/www/html
 [[ -f .application-source-ready ]] || { echo 'Magento source is missing from src/. Rerun ./install.sh.' >&2; exit 1; }
 as_app() { su -s /bin/bash app -c 'cd /var/www/html; exec "$@"' -- bash "$@"; }
-if [[ -f .magelens-imported ]]; then
+if [[ -f .magelens-markshust ]]; then
+    [[ -f .magelens-imported && -f app/etc/env.php && -f vendor/autoload.php ]] || {
+        echo 'Incomplete migration. Resume with --from-markshust.' >&2; exit 1;
+    }
+    as_app composer --no-plugins --no-scripts check-platform-reqs --lock --no-dev >/dev/null
+elif [[ -f .magelens-imported ]]; then
     as_app composer install --prefer-dist --no-interaction --no-progress
     as_app bash /application/docker/php/install-dev-tools.sh
     # Copied credentials must not make setup:upgrade connect to a remote shop.
@@ -37,11 +42,15 @@ if [[ -n "$modules" ]]; then
     mapfile -t new_modules <<< "$modules"
     as_app php bin/magento module:enable "${new_modules[@]}"
 fi
-as_app php bin/magento module:enable MarkShust_DisableTwoFactorAuth
+if [[ ! -f .magelens-markshust ]]; then
+    as_app php bin/magento module:enable MarkShust_DisableTwoFactorAuth
+fi
 as_app php bin/magento setup:upgrade
 as_app php /application/docker/php/configure-env.php
 as_app php bin/magento app:config:import --no-interaction
 as_app php bin/magento cache:clean config
-as_app php /application/docker/php/configure-theme.php
+if [[ ! -f .magelens-markshust ]]; then
+    as_app php /application/docker/php/configure-theme.php
+fi
 as_app php /application/docker/php/configure-admin.php
 as_app php bin/magento indexer:reindex
