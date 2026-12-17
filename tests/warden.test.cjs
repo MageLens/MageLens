@@ -213,14 +213,15 @@ test('Warden rejects invalid record storage before attachment but still allows r
 });
 
 test('Warden can retry after host process lookup fails and enter coverage discovery through ps', t => {
-    const {project, runtime, session, lease, command, env, startup, calls} = recoveryFixture(t);
+    const {workspace, project, runtime, session, lease, command, env, startup, calls} = recoveryFixture(t);
     fs.rmdirSync(session);
     fs.rmdirSync(lease);
     fs.mkdirSync(path.join(project, 'app/etc'), {recursive: true});
     fs.writeFileSync(path.join(project, 'app/etc/env.php'), '<?php return [];\n');
     fs.appendFileSync(startup, 'OSTYPE=darwin\nif [[ $WARDEN_TEST_PS_FAIL == 1 ]]; then ps() { return 1; }; fi\n');
+    // A runner selection left in the environment does not change Warden, which runs Playwright.
     const launch = psFail => spawnSync(command, [project], {encoding: 'utf8', timeout: 10000, env: {...env,
-        WARDEN_TEST_ATTACH: '1', WARDEN_TEST_PS_FAIL: psFail, HTTP_RESPONSES: '["200"]'}});
+        WARDEN_TEST_ATTACH: '1', WARDEN_TEST_PS_FAIL: psFail, HTTP_RESPONSES: '["200"]', MAGELENS_STORE_RUNNER: 'cypress'}});
     const failed = launch('1');
     assert.equal(failed.status, 1, failed.stderr);
     assert.match(failed.stderr, /Could not identify the Warden coverage launcher process/);
@@ -231,8 +232,35 @@ test('Warden can retry after host process lookup fails and enter coverage discov
     assert.match(result.stderr, /entered Warden coverage discovery/);
     assert.doesNotMatch(result.stderr, /Restore incomplete/);
     assert.ok(calls().some(call => call.includes('docker/warden/overlay.cjs')));
+    assert.ok(calls().some(call => call.includes('inputs') && call.includes('runner-playwright')));
+    assert.ok(!calls().some(call => call.includes('runner-cypress')));
+    for (const directory of ['cypress/screenshots', 'cypress/downloads']) {
+        assert.ok(fs.statSync(path.join(workspace, directory)).isDirectory(), 'Mount source for the shared runner overlay');
+    }
     for (const entry of [session, lease, path.join(runtime, 'workflow.lock')]) assert.equal(fs.existsSync(entry), false);
 });
+
+for (const directory of ['coverage', '.nyc_output', 'cypress', 'cypress/screenshots', 'cypress/downloads']) {
+    test(`Warden refuses a symlinked ${directory} directory before changing the project`, t => {
+        const {workspace, project, runtime, session, lease, command, env, calls} = recoveryFixture(t);
+        fs.rmdirSync(session);
+        fs.rmdirSync(lease);
+        fs.mkdirSync(path.join(project, 'app/etc'), {recursive: true});
+        fs.writeFileSync(path.join(project, 'app/etc/env.php'), '<?php return [];\n');
+        const target = path.join(workspace, directory);
+        fs.mkdirSync(path.dirname(target), {recursive: true});
+        fs.rmSync(target, {recursive: true, force: true});
+        fs.symlinkSync(project, target);
+        const before = fs.readdirSync(project);
+        const result = spawnSync(command, [project], {encoding: 'utf8', timeout: 10000,
+            env: {...env, WARDEN_TEST_ATTACH: '1', HTTP_RESPONSES: '["200"]'}});
+        assert.equal(result.status, 1, result.stderr);
+        assert.match(result.stderr, new RegExp(`directory ${directory} must not be a symlink`));
+        assert.ok(!calls().some(call => ['up', 'build', 'tag'].some(action => call.includes(action))));
+        assert.deepEqual(fs.readdirSync(project), before);
+        for (const entry of [session, lease, path.join(runtime, 'workflow.lock')]) assert.equal(fs.existsSync(entry), false, entry);
+    });
+}
 
 test('Warden recovery uses ps to distinguish active sessions from stale PIDs without Linux procfs', t => {
     const {runtime, session, lease, run, attached, startup, calls} = recoveryFixture(t);

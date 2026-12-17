@@ -23,7 +23,7 @@ session=$ROOT/.runtime/warden-session
 lease=$MAGELENS_WARDEN_PROJECT/.magelens-coverage.lock
 workflow_lock=$ROOT/.runtime/workflow.lock
 export MAGELENS_WARDEN_OVERLAY='' MAGELENS_WARDEN_NAME
-unset MAGELENS_WARDEN_APPLY MAGELENS_STORE_ADAPTER DOCKER_COMPOSE_COMMAND
+unset MAGELENS_WARDEN_APPLY MAGELENS_STORE_ADAPTER MAGELENS_STORE_RUNNER DOCKER_COMPOSE_COMMAND
 export PATH="$ROOT/docker/warden:$PATH"
 
 service_id() {
@@ -238,8 +238,8 @@ exec 7<&- 8<&-
 mkdir "$session/workflow.lock"
 # Link into the parent directory so an existing workflow lock is never followed.
 ln -s "$session/workflow.lock" "$ROOT/.runtime/" || fail 'Another install or coverage workflow owns this workspace.'
-[[ ! -L .nyc_output ]] || fail 'The Warden JavaScript coverage directory .nyc_output must not be a symlink.'
-mkdir -p .runtime/pcov coverage .nyc_output
+prepare_output_directories
+mkdir -p .runtime/pcov
 mkdir -p "$session/assets/pub/static" "$session/assets/var/view_preprocessed"
 # Magento keeps its static deployment version and web server controls beside
 # generated assets. Preserve those inputs while regenerating the assets locally.

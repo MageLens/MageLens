@@ -94,12 +94,16 @@ test('repeated runs reuse browser files while resetting all execution artifacts'
     assert.equal(first.records, null, 'PHP record storage that preparation was not given is not guessed');
     fs.writeFileSync('coverage/old-record.json', '{}');
     write('.nyc_output/playwright-old.json', '{}');
+    write('cypress/screenshots/old/failed.png', '');
     const javascriptOutput = fs.statSync('.nyc_output', {bigint: true}).ino;
+    const screenshots = fs.statSync('cypress/screenshots', {bigint: true}).ino;
     prepare({themeRoots: []});
     assert.notEqual(read('coverage/run.json').id, first.id);
     assert.equal(fs.existsSync('coverage/old-record.json'), false);
     assert.deepEqual(fs.readdirSync('.nyc_output'), []);
     assert.equal(fs.statSync('.nyc_output', {bigint: true}).ino, javascriptOutput, 'Keep the Warden bind mount');
+    assert.deepEqual(fs.readdirSync('cypress/screenshots'), []);
+    assert.equal(fs.statSync('cypress/screenshots', {bigint: true}).ino, screenshots, 'Keep the DDEV Cypress bind mount');
     assert.equal(fs.existsSync('coverage/.active-run'), false, 'Activation waits for collector preparation');
     assert.deepEqual([script, template].map(file => fs.statSync(file, {bigint: true}).mtimeNs), mtimes);
     const baseline = read('.runtime/js-baseline.json');
