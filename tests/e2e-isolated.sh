@@ -7,6 +7,7 @@ set -euo pipefail
 export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true
 source "$(dirname "$0")/common.sh"
 source "$TESTS_ROOT/e2e-xml-proofs.sh"
+source "$TESTS_ROOT/e2e-volumes.sh"
 preflight
 [[ $# == 0 ]] || fail 'Usage: bash tests/e2e-isolated.sh (see tests/README.md for configuration)'
 theme=${MAGELENS_E2E_THEME:-luma}
@@ -98,20 +99,11 @@ cleanup() {
     if [[ -d "$scratch/cypress/screenshots" ]]; then
         cp -a "$scratch/cypress/screenshots" "$artifacts/" || result=1
     fi
-    # A recreated container attaches its predecessor's anonymous volumes by name, so "down --volumes"
-    # leaves them behind. List them while the containers still exist.
-    local containers mounts='' volume anonymous=()
-    containers=$(docker ps -aq --filter "label=com.docker.compose.project=$project") || result=1
-    if [[ -n "$containers" ]]; then
-        mounts=$(printf '%s\n' "$containers" | xargs docker inspect --format '{{range .Mounts}}{{println .Name}}{{end}}') || result=1
-    fi
-    while read -r volume; do
-        [[ ! "$volume" =~ ^[0-9a-f]{64}$ ]] || anonymous+=("$volume")
-    done <<< "$mounts"
+    collect_e2e_anonymous_volumes "$project" || result=1
     if (( result != 0 )) && [[ "${MAGELENS_E2E_KEEP_ON_FAILURE:-0}" == 1 ]]; then
         printf 'Failed E2E workspace retained for debugging: %s\n' "$scratch" >&2
         printf 'Clean up with: cd %q && ./bin/application-compose --profile "*" down --volumes --remove-orphans\n' "$scratch" >&2
-        (( ${#anonymous[@]} == 0 )) || printf 'Then remove its anonymous volumes with: docker volume rm --force %s\n' "${anonymous[*]}" >&2
+        (( ${#e2e_anonymous_volumes[@]} == 0 )) || printf 'Then remove its anonymous volumes with: docker volume rm --force %s\n' "${e2e_anonymous_volumes[*]}" >&2
         printf 'Then remove its images with: docker image ls --filter %q --format "{{.Repository}}:{{.Tag}}" | grep . | xargs docker image rm\n' "reference=$project-*" >&2
         exit "$result"
     fi
@@ -124,8 +116,7 @@ cleanup() {
             exit 1
         fi
     fi
-    # Force skips the volumes that "down" has already removed.
-    if (( ${#anonymous[@]} )); then docker volume rm --force "${anonymous[@]}" >/dev/null || result=1; fi
+    remove_e2e_anonymous_volumes || result=1
     # The credentials volume can exist even when installation fails before Compose starts.
     if docker volume inspect "${project}_composerdata" >/dev/null 2>&1; then
         docker volume rm "${project}_composerdata" >/dev/null || result=1
