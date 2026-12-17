@@ -47,6 +47,7 @@
 !/bin/report-attribution.cjs
 !/bin/install
 !/bin/install-demo
+!/bin/install-markshust
 !/bin/image-inputs.cjs
 !/bin/prepare-images
 !/bin/sync-runner-dependencies

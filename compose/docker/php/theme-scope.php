@@ -6,6 +6,17 @@
  */
 
 declare(strict_types=1);
+
+function storefrontProfile(object $theme): string
+{
+    while ($theme) {
+        if ($theme->getFullPath() === 'frontend/Hyva/default-csp') return 'hyva';
+        $theme = $theme->getParentTheme();
+    }
+    return 'luma';
+}
+
+if (realpath($_SERVER['SCRIPT_FILENAME']) !== __FILE__) return;
 require '/var/www/html/app/bootstrap.php';
 $om = Magento\Framework\App\Bootstrap::create(BP, $_SERVER)->getObjectManager();
 $admin = Magento\Framework\App\Area::AREA_ADMINHTML;
@@ -17,8 +28,14 @@ $area->load(Magento\Framework\App\Area::PART_DESIGN);
 $design = $om->get(Magento\Framework\View\DesignInterface::class);
 $factory = $om->get(Magento\Framework\View\Design\Theme\FlyweightFactory::class);
 $registrar = $om->get(Magento\Framework\Component\ComponentRegistrar::class);
+$stores = $om->get(Magento\Store\Model\StoreManagerInterface::class);
+if (($argv[1] ?? '') === '--profile') {
+    $id = $design->getConfigurationDesignTheme('frontend', ['store' => $stores->getDefaultStoreView()]);
+    echo storefrontProfile($factory->create($id, 'frontend')), "\n";
+    exit;
+}
 $themes = [$design->getDesignTheme()];
-foreach ($om->get(Magento\Store\Model\StoreManagerInterface::class)->getStores() as $store) {
+foreach ($stores->getStores() as $store) {
     if ($store->getIsActive()) {
         $themes[] = $factory->create($design->getConfigurationDesignTheme('frontend', ['store' => $store]), 'frontend');
     }
