@@ -35,13 +35,13 @@ function overlay({workspace, source, runner, php, nginx, url, address, uid, gid,
     }};
 }
 if (require.main === module) {
-    const [workspace, source, runner, php, nginx, url, address, uid, gid] = process.argv.slice(2);
+    const [workspace, source, runner, php, nginx, url, address, uid, gid, browser] = process.argv.slice(2);
     // The preliminary overlay contains only the runner. Discover the source
     // roots there before mounting prepared copies into the application services.
     const prepared = fs.existsSync('.runtime/compose.sources.json') && process.env.WARDEN_PREPARED === '1';
     const roots = prepared ? JSON.parse(fs.readFileSync('.runtime/compose.sources.json')).services.app.volumes
         .map(volume => path.relative('/var/www/html', volume.target)) : [];
-    const result = overlay({workspace, source, runner, php, nginx, url, address, uid, gid}, roots);
+    const result = overlay({workspace, source, runner, php, nginx, url, address, uid, gid, browser}, roots);
     if (!prepared) result.services = {runner: result.services.runner};
     process.stdout.write(JSON.stringify(result));
 }

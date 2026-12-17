@@ -6,10 +6,9 @@
 source "$(dirname "$0")/common"
 source "$ROOT/bin/coverage-cleanup"
 source "$ROOT/bin/host-process"
-usage='Usage: bin/warden-coverage /absolute/warden/project [--include-machine-report | --restore]'
-[[ ${1:-} != --help ]] || { echo "$usage"; exit 0; }
-[[ $# -ge 1 && $# -le 2 && $1 == /* ]] || fail "$usage"
-case ${2:-} in ''|--include-machine-report|--restore) ;; *) fail "$usage" ;; esac
+source "$ROOT/bin/adapter-arguments"
+parse_adapter_arguments 'Usage: bin/warden-coverage /absolute/warden/project ([--cypress] [--include-machine-report] | --restore)' "$@"
+set -- "${adapter_arguments[@]}"
 [[ ${2:-} == --restore ]] || validate_record_storage
 export MAGELENS_WARDEN_PROJECT
 MAGELENS_WARDEN_PROJECT=$(cd -P -- "$1" && pwd)
@@ -23,7 +22,7 @@ session=$ROOT/.runtime/warden-session
 lease=$MAGELENS_WARDEN_PROJECT/.magelens-coverage.lock
 workflow_lock=$ROOT/.runtime/workflow.lock
 export MAGELENS_WARDEN_OVERLAY='' MAGELENS_WARDEN_NAME
-unset MAGELENS_WARDEN_APPLY MAGELENS_STORE_ADAPTER MAGELENS_STORE_RUNNER DOCKER_COMPOSE_COMMAND
+unset MAGELENS_WARDEN_APPLY MAGELENS_STORE_ADAPTER DOCKER_COMPOSE_COMMAND
 export PATH="$ROOT/docker/warden:$PATH"
 
 service_id() {
@@ -258,7 +257,7 @@ docker build -t "$php_image" -f docker/warden/Dockerfile --build-arg "WARDEN_PHP
     --build-arg PCOV_VERSION --build-arg OPENTELEMETRY_VERSION --build-arg OPENTELEMETRY_SHA256 \
     --build-arg MAGERUN_VERSION --build-arg MAGERUN_SHA256 .
 write_overlay() {
-    runner_node docker/warden/overlay.cjs "$ROOT" "$source_dir" "$runner_image" "$php_image" "$nginx_image" "$url" "$address" "$LOCAL_UID" "$LOCAL_GID" > "$session/next.json"
+    runner_node docker/warden/overlay.cjs "$ROOT" "$source_dir" "$runner_image" "$php_image" "$nginx_image" "$url" "$address" "$LOCAL_UID" "$LOCAL_GID" "$MAGELENS_STORE_RUNNER" > "$session/next.json"
     mv "$session/next.json" "$session/compose.json"
 }
 export MAGELENS_WARDEN_OVERLAY=$session/compose.json

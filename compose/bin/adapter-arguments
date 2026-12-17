@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Copyright (c)  MageLens
+# SPDX-License-Identifier: Elastic-2.0
+# License: see LICENSE in the repository root.
+
+# Sourced by the Warden and DDEV launchers. Exports MAGELENS_STORE_RUNNER and sets adapter_arguments
+# to the project path, followed by --include-machine-report or --restore when one was given.
+parse_adapter_arguments() {
+    local usage=$1 option
+    shift
+    [[ ${1:-} != --help ]] || { echo "$usage"; exit 0; }
+    [[ $# -ge 1 && $1 == /* ]] || fail "$usage"
+    export MAGELENS_STORE_RUNNER=playwright
+    adapter_arguments=("$1")
+    for option in "${@:2}"; do
+        case $option in
+            --cypress) [[ $MAGELENS_STORE_RUNNER == playwright ]] || fail "$usage"; MAGELENS_STORE_RUNNER=cypress ;;
+            --include-machine-report|--restore) (( ${#adapter_arguments[@]} == 1 )) || fail "$usage"; adapter_arguments+=("$option") ;;
+            *) fail "$usage" ;;
+        esac
+    done
+    [[ ${adapter_arguments[1]:-} != --restore || $MAGELENS_STORE_RUNNER == playwright ]] || fail "$usage"
+}

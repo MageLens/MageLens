@@ -5,7 +5,16 @@
 set -euo pipefail
 
 # The workflow gives the checkout copy and Magento's bind mount to Warden's UID.
+# Usage: tests/warden/e2e.sh [playwright|cypress]
 root=$(cd "$(dirname "$0")/../.." && pwd)
+runner=${1:-playwright}
+case $runner in
+    # The Playwright spec holds the interrupted run itself; Cypress gets a separate spec for that run.
+    playwright) specs=Test/Playwright spec=$root/tests/warden/todo.spec.js failing=failing.spec.js options=() interrupt='' ;;
+    cypress) specs=Test/Cypress spec=$root/tests/fixtures/todo/todo.cy.js failing=failing.cy.js options=(--cypress)
+        interrupt=$root/tests/warden/interrupt.cy.js ;;
+    *) echo 'Usage: tests/warden/e2e.sh [playwright|cypress]' >&2; exit 2 ;;
+esac
 project=$(mktemp -d "$WARDEN_HOME_DIR/shop-XXXXXXXX")
 image_namespace="magelens-warden-e2e-${project##*/}"
 php_tag="${image_namespace,,}:php"
@@ -125,9 +134,9 @@ run_php composer2 create-project --no-install --no-interaction --no-progress --p
 run_php bash -s -- composer2 < "$root/compose/docker/php/configure-composer-advisories.sh"
 run_php composer2 install --no-interaction --no-progress --prefer-dist
 module=web/app/code/Vitalii/TodoList
-mkdir -p "$module/Test/Playwright" "$module/Test/MageLens"
+mkdir -p "$module/$specs" "$module/Test/MageLens"
 cp -R "$root/tests/fixtures/todo/module/." "$module/"
-cp "$root/tests/warden/todo.spec.js" "$module/Test/Playwright/"
+cp "$spec" "$module/$specs/"
 cp "$root/tests/warden/hooks.php" "$module/Test/MageLens/"
 run_php php bin/magento setup:install --base-url="$url" --base-url-secure="$url" --use-secure=1 --use-secure-admin=1 \
     --db-host=db --db-name=magento --db-user=magento --db-password=magento --backend-frontname=admin \
@@ -159,7 +168,8 @@ check_store
 snapshot > "$project/before"
 coverage="$root/compose/coverage"
 runtime="$root/compose/.runtime"
-warden_coverage=("$root/compose/bin/warden-coverage" "$project")
+warden_coverage=("$root/compose/bin/warden-coverage" "$project" ${options[@]+"${options[@]}"})
+warden_restore=("$root/compose/bin/warden-coverage" "$project" --restore)
 original_containers=$(warden env ps -q php-fpm nginx db)
 cp .env "$project/no-varnish.env"
 sed '/^WARDEN_VARNISH=/d' "$project/no-varnish.env" > .env
@@ -173,14 +183,18 @@ grep -Fq 'Warden coverage requires Varnish to be disabled.' "$project/varnish.lo
 echo 'Warden rejected the default Varnish configuration before changing services.'
 
 mkdir -p "$runtime/warden-session" .magelens-coverage.lock
-"${warden_coverage[@]}" --restore
+"${warden_restore[@]}"
 [[ ! -e "$runtime/warden-session" && ! -e .magelens-coverage.lock ]]
 [[ $(warden env ps -q php-fpm nginx db) == "$original_containers" ]]
 
 touch web/var/magelens-warden-interrupt
+[[ -z $interrupt ]] || cp "$interrupt" "$module/$specs/"
+# The first Cypress launch may need to build the runner from source before warm-up.
+startup_minutes=10
+if [[ $runner == cypress ]]; then startup_minutes=35; fi
 setsid "${warden_coverage[@]}" > "$project/interrupted.log" 2>&1 &
 launcher_pid=$!
-end=$((SECONDS+600))
+end=$((SECONDS + startup_minutes * 60))
 until [[ -f "$coverage/warden-interrupt-ready" ]]; do
     if ! kill -0 "$launcher_pid" 2>/dev/null || (( SECONDS >= end )); then
         cat "$project/interrupted.log" >&2
@@ -190,7 +204,7 @@ until [[ -f "$coverage/warden-interrupt-ready" ]]; do
 done
 [[ -f "$coverage/.active-run" && -f "$runtime/hooks-active" && -f web/var/magelens-warden-fixture ]]
 run_php php "${module#web/}/Test/MageLens/hooks.php" check-active
-if "${warden_coverage[@]}" --restore > "$project/active.log" 2>&1; then
+if "${warden_restore[@]}" > "$project/active.log" 2>&1; then
     echo 'Restore unexpectedly accepted a running suite.' >&2
     exit 1
 fi
@@ -207,7 +221,7 @@ docker stop "$runner_id" "${stopped_services[@]}"
 docker tag "$nginx_image" "$php_tag"
 docker tag "$php_image" "$nginx_tag"
 touch .warden/delay-db
-setsid "${warden_coverage[@]}" --restore > "$project/restore.log" 2>&1 &
+setsid "${warden_restore[@]}" > "$project/restore.log" 2>&1 &
 launcher_pid=$!
 end=$((SECONDS+120))
 until grep -Fq 'Waiting for the Magento database before fixture cleanup' "$project/restore.log"; do
@@ -224,6 +238,7 @@ launcher_pid=
 cat "$project/restore.log"
 [[ $(docker image inspect --format '{{.Id}}' "$php_tag") == "$nginx_image" ]]
 [[ $(docker image inspect --format '{{.Id}}' "$nginx_tag") == "$php_image" ]]
+[[ -z $interrupt ]] || rm "$module/$specs/${interrupt##*/}"
 snapshot > "$project/recovered"
 diff -u "$project/before" "$project/recovered"
 check_store
@@ -234,6 +249,25 @@ for marker in "$runtime/workflow.lock" "$runtime/runner-suite" "$runtime/hooks-a
 done
 echo 'Warden waited for MariaDB, cleaned the interrupted fixtures, and restored the original images after both tags moved.'
 rm web/var/magelens-warden-interrupt
+# A failing suite still publishes its report, exits non-zero and leaves the store unchanged.
+sed 's/Tasks for today/Text that the page never shows/' "$spec" > "$module/$specs/$failing"
+if "${warden_coverage[@]}" > "$project/failing.log" 2>&1; then
+    cat "$project/failing.log" >&2
+    echo 'A failing suite was reported as passing.' >&2
+    exit 1
+fi
+rm "$module/$specs/$failing"
+node -e 'const r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+    if (r.totalFailed !== 1 || r.totalPassed !== 1) process.exit(1);' "$coverage/$runner-results.json"
+[[ -s "$coverage/index.html" ]]
+if [[ $runner == cypress ]]; then
+    [[ -n $(find "$root/compose/cypress/screenshots" -name '*.png' -print -quit) ]]
+fi
+snapshot > "$project/after-failure"
+diff -u "$project/before" "$project/after-failure"
+check_store
+run_php php "${module#web/}/Test/MageLens/hooks.php" check-clean
+echo 'Warden published the report of a failing suite and left the store unchanged.'
 setsid "${warden_coverage[@]}" > "$project/complete.log" 2>&1 &
 launcher_pid=$!
 end=$((SECONDS+600))
@@ -265,4 +299,4 @@ check_store
 run_php php "${module#web/}/Test/MageLens/hooks.php" check-clean
 echo 'Warden completed normal teardown after the project reservation was released.'
 cd "$root/compose"
-node "$root/tests/warden/verify.cjs" "$project/$module"
+node "$root/tests/warden/verify.cjs" "$project/$module" "$runner"

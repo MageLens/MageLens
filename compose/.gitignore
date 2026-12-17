@@ -22,6 +22,7 @@
 !/bin/build-browser-image
 !/bin/warden-coverage
 !/bin/ddev-coverage
+!/bin/adapter-arguments
 !/bin/application-compose
 !/bin/application-domain
 !/bin/badges.cjs
