@@ -149,7 +149,7 @@ Use a trusted local Magento Open Source, Adobe Commerce or Mage-OS installation 
 
 MageLens copies the running PHP container’s application tree, including uncommitted changes visible there, modules, themes, vendor packages, Composer lock and media. It skips Git history, Composer credentials and generated caches. It streams the database into a separate Docker project with its own volumes and ports. Avoid changing files or running schema upgrades during the copy.
 
-MageLens preserves `src/app/etc/env.php` byte for byte. Magento runs with a separate, writable `.runtime/markshust/env.php` derived from that file, with local database, cache, search, queue, URL and coverage settings. Keep both files private. Review external integrations before using the copy.
+MageLens preserves `src/app/etc/env.php` byte for byte. Magento runs with a separate, writable `.runtime/markshust/env.php` derived from that file, with local database, cache, search, queue, URL and coverage settings. The runtime file keeps the encryption keys resolved by the source PHP container, including keys supplied through environment variables. Keep both files private. Review external integrations before using the copy.
 
 Open the printed HTTPS URL and edit the new `src/`. Run `./bin/run-coverage` after adding a first spec if needed. The two stores do not sync. Use `bin/mysql` in MageLens to query or import into the copied database. Stop the copy with `./bin/application-compose stop` in MageLens.
 

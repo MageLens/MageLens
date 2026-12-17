@@ -238,6 +238,13 @@ configure_migrated_store() {
     local schema
     schema=$(migrated_schema)
     say 'Verifying the imported database and local service settings'
-    dc run -T --rm --no-deps -v "$ROOT/$migration:/migration" phpfpm \
-        php /application/docker/php/markshust-env.php "$schema" </dev/null
+    local configure=(run -T --rm --no-deps -v "$ROOT/$migration:/migration" phpfpm
+        php /application/docker/php/markshust-env.php "$schema")
+    if [[ -n "${markshust:-}" && ! -s "$migration/env.php" ]]; then
+        # The resolved key never enters shell variables, command arguments or the migration plan.
+        source_php php -d display_errors=0 -- --transfer-key < docker/php/markshust-source.php |
+            dc "${configure[@]}" --receive-key
+    else
+        dc "${configure[@]}" </dev/null
+    fi
 }

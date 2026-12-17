@@ -158,3 +158,26 @@ check(storefrontProfile($hyva) === 'hyva', 'Active Hyva CSP theme missed');
 check(storefrontProfile(testTheme('frontend/Custom/child', $hyva)) === 'hyva', 'Inherited Hyva CSP theme missed');
 check(storefrontProfile(testTheme('frontend/Custom/child', testTheme('frontend/Magento/luma'))) === 'luma', 'Incorrect Luma profile');
 echo "PASS: storefront profiles use the active theme and its ancestors.\n";
+
+$history = bin2hex(random_bytes(16)) . "\n" . bin2hex(random_bytes(16));
+$override = ['crypt' => ['key' => $history]];
+check(localDatabase($env, 'shop', $ip, [$ip], ['MAGENTO_DC__OVERRIDE' => json_encode($override)]),
+    'Encryption-only override blocked');
+foreach (['db', 'resource'] as $name) {
+    check(!localDatabase($env, 'shop', $ip, [$ip], ['MAGENTO_DC__OVERRIDE' => json_encode($override + [$name => []])]),
+        'Mixed deployment override bypassed database isolation');
+}
+foreach ([$env, ['crypt' => ['key' => '#env(STORE_KEY)']], []] as $source) {
+    check(migratedEncryptionKey($source, 'copy', json_encode($history)) === $history,
+        'Lost the effective key history during transfer');
+}
+check(migratedEncryptionKey($copy, 'copy', null) === $copy['crypt']['key'], 'Maintenance changed the local key');
+foreach ([null, '', 'null', '""', '"  "', '"#env(STORE_KEY)"', '"truncated'] as $invalid) {
+    try {
+        migratedEncryptionKey($env, 'copy', $invalid);
+    } catch (RuntimeException|JsonException) {
+        continue;
+    }
+    throw new RuntimeException('Invalid transfer fell back to the stale source key');
+}
+echo "PASS: encryption key history, override isolation and missing transfer rejection.\n";

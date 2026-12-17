@@ -81,12 +81,51 @@ function localDatabaseSettings(array $config, array $env, string $database, arra
 
 function localDatabase(array $env, string $database, string $address, array|false $resolved, array $environment, array $config = []): bool
 {
+    // A JSON override confined to crypt/key cannot change database routing.
+    if (isset($environment['MAGENTO_DC__OVERRIDE'])) {
+        $override = json_decode($environment['MAGENTO_DC__OVERRIDE'], true);
+        if (is_string($override['crypt']['key'] ?? null) && $override === ['crypt' => ['key' => $override['crypt']['key']]]) {
+            unset($environment['MAGENTO_DC__OVERRIDE']);
+        }
+    }
     return filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) && $resolved === [$address]
         && localDatabaseSettings($config, $env, $database, $environment);
 }
 
+function resolvedEncryptionKey(mixed $key): bool
+{
+    return is_string($key) && trim($key) !== '' && !str_starts_with(trim($key), '#env(');
+}
+
+function sourceDeployment(): Magento\Framework\App\DeploymentConfig
+{
+    require_once 'vendor/autoload.php';
+    $reader = new Magento\Framework\App\DeploymentConfig\Reader(
+        new Magento\Framework\App\Filesystem\DirectoryList(getcwd()),
+        new Magento\Framework\Filesystem\DriverPool(),
+        new Magento\Framework\Config\File\ConfigFilePool()
+    );
+    return new Magento\Framework\App\DeploymentConfig($reader);
+}
+
+// Use the same lookup as Magento's Encryptor, including #env(...) and MAGENTO_DC_CRYPT__KEY.
+function sourceEncryptionKey(Magento\Framework\App\DeploymentConfig $deployment): string
+{
+    $key = $deployment->get('crypt/key');
+    if (!resolvedEncryptionKey($key)) {
+        rejectSource('Cannot resolve the Magento encryption key. Check the source PHP container environment.');
+    }
+    return $key;
+}
+
 if ($argv[0] !== __FILE__) return;
 set_exception_handler(static fn() => rejectSource('Cannot read the installed store. Check its configuration and Composer installation.'));
+if (($argv[1] ?? '') === '--transfer-key') {
+    // Only the private pipe to the destination receives this payload.
+    if (stream_isatty(STDOUT)) rejectSource('The encryption key requires a private transfer pipe.');
+    fwrite(STDOUT, json_encode(sourceEncryptionKey(sourceDeployment()), JSON_THROW_ON_ERROR));
+    exit;
+}
 [$script, $root, $phpMounts, $appMounts, $address, $database] = $argv;
 if (applicationMounts($phpMounts, $root) !== applicationMounts($appMounts, $root)) {
     rejectSource('The app and phpfpm application mounts differ. Use the same source in both services.');
@@ -105,15 +144,15 @@ if (!matchesComposerLock($lock, $installed)) {
 if (!preg_match('/^\d+\.\d+\.\d+(-p\d+)?$/D', $version)) {
     rejectSource('Expected Magento Open Source, Adobe Commerce or Mage-OS in the installed Composer lock.');
 }
-$env = require 'app/etc/env.php';
-$config = require 'app/etc/config.php';
-if (!localDatabase($env, $database, $address, gethostbynamel('db'), getenv(), $config)) {
+$deployment = sourceDeployment();
+sourceEncryptionKey($deployment);
+$env = $deployment->getConfigData();
+if (!localDatabase($env, $database, $address, gethostbynamel('db'), getenv())) {
     rejectSource('Expected a single local database on this project’s db service. Remote, overridden or ambiguous connections cannot be migrated.');
 }
-$env = array_replace_recursive($config, $env);
-if (empty($env['crypt']['key']) || ($env['remote_storage']['driver'] ?? 'file') !== 'file' ||
+if (($env['remote_storage']['driver'] ?? 'file') !== 'file' ||
     !preg_match('/^[a-zA-Z0-9_]*$/D', $env['db']['table_prefix'] ?? '')) {
-    rejectSource('Expected local media storage, a standard table prefix and an installed encryption key.');
+    rejectSource('Expected local media storage and a standard table prefix.');
 }
 printf("%s %s %d.%d %s %s\n", $platform, $version, PHP_MAJOR_VERSION, PHP_MINOR_VERSION,
     hash_file('sha256', 'composer.lock'), $product);

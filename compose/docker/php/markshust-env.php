@@ -101,6 +101,20 @@ function migratedEnvironment(array $env, array $connection, array $scopes, array
     return coverageEnvironment($env, $local, $scopes);
 }
 
+function migratedEncryptionKey(array $env, string $schema, ?string $payload): string
+{
+    // A missing transfer must never fall back to a stale source file. Maintenance
+    // can reuse only settings already bound to this workspace's imported schema.
+    if ($payload === null && ($env['db']['connection']['default']['dbname'] ?? '') !== $schema) {
+        throw new RuntimeException('Missing migrated encryption key.');
+    }
+    $key = $payload === null ? ($env['crypt']['key'] ?? null) : json_decode($payload, true, flags: JSON_THROW_ON_ERROR);
+    if (!resolvedEncryptionKey($key)) {
+        throw new RuntimeException('Missing or unresolved encryption key.');
+    }
+    return $key;
+}
+
 if (realpath($_SERVER['SCRIPT_FILENAME']) !== __FILE__) return;
 
 // Only the destination sees the imported schema. Resolve scopes before the first Magento command.
@@ -116,9 +130,11 @@ $existing = filesize($target) > 0;
 $config = require 'app/etc/config.php';
 // /source is the original, read-only tree. PHP sees a separate writable file at app/etc/env.php.
 $env = require $existing ? 'app/etc/env.php' : '/source/app/etc/env.php';
-$env['crypt']['key'] ??= $config['crypt']['key'] ?? null;
+$receiveKey = ($argv[2] ?? '') === '--receive-key';
+if (($existing && $receiveKey) || getenv('MAGENTO_DC_CRYPT__KEY') !== false) throw new RuntimeException();
+$env['crypt']['key'] = migratedEncryptionKey($env, $schema, $receiveKey ? stream_get_contents(STDIN) : null);
 $prefix = $env['db']['table_prefix'] ?? $config['db']['table_prefix'] ?? '';
-if (!preg_match('/^[a-zA-Z0-9_]*$/D', $prefix) || empty($env['crypt']['key'])) throw new RuntimeException();
+if (!preg_match('/^[a-zA-Z0-9_]*$/D', $prefix)) throw new RuntimeException();
 $connection = ['host' => 'db', 'dbname' => $schema, 'username' => 'magento', 'password' => 'magento', 'active' => '1'];
 $candidate = $env;
 if (!$existing) $candidate['db']['connection']['default'] = array_replace($env['db']['connection']['default'] ?? [], $connection);

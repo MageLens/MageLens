@@ -182,3 +182,35 @@ test('migration space checks budget only for unfinished stages', t => {
     assert.equal(check(0).status, 0);
     assert.equal(fs.readFileSync(path.join(dir, 'measurements'), 'utf8'), 'measured\nmeasured\n');
 });
+
+test('first migration pipes the resolved key privately and maintenance never requests it again', t => {
+    const {dir, run} = fixture(t);
+    const script = `
+        mkdir -p "$migration" docker/php
+        touch docker/php/markshust-source.php
+        echo ml0123456789abcdef > "$migration/database"
+        markshust=shop
+        source_php() {
+            [[ "$*" == *--transfer-key ]] || exit 98
+            echo requested >>requests
+            printf '"private-test-value"'
+        }
+        dc() {
+            echo "$@"
+            if [[ "$*" == *--receive-key ]]; then
+                [[ $(cat) == '"private-test-value"' ]] || exit 99
+                echo initialized > "$migration/env.php"
+            else
+                [[ -z $(cat) ]] || exit 97
+            fi
+        }
+        configure_migrated_store
+        configure_migrated_store
+        markshust=''
+        configure_migrated_store`;
+    const result = run(script);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(fs.readFileSync(path.join(dir, 'requests'), 'utf8'), 'requested\n');
+    assert.equal(result.stdout.match(/--receive-key/g)?.length, 1);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-test-value/);
+});
