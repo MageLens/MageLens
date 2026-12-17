@@ -12,6 +12,7 @@ License: see LICENSE in the repository root.
 - Fast mode now compresses PHP coverage records and reads them one at a time for reports. Debug mode keeps raw records. Set `MAGELENS_RECORDS=raw|compressed` to override the default. Existing installations must rerun `./install.sh` with their saved flags to rebuild the PHP image with the new collector. ([#138](https://github.com/MageLens/MageLens/issues/138))
 - Record REST handler entry when production mode resolves a service to its generated interceptor. Previously these calls were reported as displaced.
 - Run Cypress specs on an existing DDEV store with `./bin/ddev-coverage /absolute/path/to/ddev-store --cypress`. Without the flag DDEV runs Playwright as before. ([#172](https://github.com/MageLens/MageLens/issues/172))
+- `./bin/ddev-coverage` and `./bin/warden-coverage` now refuse to run when `coverage` is a symlink. Previously preparing a run deleted everything in the directory it pointed to.
 - Update MagentoTemplateCoverage to 2.1.6 so checkout loading masks clear and form controls work again when coverage includes the Magento UI templates. ([#185](https://github.com/MageLens/MageLens/issues/185))
 
 ## 1.11.1 - 2026-12-14
