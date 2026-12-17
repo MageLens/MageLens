@@ -157,11 +157,11 @@ If migration is interrupted, keep the workspace and repeat the same options with
 
 ### Use an existing store
 
-Warden and DDEV run Playwright against an already installed local Magento or Mage-OS store. Download the source archive of a [MageLens release](https://github.com/MageLens/MageLens/releases) that includes the adapter and extract it outside the store. Run the adapter from the archive’s `compose/` directory. It prepares the coverage tools on the first run. CI exercises Warden 0.16.1 and DDEV 1.25.6 on Linux with PHP 8.4, Luma, and Playwright.
+Warden and DDEV run Playwright against an already installed local Magento or Mage-OS store. DDEV also runs Cypress. Download the source archive of a [MageLens release](https://github.com/MageLens/MageLens/releases) that includes the adapter and extract it outside the store. Run the adapter from the archive’s `compose/` directory. It prepares the coverage tools on the first run. CI exercises Warden 0.16.1 with Playwright and DDEV 1.25.6 with Playwright and Cypress on Linux with PHP 8.4 and Luma.
 
-Use a bind-mounted development store with a working HTTPS storefront. Set Magento to developer mode and disable the `full_page` and `block_html` caches, static file signing, and asset merging, minification, and bundling. Add your Playwright specs to `playwright/e2e/` in MageLens or `Test/Playwright/` in a store module. Import the [MageLens Playwright fixture](compose/docs/coverage.md#use-your-project) so the browser run collects coverage.
+Use a bind-mounted development store with a working HTTPS storefront. Set Magento to developer mode and disable the `full_page` and `block_html` caches, static file signing, and asset merging, minification, and bundling. Add your Playwright specs to `playwright/e2e/` in MageLens or `Test/Playwright/` in a store module. Import the [MageLens Playwright fixture](compose/docs/coverage.md#use-your-project) so the browser run collects coverage. With DDEV and Cypress, add your specs to `cypress/e2e/` in MageLens or `Test/Cypress/` in a store module.
 
-Both adapters temporarily restart the store’s services for coverage and restore them when the run finishes. Neither adapter exposes the live viewer. Open `coverage/index.html` in the MageLens directory. If a run is interrupted and restoration is incomplete, repeat the same adapter command with `--restore` after it stops.
+Both adapters temporarily restart the store’s services for coverage and restore them when the run finishes. Neither adapter exposes the live viewer. Open `coverage/index.html` in the MageLens directory. If a run is interrupted and restoration is incomplete, run the adapter command with only the store path and `--restore` after it stops.
 
 ### Warden
 
@@ -177,6 +177,12 @@ Start the local store with `ddev start`. Use a bind-mounted project with Mutagen
 
 ```bash
 ./bin/ddev-coverage /absolute/path/to/ddev-store
+```
+
+Add `--cypress` to run the Cypress specs instead of Playwright.
+
+```bash
+./bin/ddev-coverage /absolute/path/to/ddev-store --cypress
 ```
 
 ## Requirements

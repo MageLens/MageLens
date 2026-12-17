@@ -74,6 +74,13 @@ test('Warden and DDEV run with the full CI label and are required by the gate', 
         assert.ok(needs.includes(name), name + ' must pass for qualification');
     }
 });
+test('DDEV qualifies existing-store coverage with both browser runners', () => {
+    const workflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/ci.yml'), 'utf8');
+    const job = workflow.split(/^  (?=[\w-]+:$)/m).find(section => section.startsWith('ddev:'));
+    assert.match(job, /^        runner: \[playwright, cypress\]$/m);
+    assert.match(job, /^          DDEV_E2E_RUNNER: \$\{\{ matrix\.runner \}\}$/m);
+    assert.match(job, /bash tests\/ddev\/e2e\.sh "\$DDEV_E2E_RUNNER"$/m);
+});
 test('the eight cases run in Fast mode and one focused Debug job runs Mage-OS/Luma/Playwright in developer mode', () => {
     const workflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/ci.yml'), 'utf8');
     const job = name => workflow.split(`\n  ${name}:\n`)[1].split(/\n  [\w-]+:\n/)[0];

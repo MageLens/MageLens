@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const mount = (source, target, read_only = true) => ({type: 'bind', source, target, read_only,
     bind: {create_host_path: false}});
-function overlay({workspace, source, runner, php, nginx, url, address, uid, gid}, roots) {
+function overlay({workspace, source, runner, php, nginx, url, address, uid, gid, browser = 'playwright'}, roots) {
     const at = file => path.join(workspace, file);
     const copies = roots.map(root => mount(at('.runtime/' + root), '/var/www/html/' + root));
     const assets = ['pub/static', 'var/view_preprocessed'].map(root =>
@@ -23,12 +23,14 @@ function overlay({workspace, source, runner, php, nginx, url, address, uid, gid}
             healthcheck: health(['CMD', 'php', '-r', "exit(fsockopen('127.0.0.1', 9000) ? 0 : 1);"])},
         nginx: {image: nginx, pull_policy: 'never', volumes: [...copies, ...assets], healthcheck: health(['CMD', 'nginx', '-t'])},
         runner: {image: runner, labels: {'org.magelens.warden.workspace': workspace}, pull_policy: 'never', init: true, user: uid + ':' + gid, working_dir: '/workspace', shm_size: '1gb',
-            environment: {HOME: '/tmp', MAGELENS_RUNNER: 'playwright', MAGELENS_THEME: 'luma', APPLICATION_DOMAIN: host, CYPRESS_BASE_URL: url, PLAYWRIGHT_BASE_URL: url},
+            environment: {HOME: '/tmp', MAGELENS_RUNNER: browser, MAGELENS_THEME: 'luma', APPLICATION_DOMAIN: host, CYPRESS_BASE_URL: url, PLAYWRIGHT_BASE_URL: url},
             extra_hosts: {[host]: address}, volumes: [
-                ...['assets', 'bin', 'docker', 'cli', 'cypress', 'dependencies.yaml', 'playwright', 'playwright.config.cjs', 'coverage.config.json'].map(file => mount(at(file), '/workspace/' + file)),
+                ...['assets', 'bin', 'docker', 'cli', 'cypress', 'dependencies.yaml', 'playwright', 'playwright.config.cjs', 'cypress.config.cjs', 'coverage.config.json'].map(file => mount(at(file), '/workspace/' + file)),
                 mount(source, '/workspace/src'), mount(source, '/source'),
                 mount(at('.runtime'), '/workspace/.runtime', false), mount(at('coverage'), '/workspace/coverage', false),
-                mount(at('.nyc_output'), '/workspace/.nyc_output', false)
+                mount(at('.nyc_output'), '/workspace/.nyc_output', false),
+                mount(at('cypress/screenshots'), '/workspace/cypress/screenshots', false),
+                mount(at('cypress/downloads'), '/workspace/cypress/downloads', false)
             ]}
     }};
 }

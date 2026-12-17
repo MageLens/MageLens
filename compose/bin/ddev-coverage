@@ -6,10 +6,20 @@
 source "$(dirname "$0")/common"
 source "$ROOT/bin/coverage-cleanup"
 source "$ROOT/bin/host-process"
-usage='Usage: bin/ddev-coverage /absolute/ddev/project [--include-machine-report | --restore]'
+usage='Usage: bin/ddev-coverage /absolute/ddev/project ([--cypress] [--include-machine-report] | --restore)'
 [[ ${1:-} != --help ]] || { echo "$usage"; exit 0; }
-[[ $# -ge 1 && $# -le 2 && $1 == /* ]] || fail "$usage"
-case ${2:-} in ''|--include-machine-report|--restore) ;; *) fail "$usage" ;; esac
+[[ $# -ge 1 && $1 == /* ]] || fail "$usage"
+export MAGELENS_STORE_RUNNER=playwright
+arguments=("$1")
+for option in "${@:2}"; do
+    case $option in
+        --cypress) [[ $MAGELENS_STORE_RUNNER == playwright ]] || fail "$usage"; MAGELENS_STORE_RUNNER=cypress ;;
+        --include-machine-report|--restore) (( ${#arguments[@]} == 1 )) || fail "$usage"; arguments+=("$option") ;;
+        *) fail "$usage" ;;
+    esac
+done
+[[ ${arguments[1]:-} != --restore || $MAGELENS_STORE_RUNNER == playwright ]] || fail "$usage"
+set -- "${arguments[@]}"
 [[ ${2:-} == --restore ]] || validate_record_storage
 export MAGELENS_DDEV_PROJECT
 MAGELENS_DDEV_PROJECT=$(cd -P -- "$1" && pwd)
@@ -40,7 +50,8 @@ require_no_mutagen() {
     local sessions volumes
     # A paused session or a detached volume may outlive the project's performance setting.
     volumes=$(docker volume ls -q --filter "name=${name}_project_mutagen") || return 1
-    sessions=$(ddev debug mutagen sync list) || return 1
+    # Listing sessions can start the Mutagen daemon. It must not inherit the workspace lock and hold it after this run.
+    sessions=$(ddev debug mutagen sync list 9<&-) || return 1
     if grep -Fxq "${name}_project_mutagen" <<< "$volumes" || grep -Fq "URL: docker://ddev-$name-web/" <<< "$sessions"; then
         fail 'DDEV coverage requires a project without a Mutagen sync session or volume. Use a separate bind-mounted store.'
     fi
@@ -262,8 +273,8 @@ trap 'exit 143' TERM
 for directory in "${asset_roots[@]}"; do
     [[ -d "$source_dir/$directory" ]] || printf '%s\n' "$directory" >> "$session/created-directories"
 done
-[[ ! -L .nyc_output ]] || fail 'The DDEV JavaScript coverage directory .nyc_output must not be a symlink.'
-mkdir -p .runtime/pcov coverage .nyc_output
+prepare_output_directories
+mkdir -p .runtime/pcov
 for directory in "${asset_roots[@]}"; do mkdir -p "$session/assets/$directory"; done
 # Magento keeps its static deployment version and web server controls beside
 # generated assets. Preserve those inputs while regenerating the assets locally.
@@ -274,7 +285,7 @@ for control in deployed_version.txt .htaccess; do
 done
 source "$ROOT/docker/warden/runner-image"
 write_overlay() {
-    runner_node docker/ddev/overlay.cjs "$ROOT" "$source_dir" "$runner_image" "$url" "$LOCAL_UID" "$LOCAL_GID" "$name" "$php_version" "$1" \
+    runner_node docker/ddev/overlay.cjs "$ROOT" "$source_dir" "$runner_image" "$url" "$LOCAL_UID" "$LOCAL_GID" "$name" "$php_version" "$1" "$MAGELENS_STORE_RUNNER" \
         > "$session/next.json"
     mv "$session/next.json" "$MAGELENS_DDEV_PROJECT/.ddev/docker-compose.magelens.yaml"
 }

@@ -84,6 +84,7 @@
 /node_modules/
 /.nyc_output/
 /coverage/
+/cypress/downloads/
 /cypress/screenshots/
 /cypress/videos/
 /.idea/
