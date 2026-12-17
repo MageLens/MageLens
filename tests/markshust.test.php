@@ -9,6 +9,7 @@ declare(strict_types=1);
 $root = require __DIR__ . '/project-root.php';
 require "$root/docker/php/markshust-source.php";
 require "$root/docker/php/markshust-env.php";
+require "$root/docker/php/theme-scope.php";
 
 function check(bool $result, string $message): void
 {
@@ -105,3 +106,55 @@ foreach (['source', 'dist'] as $type) {
 $installed['packages'][0]['version'] = '1.1.0';
 check(!matchesComposerLock($lock, $installed), 'Different installed development version accepted');
 echo "PASS: merged connection and resource configuration and locked Composer references.\n";
+
+$services = [
+    'cache' => ['frontend' => [
+        'default' => ['backend_options' => ['load_from_slave' => ['server' => 'external.invalid']]],
+        'page_cache' => ['backend_options' => ['server' => 'external.invalid', 'port' => 6380, 'password' => 'old']],
+        'other' => ['backend_options' => ['remote_backend_options' => ['server' => 'external.invalid']]],
+    ]],
+    'session' => ['save' => 'redis', 'redis' => ['host' => 'external.invalid', 'port' => '6381',
+        'sentinel_master' => 'shop', 'sentinel_servers' => 'external.invalid:26379', 'max_concurrency' => 10]],
+    'system' => ['websites' => ['extra' => ['web' => ['secure' => ['base_static_url' => 'https://previous.test/']]]]],
+];
+check(!localServiceSettings($services, [], []), 'External services accepted');
+$initial = migratedEnvironment(['extension' => ['key' => 'keep']], $destination,
+    ['websites' => ['base'], 'stores' => ['fr']], $services);
+$effective = array_replace_recursive($services, $initial);
+check(localServiceSettings($services, $initial, []) && !str_contains(json_encode($effective), 'external.invalid'),
+    'Inherited Redis or Sentinel endpoint survived the deployment config merge');
+check($effective['session']['save'] === 'redis' && $effective['session']['redis']['host'] === 'redis'
+    && $effective['session']['redis']['max_concurrency'] === 10
+    && $effective['cache']['frontend']['page_cache']['backend_options']['server'] === 'redis'
+    && empty($effective['cache']['frontend']['page_cache']['backend_options']['password']), 'Inherited service settings incorrect');
+foreach (['MAGENTO_DC_CACHE__FRONTEND__DEFAULT__BACKEND_OPTIONS__SERVER', 'MAGENTO_DC_SESSION__REDIS__HOST'] as $name) {
+    check(!localServiceSettings($services, $initial, [$name => 'other']), 'Deployment service override accepted');
+}
+putenv('APPLICATION_DOMAIN=updated.test');
+putenv('APPLICATION_HTTPS_PORT=19444');
+$services['cache']['frontend']['added']['backend_options']['server'] = 'external.invalid';
+$updated = migratedEnvironment($initial, $destination, ['stores' => ['en']], $services);
+check(localServiceSettings($services, $updated, []) && $updated['extension'] === $initial['extension'], 'Maintenance lost settings');
+foreach ([$updated['system']['default'], ...array_values($updated['system']['websites']), ...array_values($updated['system']['stores'])] as $scope) {
+    foreach (['secure', 'unsecure'] as $type) {
+        foreach (['base_url' => '', 'base_link_url' => '', 'base_static_url' => 'static/', 'base_media_url' => 'media/'] as $key => $suffix) {
+            check($scope['web'][$type][$key] === "https://updated.test:19444/$suffix", "Stale $type $key after maintenance");
+        }
+    }
+}
+check(migratedEnvironment($updated, $destination, [], $services) === $updated, 'Repeated maintenance changed runtime settings');
+echo "PASS: inherited service isolation and refreshed scoped URLs.\n";
+
+function testTheme(string $path, ?object $parent = null): object
+{
+    return new class($path, $parent) {
+        public function __construct(private string $path, private ?object $parent) {}
+        public function getFullPath(): string { return $this->path; }
+        public function getParentTheme(): ?object { return $this->parent; }
+    };
+}
+$hyva = testTheme('frontend/Hyva/default-csp');
+check(storefrontProfile($hyva) === 'hyva', 'Active Hyva CSP theme missed');
+check(storefrontProfile(testTheme('frontend/Custom/child', $hyva)) === 'hyva', 'Inherited Hyva CSP theme missed');
+check(storefrontProfile(testTheme('frontend/Custom/child', testTheme('frontend/Magento/luma'))) === 'luma', 'Incorrect Luma profile');
+echo "PASS: storefront profiles use the active theme and its ancestors.\n";

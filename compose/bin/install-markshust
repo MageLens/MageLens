@@ -13,6 +13,12 @@ source_database() {
         database=${MARIADB_DATABASE:-$MYSQL_DATABASE}
         case "$1" in
             name) printf "%s" "$database" ;;
+            objects)
+                # The application user may not see routines or events owned by another definer.
+                export MYSQL_PWD="${MARIADB_ROOT_PASSWORD:-$MYSQL_ROOT_PASSWORD}"
+                exec mariadb --protocol=socket -uroot "$database" -Nse "
+                    SELECT (SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema=DATABASE()),
+                           (SELECT COUNT(*) FROM information_schema.events WHERE event_schema=DATABASE())" ;;
             size) exec mariadb --protocol=socket -u "$user" "$database" -Nse "
                 SELECT COALESCE(SUM(data_length+index_length),0) DIV 1024,
                     COUNT(*), SUM(engine <> \"InnoDB\")
@@ -20,6 +26,14 @@ source_database() {
             dump) exec mariadb-dump --protocol=socket -u "$user" --single-transaction --quick --hex-blob --skip-lock-tables "$database" ;;
         esac
     ' sh "$1" 2>/dev/null
+}
+
+check_database_objects() {
+    local counts routines events
+    counts=$(source_database objects) || fail 'Cannot inspect stored routines and scheduled events. Check local MariaDB root access.'
+    read -r routines events <<< "$counts"
+    [[ "$routines" == 0 && "$events" == 0 ]] ||
+        fail 'The source database contains stored routines or scheduled events. Migrate this schema manually to preserve their definitions and ownership.'
 }
 
 source_container() {
@@ -68,6 +82,7 @@ check_source() {
     select_php "$series"
     source_php composer --no-plugins --no-scripts check-platform-reqs --lock --no-dev </dev/null >/dev/null 2>&1 ||
         fail 'Resolve the source PHP and Composer platform requirements before migrating.'
+    check_database_objects
     space=$(source_database size) || fail 'Cannot read the local MariaDB schema. Check the db service credentials.'
     read -r size tables unsupported <<< "$space"
     [[ "$size" =~ ^[0-9]+$ && "$tables" -gt 0 && "$unsupported" == 0 ]] || fail 'A consistent export requires a populated local InnoDB database.'
@@ -199,13 +214,13 @@ check_migrated_workspace() {
        -f .env && -f .runtime/install-profile && -f .runtime/compose-project-name ]] ||
         fail 'Incomplete migrated workspace. Restore the missing files or resume with the original --from-markshust command.'
     migrated_schema >/dev/null
-    [[ $demo == 0 && "$MAGELENS_THEME" == luma ]] ||
-        fail 'Omit --demo and --hyva to preserve the migrated dependencies and theme.'
+    [[ $demo == 0 ]] || fail 'Omit --demo to preserve the migrated dependencies and theme.'
 }
 
 import_store() {
     local schema
     if [[ ! -f "$migration/database" ]]; then
+        check_database_objects
         say 'Streaming a consistent MariaDB snapshot into a new local schema'
         # Each attempt uses an empty schema. Never drop or replay SQL over a partial or completed import.
         schema=ml$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')

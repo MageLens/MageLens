@@ -9,37 +9,82 @@ declare(strict_types=1);
 require_once __DIR__ . '/configure-env.php';
 require_once __DIR__ . '/markshust-source.php';
 
-function localRedis(array $options, string $hostKey, string $database): array
+// Empty arrays and unset keys would leave config.php values in Magento's recursive merge.
+const REDIS_CONNECTION_OPTIONS = ['password', 'username', 'sentinel_master', 'sentinel_servers',
+    'sentinel_password', 'sentinel', 'cluster', 'load_from_slave', 'load_from_slaves'];
+
+function localRedisOverrides(array $options, string $hostKey, string $database): array
 {
-    unset($options['password'], $options['sentinel_master'], $options['sentinel_servers'], $options['sentinel_password']);
-    return array_replace($options, [$hostKey => 'redis', 'port' => '6379', 'database' => $database]);
+    $local = [$hostKey => 'redis', 'port' => '6379', 'database' => $database];
+    foreach (['host', 'server'] as $key) {
+        if (isset($options[$key])) $local[$key] = 'redis';
+    }
+    foreach (REDIS_CONNECTION_OPTIONS as $key) {
+        if (isset($options[$key])) $local[$key] = null;
+    }
+    foreach (['remote_backend_options', 'local_backend_options'] as $key) {
+        if (isset($options[$key]['server']) || isset($options[$key]['host'])) {
+            $local[$key] = localRedisOverrides($options[$key], 'server', $database);
+        }
+    }
+    return $local;
 }
 
-function migratedEnvironment(array $env, array $connection, array $scopes): array
+function localRedisSettings(array $options): bool
 {
-    // Keep application and extension settings, including options inside service sections.
+    foreach ($options as $key => $value) {
+        if (in_array($key, ['server', 'host'], true) && $value !== 'redis') return false;
+        if ($key === 'port' && (string)$value !== '6379') return false;
+        if (in_array($key, REDIS_CONNECTION_OPTIONS, true) && !empty($value)) return false;
+        if (is_array($value) && !localRedisSettings($value)) return false;
+    }
+    return true;
+}
+
+function localServiceSettings(array $config, array $env, array $environment): bool
+{
+    if (preg_grep('/^MAGENTO_DC__?(CACHE|SESSION|OVERRIDE)($|__)/i', array_keys($environment))) return false;
+    $effective = array_replace_recursive($config, $env);
+    foreach ($effective['cache']['frontend'] ?? [] as $frontend) {
+        if (!localRedisSettings($frontend['backend_options'] ?? [])) return false;
+    }
+    return localRedisSettings($effective['session']['redis'] ?? []);
+}
+
+function migratedEnvironment(array $env, array $connection, array $scopes, array $config = []): array
+{
+    // Discover inherited services without copying unrelated config.php settings into env.php.
+    $effective = array_replace_recursive($config, $env);
     $env['db']['connection']['default'] = array_replace($env['db']['connection']['default'] ?? [], $connection);
     $env['cache']['frontend']['default']['backend'] = 'Magento\\Framework\\Cache\\Backend\\Redis';
-    foreach ($env['cache']['frontend'] as $name => $frontend) {
+    $frontends = $effective['cache']['frontend'] ?? [];
+    $frontends['default'] ??= [];
+    foreach ($frontends as $name => $frontend) {
         $options = $frontend['backend_options'] ?? [];
-        if ($name !== 'default' && !isset($options['server'])) continue;
-        $env['cache']['frontend'][$name]['backend_options'] = localRedis($options, 'server', $name === 'default' ? '0' : '1');
+        if ($name !== 'default' && !isset($options['server']) && !isset($options['host'])
+            && !isset($options['remote_backend_options']) && !isset($options['local_backend_options'])
+            && !isset($options['cluster'])) continue;
+        $env['cache']['frontend'][$name]['backend_options'] = array_replace_recursive(
+            $env['cache']['frontend'][$name]['backend_options'] ?? [],
+            localRedisOverrides($options, 'server', $name === 'default' ? '0' : '1')
+        );
     }
-    $env['session']['save'] ??= 'files';
-    if (isset($env['session']['redis'])) {
-        $env['session']['redis'] = localRedis($env['session']['redis'], 'host', '2');
+    $env['session']['save'] = $effective['session']['save'] ?? 'files';
+    if ($env['session']['save'] === 'redis' || isset($effective['session']['redis'])) {
+        $env['session']['redis'] = array_replace($env['session']['redis'] ?? [],
+            localRedisOverrides($effective['session']['redis'] ?? [], 'host', '2'));
     }
     // MageLens provides database queues, without an external broker or reverse proxy.
     foreach (['amqp', 'stomp'] as $broker) {
-        if (isset($env['queue'][$broker])) {
+        if (isset($effective['queue'][$broker])) {
             $env['queue']['default_connection'] = 'db';
             $env['queue'][$broker]['host'] = '127.0.0.1';
         }
     }
-    foreach ($env['http_cache_hosts'] ?? [] as $index => $host) {
+    foreach ($effective['http_cache_hosts'] ?? [] as $index => $host) {
         $env['http_cache_hosts'][$index] = array_replace($host, ['host' => 'app', 'port' => '80']);
     }
-    if (($env['lock']['provider'] ?? '') === 'zookeeper') $env['lock']['provider'] = 'db';
+    if (($effective['lock']['provider'] ?? '') === 'zookeeper') $env['lock']['provider'] = 'db';
 
     $local = require __DIR__ . '/env.php.sample';
     $defaults = &$local['system']['default'];
@@ -49,6 +94,9 @@ function migratedEnvironment(array $env, array $connection, array $scopes): arra
     foreach (['secure', 'unsecure'] as $type) {
         $base = $defaults['web'][$type]['base_url'];
         $defaults['web'][$type] += ['base_link_url' => $base, 'base_static_url' => $base . 'static/', 'base_media_url' => $base . 'media/'];
+    }
+    foreach (['websites', 'stores'] as $scope) {
+        $scopes[$scope] = array_merge($scopes[$scope] ?? [], array_keys($config['system'][$scope] ?? []));
     }
     return coverageEnvironment($env, $local, $scopes);
 }
@@ -72,7 +120,8 @@ $env['crypt']['key'] ??= $config['crypt']['key'] ?? null;
 $prefix = $env['db']['table_prefix'] ?? $config['db']['table_prefix'] ?? '';
 if (!preg_match('/^[a-zA-Z0-9_]*$/D', $prefix) || empty($env['crypt']['key'])) throw new RuntimeException();
 $connection = ['host' => 'db', 'dbname' => $schema, 'username' => 'magento', 'password' => 'magento', 'active' => '1'];
-$candidate = $existing ? $env : migratedEnvironment($env, $connection, []);
+$candidate = $env;
+if (!$existing) $candidate['db']['connection']['default'] = array_replace($env['db']['connection']['default'] ?? [], $connection);
 if (!localDatabaseSettings($config, $candidate, $schema, getenv())) {
     fwrite(STDERR, "Unsafe database connection or resource mapping in the destination. Check config.php and env.php before retrying.\n");
     exit(1);
@@ -85,16 +134,20 @@ foreach (['websites' => 'store_website', 'stores' => 'store'] as $scope => $tabl
 }
 if (!$db->query("SELECT COUNT(*) FROM `{$prefix}setup_module`")->fetchColumn()) throw new RuntimeException();
 if ($existing) {
-    // A resumed install must never replace a destination file.
+    // Never repair a changed database target by silently selecting another schema.
     $connections = $env['db']['connection'] ?? [];
     if (array_keys($connections) !== ['default'] || array_diff_assoc($connection, $connections['default'])) throw new RuntimeException();
-    exit;
 }
-$env = migratedEnvironment($env, $connection, $scopes);
+$updated = migratedEnvironment($env, $connection, $scopes, $config);
+if (!localServiceSettings($config, $updated, getenv())) {
+    fwrite(STDERR, "Unsafe cache or session service in the destination. Check deployment settings before retrying.\n");
+    exit(1);
+}
+if ($existing && $updated === $env) exit;
 umask(0077);
 $temp = tempnam('/migration', '.migration-');
 try {
-    $contents = "<?php\nreturn " . var_export($env, true) . ";\n";
+    $contents = "<?php\nreturn " . var_export($updated, true) . ";\n";
     if (file_put_contents($temp, $contents) !== strlen($contents) || !rename($temp, $target)) throw new RuntimeException();
 } finally {
     if (is_file($temp)) unlink($temp);

@@ -114,7 +114,10 @@ if [[ ! -f .env ]]; then
 fi
 save_compose_project
 rm -f .runtime/installed
-printf '%s %s %s %s %s\n' "$MAGELENS_THEME" "$MAGELENS_RUNNER" "$MAGELENS_PLATFORM" "$MAGELENS_PHP_SERIES" "$MAGELENS_MODE" > .runtime/install-profile
+save_install_profile() {
+    printf '%s %s %s %s %s\n' "$MAGELENS_THEME" "$MAGELENS_RUNNER" "$MAGELENS_PLATFORM" "$MAGELENS_PHP_SERIES" "$MAGELENS_MODE" > .runtime/install-profile
+}
+save_install_profile
 # Retire the old Playwright overlay that disabled the live viewer.
 rm -f .runtime/compose.runner.yaml
 mkdir -p .runtime/template-package
@@ -165,7 +168,7 @@ if (( demo )); then
     source "$ROOT/bin/install-demo"
     install_demo
 fi
-if [[ "$MAGELENS_THEME" == hyva ]]; then
+if [[ "$MAGELENS_THEME" == hyva && $migrated == 0 ]]; then
     say "Installing Hyva $HYVA_VERSION"
     if ! dc run --rm --no-deps phpfpm php /application/docker/php/install-hyva.php --check; then
         dc run --rm --no-deps phpfpm php /application/docker/php/install-hyva.php
@@ -184,6 +187,12 @@ if (( demo )) && [[ ! -f .runtime/demo-enabled ]]; then
     dc run --rm --no-deps phpfpm php bin/magento config:set mfblog/general/enabled 1
     dc run --rm --no-deps phpfpm php bin/magento cache:clean config full_page
     touch .runtime/demo-enabled
+fi
+if (( migrated )); then
+    # Ask Magento after setup so store overrides and parent themes are resolved.
+    MAGELENS_THEME=$(dc run -T --rm --no-deps phpfpm php /application/docker/php/theme-scope.php --profile)
+    [[ "$MAGELENS_THEME" == hyva || "$MAGELENS_THEME" == luma ]] || fail 'Cannot identify the migrated storefront theme.'
+    save_install_profile
 fi
 dc run --rm --no-deps phpfpm php /application/docker/php/theme-scope.php > .runtime/active-themes.json
 runner_exec node bin/prepare.cjs --runtime-only --theme-roots .runtime/active-themes.json

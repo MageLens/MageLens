@@ -81,12 +81,30 @@ test('interrupted copy never publishes src and a retry preserves subsequent edit
     assert.deepEqual(fs.readFileSync(env), fs.readFileSync(path.join(dir, 'shop/app/etc/env.php')));
 });
 
+test('stored routines, scheduled events and unavailable metadata block migration before a new schema is created', t => {
+    const {run} = fixture(t);
+    const script = `
+        source_database() { [[ $1 == objects && -n "$COUNTS" ]] || return 1; echo "$COUNTS"; }
+        dc() { echo created; }
+        import_store`;
+    for (const counts of ['1 0', '0 1', '']) {
+        const result = run(script, {COUNTS: counts});
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, /stored routines/);
+        assert.doesNotMatch(result.stdout, /created|Streaming/);
+    }
+});
+
 for (const failure of ['export', 'import']) {
     test(`interrupted ${failure} has no completion marker, retries use a fresh schema and never replay a completed import`, t => {
         const {dir, run} = fixture(t);
         const script = `
             mkdir -p "$migration"
-            source_database() { echo private-data; [[ "$FAIL" != export ]]; }
+            source_database() {
+                if [[ $1 == objects ]]; then echo '0 0'; return; fi
+                echo private-data
+                [[ "$FAIL" != export ]]
+            }
             source_php() { exit 99; }
             dc() {
                 if [[ $1 == run ]]; then cat >/dev/null; echo configured; return; fi
