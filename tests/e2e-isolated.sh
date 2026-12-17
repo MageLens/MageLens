@@ -37,7 +37,7 @@ cypress_ui=true
 [[ "$mode" != production ]] || cypress_ui=false
 [[ -z "${MAGELENS_E2E_PHP:-}" ]] || install_options+=(--php "$MAGELENS_E2E_PHP")
 [[ "${MAGELENS_BUILD_FROM_SOURCE:-0}" != 1 ]] || install_options+=(--build-from-source)
-[[ "$platform" != mageos ]] || install_options+=(--mageos)
+install_options+=("--$platform")
 [[ "$theme" != hyva ]] || install_options+=(--hyva)
 [[ "$runner" != playwright ]] || install_options+=(--playwright)
 

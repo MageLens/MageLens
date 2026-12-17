@@ -35,7 +35,8 @@ for (const entry of ['install.sh', 'bin/install']) {
             fs.copyFileSync(path.join(root, file), path.join(workspace, file));
         }
         for (const args of [['--dry-run'], ['--from-markshust'], ['--from-markshust', 'shop', '--demo'],
-            ['--from-markshust', 'shop', '--project-name', 'shop']]) {
+            ['--from-markshust', 'shop', '--project-name', 'shop'],
+            ['--from-markshust', 'shop', '--magento'], ['--from-markshust', 'shop', '--mageos']]) {
             const result = spawnSync('bash', [path.join(workspace, entry), ...args], {cwd: dir, encoding: 'utf8'});
             assert.equal(result.status, 1);
             assert.match(result.stderr, /requires|Migration detects/);
@@ -43,6 +44,28 @@ for (const entry of ['install.sh', 'bin/install']) {
         }
     });
 }
+
+test('repeating a completed Mage-OS migration without a platform flag changes nothing', t => {
+    const {dir} = fixture(t);
+    const workspace = path.join(dir, 'copy');
+    for (const file of ['install.sh', 'dependencies.yaml', 'bin/install', 'bin/common', 'bin/dependencies',
+        'bin/environment', 'bin/install-markshust']) {
+        fs.mkdirSync(path.dirname(path.join(workspace, file)), {recursive: true});
+        fs.copyFileSync(path.join(root, file), path.join(workspace, file));
+    }
+    const saved = {'install-profile': 'luma cypress mageos 8.5 fast\n', installed: '7\n',
+        'markshust/plan': fs.realpathSync(path.join(dir, 'shop')) + '\n'};
+    for (const [file, contents] of Object.entries(saved)) {
+        fs.mkdirSync(path.dirname(path.join(workspace, '.runtime', file)), {recursive: true});
+        fs.writeFileSync(path.join(workspace, '.runtime', file), contents);
+    }
+    const result = spawnSync('bash', [path.join(workspace, 'install.sh'), '--from-markshust', 'shop'], {cwd: dir, encoding: 'utf8'});
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Already migrated/);
+    for (const [file, contents] of Object.entries(saved)) {
+        assert.equal(fs.readFileSync(path.join(workspace, '.runtime', file), 'utf8'), contents);
+    }
+});
 
 test('migration avoids a published port and rejects ambiguous running services', t => {
     const {run} = fixture(t);
@@ -143,7 +166,7 @@ test('a completed migration is a no-op even when the source services are stopped
         echo 7 > .runtime/installed
         echo local > src/edit
         markshust=../shop dry_run=0 requested_project='' requested_domain='' demo=0 php_requested=0
-        MAGELENS_PLATFORM=magento MAGELENS_THEME=luma
+        requested_platform= MAGELENS_THEME=luma
         preflight() { exit 99; }
         plan_migration
         exit 98`);

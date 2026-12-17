@@ -432,7 +432,7 @@ echo "$MAGELENS_RUNNER" >> coverage-calls
 exit "$REPORT_EXIT"
 `, {mode: 0o755});
     const expected = demo && runner === 'playwright' ? 23 : 0;
-    const result = spawnSync('bash', ['install.sh', ...(demo ? ['--demo'] : []), ...(debug ? ['--debug'] : []), ...(platform === 'mageos' ? ['--mageos'] : []), ...(theme === 'hyva' ? ['--hyva'] : []), ...(runner === 'playwright' ? ['--playwright'] : []), ...(containerOnly ? ['--container-only', '--project-name', project, '--php', phpSeries] : []), 'shop.magelens.test'],
+    const result = spawnSync('bash', ['install.sh', ...(demo ? ['--demo'] : []), ...(debug ? ['--debug'] : []), ...(platform === 'magento' ? ['--magento'] : demo ? [] : ['--mageos']), ...(theme === 'hyva' ? ['--hyva'] : []), ...(runner === 'playwright' ? ['--playwright'] : []), ...(containerOnly ? ['--container-only', '--project-name', project, '--php', phpSeries] : []), 'shop.magelens.test'],
         {cwd: directory, env: {...process.env, COMPOSE_PROJECT_NAME: '', REPORT_EXIT: String(expected), PATH: `${commands}:${process.env.PATH}`}, encoding: 'utf8'});
     assert.equal(result.status, expected, result.stderr);
     const coverageCalls = path.join(directory, 'coverage-calls');

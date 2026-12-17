@@ -227,7 +227,7 @@ test('demo workflows verify failed runs without making CI successful', () => {
     assert.match(reports, /matrix:\n\s+runner: \[cypress, playwright\]\n    env:/);
     assert.doesNotMatch(reports, /hyva|matrix\.theme/);
     assert.match(coverageStep, /"\$theme" == luma/);
-    assert.match(coverageStep, /--mageos --demo/);
+    assert.match(coverageStep, /options=\(--demo /, 'The demo exercises the default platform');
     assert.equal(reports.match(/\.\/install\.sh/g).length, 1);
     assert.doesNotMatch(reports, /bin\/run-coverage/);
     assert.match(coverageStep, /exit "\$status"/);
