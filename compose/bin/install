@@ -53,7 +53,7 @@ while (( $# )); do
         --debug) MAGELENS_MODE=debug ;;
         --help|-h)
             printf '%s\n' "$usage"
-            printf 'Migration: --from-markshust PATH copies a running Docker Magento project into an unused workspace. Add --dry-run to preview without copying.\n'
+            printf 'Migration: --from-markshust PATH copies a running Docker Magento project into an unused workspace. The platform is detected; --magento or --mageos only confirms it. Add --dry-run to preview without copying.\n'
             printf 'Default: Mage-OS, Luma and Cypress. --magento selects Magento Open Source, which requires Magento Marketplace keys; --hyva selects Hyva CSP; --playwright selects Playwright. Legacy non-CSP Hyva is no longer supported.\n'
             printf 'Platform: without --magento or --mageos, reinstallation keeps the saved platform and a project copied into src/ selects its own.\n'
             printf 'PHP: new installations default to 8.5. Use --php 8.4 or --php 8.5 to select a version. Reinstallation keeps the saved PHP version unless you specify one.\n'
