@@ -8,7 +8,7 @@
         "php": ">=7.3.0",
         "magento/framework": ">=102.0.0",
         "hyva-themes/magento2-base-layout-reset": "^2.0.1",
-        "hyva-themes/magento2-theme-module": ">=1.5.3",
+        "hyva-themes/magento2-theme-module": ">=1.5.7",
         "hyva-themes/magento2-email-module": "*",
         "hyva-themes/magento2-order-cancellation-webapi": "^1.0.0"
       },
@@ -28,11 +28,11 @@
           "registration.php"
         ]
       },
-      "version": "1.5.3",
+      "version": "1.5.7",
       "dist": {
         "type": "zip",
-        "url": "https://codeload.github.com/hyva-themes/magento2-default-theme-csp/zip/e0c6bd9a008996b9dc8f7c58b447cec921760fdf",
-        "reference": "e0c6bd9a008996b9dc8f7c58b447cec921760fdf"
+        "url": "https://codeload.github.com/hyva-themes/magento2-default-theme-csp/zip/af3fbf05efa1a4af2a78d6cdf1176c24b7223ec7",
+        "reference": "af3fbf05efa1a4af2a78d6cdf1176c24b7223ec7"
       }
     },
     {
@@ -73,11 +73,11 @@
           ]
         }
       },
-      "version": "1.5.3",
+      "version": "1.5.7",
       "dist": {
         "type": "zip",
-        "url": "https://codeload.github.com/hyva-themes/magento2-theme-module/zip/6c922be3cd2e9ff9512447c681f388ca829a9c25",
-        "reference": "6c922be3cd2e9ff9512447c681f388ca829a9c25"
+        "url": "https://codeload.github.com/hyva-themes/magento2-theme-module/zip/b240dfa5fc8f19d547f64e78d6938a570c486634",
+        "reference": "b240dfa5fc8f19d547f64e78d6938a570c486634"
       }
     },
     {
@@ -184,11 +184,11 @@
           ]
         }
       },
-      "version": "1.0.1",
+      "version": "1.0.2",
       "dist": {
         "type": "zip",
-        "url": "https://codeload.github.com/hyva-themes/magento2-order-cancellation-webapi/zip/e3b2e4d74bc2501c926ce5b8f9ac126f523bd07e",
-        "reference": "e3b2e4d74bc2501c926ce5b8f9ac126f523bd07e"
+        "url": "https://codeload.github.com/hyva-themes/magento2-order-cancellation-webapi/zip/f9788b7e7abdaf2c86bcf4491634bc7709d1a31c",
+        "reference": "f9788b7e7abdaf2c86bcf4491634bc7709d1a31c"
       }
     },
     {
