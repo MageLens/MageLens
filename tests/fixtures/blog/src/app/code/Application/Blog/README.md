@@ -12,7 +12,7 @@ Equivalent browser scenarios live in `Test/Cypress/` and `Test/Playwright/`; fix
 
 ## Try the demo
 
-From the installed project root, run `./install.sh`, then `./bin/run-coverage`. Add `--mageos` for Mage-OS instead of Magento Open Source, `--hyva` for Hyvä CSP, and `--playwright` to use Playwright with any theme. The Blog features and five acceptance scenarios are the same in all eight combinations.
+From the installed project root, run `./install.sh`, then `./bin/run-coverage`. Add `--magento` for Magento Open Source instead of Mage-OS, `--hyva` for Hyvä CSP, and `--playwright` to use Playwright with any theme. The Blog features and five acceptance scenarios are the same in all eight combinations.
 
 - Storefront: **https://magelens.test/blog/**.
 - Magento Admin: **https://magelens.test/admin/**; local demo credentials are `application` / `ApplicationOnly123456!`.
