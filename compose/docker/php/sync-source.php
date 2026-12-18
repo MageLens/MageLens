@@ -36,7 +36,7 @@ function sourcePlatform(string $root): string
 function checkSourcePlatform(string $root, string $expected): void
 {
     if (!in_array($expected, ['magento', 'mageos'], true) || sourcePlatform($root) !== $expected) {
-        throw new RuntimeException('The project in src/ uses a different platform. Use --mageos for Mage-OS or omit it for Magento. Changing platforms requires a separate installation.');
+        throw new RuntimeException('The project in src/ uses a different platform. Use --mageos for Mage-OS or --magento for Magento Open Source. Changing platforms requires a separate installation.');
     }
 }
 

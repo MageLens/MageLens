@@ -185,6 +185,40 @@ test('service, runner and coverage entry points reuse the saved project and reje
     assert.equal(f.run('bin/application-compose', ['--project-name', 'client-shop', 'ps'], {COMPOSE_PROJECT_NAME: 'other-shop'}).status, 0);
 });
 
+for (const [description, {args = [], profile, project}, expected] of [
+    ['a new installation defaults to Mage-OS', {}, 'mageos'],
+    ['--magento selects Magento Open Source', {args: ['--magento']}, 'magento'],
+    ['--mageos still selects Mage-OS', {args: ['--mageos']}, 'mageos'],
+    ['a saved Magento installation keeps its platform', {profile: 'luma cypress magento 8.5 fast'}, 'magento'],
+    ['a saved Mage-OS installation keeps its platform', {profile: 'luma cypress mageos 8.5 fast'}, 'mageos'],
+    ['a profile without a platform belongs to Magento', {profile: 'luma cypress'}, 'magento'],
+    ['a copied Magento project', {project: {name: 'magento/project-community-edition'}}, 'magento'],
+    ['a copied Magento project without a package name', {project: {require: {'magento/product-community-edition': '2.4.9'}}}, 'magento'],
+    ['a copied Mage-OS project', {project: {name: 'mage-os/project-community-edition'}}, 'mageos'],
+    ['a renamed Mage-OS project', {project: {name: 'acme/shop', require: {'mage-os/product-community-edition': '4.0.0'}}}, 'mageos']
+]) {
+    test(`platform selection: ${description}`, t => {
+        const f = workspace(t);
+        if (profile) f.write('.runtime/install-profile', profile + '\n');
+        if (profile || project) fs.mkdirSync(path.join(f.root, 'src'));
+        if (profile) f.write('src/.application-source-ready', '');
+        if (project) f.write('src/composer.json', JSON.stringify(project, null, 4));
+        const result = f.install(args);
+        assert.equal(result.status, 29, result.stderr);
+        assert.equal(f.read('.runtime/install-profile').split(' ')[2], expected);
+    });
+}
+
+test('--magento and --mageos cannot be combined', t => {
+    for (const args of [['--magento', '--mageos'], ['--mageos', '--magento']]) {
+        const f = workspace(t);
+        const result = f.install(args);
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, /Choose either --magento or --mageos/);
+        assert.equal(fs.existsSync(path.join(f.root, '.runtime/install-profile')), false);
+    }
+});
+
 test('installer help documents project-name input and precedence without Docker', t => {
     const f = workspace(t);
     fs.writeFileSync(path.join(f.root, 'commands/docker'), '#!/bin/sh\nexit 98\n');
@@ -192,6 +226,8 @@ test('installer help documents project-name input and precedence without Docker'
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /--project-name NAME/);
     assert.match(result.stdout, /environment > saved .env > magelens/);
+    assert.match(result.stdout, /Default: Mage-OS, Luma and Cypress/);
+    assert.match(result.stdout, /--magento selects Magento Open Source, which requires Magento Marketplace keys/);
     assert.equal(fs.existsSync(path.join(f.root, '.env')), false);
 });
 
