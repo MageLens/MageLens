@@ -56,7 +56,7 @@ To **install the demo from this checkout**, run the following command from `comp
 ./install.sh --demo
 ```
 
-The installer adds the pinned Magefan Blog and SampleTests, runs your selected browser suite and generates `coverage/index.html`. Each test prepares its own data. Use a disposable local shop. For Mage-OS with Playwright, use `./install.sh --mageos --playwright --demo`.
+The installer adds the pinned Magefan Blog and SampleTests, runs your selected browser suite and generates `coverage/index.html`. Each test prepares its own data. Use a disposable local shop. It uses Mage-OS and needs no Magento Marketplace keys. For Playwright, use `./install.sh --playwright --demo`. For Magento Open Source, add `--magento`.
 
 For a [release](https://github.com/MageLens/MageLens/releases) that includes SampleTests v2, use the bootstrap one-liner in an empty directory with `--demo` after the `--` separator. Bootstrap downloads the latest stable release by default. Older releases lack automatic demo coverage.
 
@@ -72,28 +72,28 @@ New installations use PHP 8.5 by default. Add `--php 8.4` to select PHP 8.4. Rei
 
 Installation pulls compatible, digest-pinned Cypress or Playwright and PHP/PCOV images from GHCR when the checkout matches a published release. PHP applies a small local UID/GID layer. Use `./install.sh --build-from-source` (with your platform, theme, runner and mode flags) to build everything locally. Unpublished or modified image inputs and unsupported architectures fall back to source builds; registry or provenance failures stop installation. Linux amd64 and arm64 images are published, including native images for Apple Silicon. GHCR retains prebuilt images for at least three years (1,096 days) after a MageLens release is published. The Latest stable release, the five most recent stable releases, pinned releases, and published prereleases keep their images beyond that window. Checkouts without published images or with modified inputs build from source. Application packages, credentials and databases remain local. Custom npm dependencies are installed when the project lock differs from the bundled dependencies.
 
-By default, MageLens installs Magento Open Source with Luma and Cypress. Add `--mageos` to install Mage-OS instead. On Linux and Apple Silicon macOS, both platforms are tested with every storefront and browser runner combination:
+By default, MageLens installs Mage-OS with Luma and Cypress. Add `--magento` to install Magento Open Source instead; the installer asks for your Magento Marketplace keys unless they are already saved. On Linux and Apple Silicon macOS, both platforms are tested with every storefront and browser runner combination:
 
-| Magento Open Source | Mage-OS | Storefront | Browser runner |
+| Mage-OS | Magento Open Source | Storefront | Browser runner |
 | --- | --- | --- | --- |
-| `./install.sh` | `./install.sh --mageos` | Luma | Cypress |
-| `./install.sh --hyva` | `./install.sh --mageos --hyva` | Hyvä CSP | Cypress |
-| `./install.sh --playwright` | `./install.sh --mageos --playwright` | Luma | Playwright |
-| `./install.sh --hyva --playwright` | `./install.sh --mageos --hyva --playwright` | Hyvä CSP | Playwright |
+| `./install.sh` | `./install.sh --magento` | Luma | Cypress |
+| `./install.sh --hyva` | `./install.sh --magento --hyva` | Hyvä CSP | Cypress |
+| `./install.sh --playwright` | `./install.sh --magento --playwright` | Luma | Playwright |
+| `./install.sh --hyva --playwright` | `./install.sh --magento --hyva --playwright` | Hyvä CSP | Playwright |
 
 In this checkout, `./install.sh` defaults to **Fast mode**. Magento compiles code and deploys static files in production mode. Cypress hides its Runner UI during warm-up and tests. Run `./bin/deploy-production` after code changes.
 
 For development, add `--debug` to any installation command above. **Debug mode** keeps Magento in developer mode and shows the Cypress Runner UI. Repeat `--debug` when reinstalling to keep Debug mode. Omitting it or running `./bin/deploy-production` switches the installation to Fast mode.
 
-On Windows, run the commands from Ubuntu 24.04 under WSL2 and keep the project in the Linux filesystem. Append `--mageos --container-only` to the bootstrap command above to select the Mage-OS, Luma, and Cypress profile tested in Windows CI.
+On Windows, run the commands from Ubuntu 24.04 under WSL2 and keep the project in the Linux filesystem. Append `--container-only` to the bootstrap command above to select the Mage-OS, Luma, and Cypress profile tested in Windows CI.
 
 On macOS with Apple Silicon (Intel Macs are not supported), run the commands with Docker (Docker Desktop or Colima with vz virtualization, e.g. `colima start --vm-type vz --cpu 4 --memory 8`). Compatible installations use the published native `linux/arm64` images, subject to the image selection and source-build conditions above. Keep the project within your user home directory so the Docker engine can mount workspace files.
 
-Each installation includes its selected runner and browser, with the same live viewer for Cypress and Playwright. Both run entirely in Docker. The installer saves the platform, theme, runner and mode. `./bin/run-coverage` uses those selections and stops if Magento’s mode differs. Repeat the same flags when reinstalling. The defaults are Magento Open Source, Luma, Cypress and Fast mode.
+Each installation includes its selected runner and browser, with the same live viewer for Cypress and Playwright. Both run entirely in Docker. The installer saves the platform, theme, runner and mode. `./bin/run-coverage` uses those selections and stops if Magento’s mode differs. Repeat the theme, runner and mode flags when reinstalling; without a platform flag, the installer keeps the saved platform. The defaults for new installations are Mage-OS, Luma, Cypress and Fast mode.
 
 Automated browser scenarios disable page-change animations for consistent navigation on both platforms.
 
-Mage-OS is downloaded from its public Composer repository without Magento Marketplace keys. Use a separate directory and Docker project for each platform; `--mageos` does not convert an existing Magento installation.
+Mage-OS is downloaded from its public Composer repository without Magento Marketplace keys. Use a separate directory and Docker project for each platform; `--mageos` and `--magento` do not convert an existing installation.
 
 Hyvä replaces the active storefront theme. Magento's bundled Luma/Blank packages remain part of Magento; the installer does not remove core files. Hyvä is downloaded only for `--hyva`.
 
@@ -242,7 +242,7 @@ Following Mark Shust's development setup, MageLens installs [DisableTwoFactorAut
 
 ## Dependency versions
 
-Edit **[dependencies.yaml](compose/dependencies.yaml)**, then rerun the installer with your platform, theme, runner and mode flags. For Magento Open Source with Luma/Cypress:
+Edit **[dependencies.yaml](compose/dependencies.yaml)**, then rerun the installer with your platform, theme, runner and mode flags. For Luma/Cypress in Fast mode:
 
 ```bash
 ./install.sh
@@ -281,7 +281,7 @@ After changing versions, run `./bin/run-coverage` to check your tests and regene
 
 Select Playwright during installation with `./install.sh --playwright`, then use `./bin/run-coverage`. Import `test` and `expect` from `playwright/support.cjs` in project specs under `playwright/e2e/` or module `Test/Playwright/` directories. Cypress remains the default. Both runners produce the same four coverage reports and verify the original sources.
 
-For installations created by MageLens, changing `MAGENTO_VERSION` updates Magento Open Source; changing `MAGEOS_VERSION` updates Mage-OS when installed with `--mageos`. Updates preserve client modules, configuration, media, and the database. Installation stops if an update conflicts with local edits. Back up the database before upgrading; application setup can change its schema. Downgrades and switching platforms require a separate checkout and database.
+For installations created by MageLens, changing `MAGENTO_VERSION` updates Magento Open Source; changing `MAGEOS_VERSION` updates Mage-OS. Updates preserve client modules, configuration, media, and the database. Installation stops if an update conflicts with local edits. Back up the database before upgrading; application setup can change its schema. Downgrades and switching platforms require a separate checkout and database.
 
 For a copied project, manage Magento dependencies through its own `composer.json` and `composer.lock`. Review the [Cypress compatibility patches](compose/patches/cypress/README.md) when changing Magento versions.
 
@@ -314,7 +314,7 @@ After installation, Magento's full source is available in **`src/`** and bind-mo
 Copy them into their normal Magento locations, for example `src/app/code/YourVendor/YourModule` or `src/app/design/frontend/YourVendor/your-theme`, then run:
 
 ```bash
-./install.sh # repeat your --mageos, --hyva, --playwright and --debug selections
+./install.sh # repeat your --hyva, --playwright and --debug selections
 ./bin/run-coverage
 ```
 
@@ -324,7 +324,7 @@ Fresh installations select Luma by default and Hyvä CSP with `--hyva`. Installa
 
 ### Copy a complete Magento project
 
-Before the first installation, place your complete Magento or Mage-OS project in `src/`, including `composer.json`, `composer.lock`, `bin/magento`, and `app/bootstrap.php`. Add `--mageos` when installing a copied Mage-OS project. MageLens installs dependencies from your `composer.lock` and adds the development 2FA module if it is missing. Provide credentials for any private Composer repositories your project uses.
+Before the first installation, place your complete Magento or Mage-OS project in `src/`, including `composer.json`, `composer.lock`, `bin/magento`, and `app/bootstrap.php`. The installer detects the platform from `composer.json`. MageLens installs dependencies from your `composer.lock` and adds the development 2FA module if it is missing. Provide credentials for any private Composer repositories your project uses.
 
 For a fresh local database, omit the copied `app/etc/env.php`. To use existing data, import your database into the local `db` service and configure `env.php` for the local services before running `./install.sh`. The database host must be `db`.
 
@@ -335,8 +335,8 @@ Rerun `./install.sh` with the same platform, theme, runner and mode flags after 
 Run these from the repository root. The test, viewer, and service commands work the same way with Cypress and Playwright:
 
 ```bash
-./install.sh                              # install Luma/Cypress in Fast mode
-./install.sh --debug                      # install Luma/Cypress in Debug mode
+./install.sh                              # install Mage-OS, Luma/Cypress in Fast mode
+./install.sh --debug                      # install Mage-OS, Luma/Cypress in Debug mode
 ./bin/deploy-production                   # switch to Fast mode or redeploy changes
 ./install.sh shop.test                    # configure a different local domain with your usual flags
 ./bin/run-coverage                        # full suite, fresh reports, and badges
@@ -393,7 +393,7 @@ The application, dependencies, selected test runner and report tools run in Dock
 
 ### Does Hyvä work with Mage-OS?
 
-Yes. Use `./install.sh --mageos --hyva` for Hyvä CSP. Add `--playwright` to use Playwright instead of Cypress. Hyvä Checkout remains a separate product.
+Yes. Use `./install.sh --hyva` for Hyvä CSP. Add `--playwright` to use Playwright instead of Cypress. Hyvä Checkout remains a separate product.
 
 ### Can I use my own Magento modules and themes?
 
