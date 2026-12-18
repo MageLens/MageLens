@@ -13,7 +13,7 @@ const {spawnSync} = require('node:child_process');
 function workspace(t, content = '') {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-project-'));
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
-    for (const file of ['install.sh', 'dependencies.yaml', 'bin/environment', 'bin/install', 'bin/common', 'bin/dependencies',
+    for (const file of ['install.sh', 'dependencies.yaml', 'docker/php/sync-source.php', 'bin/environment', 'bin/install', 'bin/common', 'bin/dependencies',
         'bin/compose-project', 'bin/application-domain', 'bin/application-compose', 'bin/expose-tools', 'bin/runner', 'bin/run-coverage', 'bin/coverage-cleanup']) {
         fs.mkdirSync(path.dirname(path.join(root, file)), {recursive: true});
         fs.copyFileSync(projectFile(file), path.join(root, file));
@@ -32,6 +32,12 @@ if (args[0] === 'ps') {
     process.exit(Number(process.env.TEST_INSPECT_EXIT || 0));
 }
 if (args.includes('version')) {console.log('2.24.4'); process.exit(0);}
+if (args.includes('/sync-source.php')) {
+    // Run the real detector with the two container paths mapped to this fixture.
+    const result = require('node:child_process').spawnSync('php', ['docker/php/sync-source.php', args.at(-2), 'src'], {stdio: 'inherit'});
+    if (result.error) throw result.error;
+    process.exit(result.status);
+}
 fs.appendFileSync('calls.jsonl', JSON.stringify({args, project: process.env.COMPOSE_PROJECT_NAME}) + '\\n');
 process.exit(Number(process.env.TEST_DOCKER_EXIT || 0));
 `, {mode: 0o755});
@@ -195,19 +201,53 @@ for (const [description, {args = [], profile, project}, expected] of [
     ['a copied Magento project', {project: {name: 'magento/project-community-edition'}}, 'magento'],
     ['a copied Magento project without a package name', {project: {require: {'magento/product-community-edition': '2.4.9'}}}, 'magento'],
     ['a copied Mage-OS project', {project: {name: 'mage-os/project-community-edition'}}, 'mageos'],
-    ['a renamed Mage-OS project', {project: {name: 'acme/shop', require: {'mage-os/product-community-edition': '4.0.0'}}}, 'mageos']
+    ['a renamed Mage-OS project', {project: {name: 'acme/shop', require: {'mage-os/product-community-edition': '4.0.0'}}}, 'mageos'],
+    ['an escaped Mage-OS requirement', {project: '{"require":{"mage-os\\/product-community-edition":"4.0.0"}}'}, 'mageos'],
+    ['a Magento project with a nested Mage-OS package', {project: {
+        require: {'magento/product-community-edition': '2.4.9'},
+        repositories: [{type: 'package', package: {name: 'mage-os/module-example'}}]
+    }}, 'magento']
 ]) {
     test(`platform selection: ${description}`, t => {
         const f = workspace(t);
         if (profile) f.write('.runtime/install-profile', profile + '\n');
         if (profile || project) fs.mkdirSync(path.join(f.root, 'src'));
         if (profile) f.write('src/.application-source-ready', '');
-        if (project) f.write('src/composer.json', JSON.stringify(project, null, 4));
+        if (project) f.write('src/composer.json', typeof project === 'string' ? project : JSON.stringify(project, null, 4));
         const result = f.install(args);
         assert.equal(result.status, 29, result.stderr);
         assert.equal(f.read('.runtime/install-profile').split(' ')[2], expected);
     });
 }
+
+for (const [platform, other, vendor] of [['magento', 'mageos', 'magento'], ['mageos', 'magento', 'mage-os']]) {
+    test('a copied ' + platform + ' project rejects the wrong flag before saving and recovers on retry', t => {
+        const f = workspace(t);
+        fs.mkdirSync(path.join(f.root, 'src'));
+        f.write('src/composer.json', JSON.stringify({name: vendor + '/project-community-edition'}));
+        const result = f.install(['--' + other]);
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, /different platform/);
+        assert.equal(fs.existsSync(path.join(f.root, '.runtime/install-profile')), false);
+        assert.equal(f.install().status, 29);
+        assert.equal(f.read('.runtime/install-profile').split(' ')[2], platform);
+
+        // Earlier installers persisted the rejected choice before checking the source.
+        f.write('.runtime/install-profile', 'luma cypress ' + other + ' 8.4 fast\n');
+        assert.equal(f.install().status, 29);
+        assert.equal(f.read('.runtime/install-profile'), 'luma cypress ' + platform + ' 8.4 fast\n');
+    });
+}
+
+test('invalid Composer JSON cannot create a platform profile', t => {
+    const f = workspace(t);
+    fs.mkdirSync(path.join(f.root, 'src'));
+    f.write('src/composer.json', '{');
+    const result = f.install();
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /composer\.json/);
+    assert.equal(fs.existsSync(path.join(f.root, '.runtime/install-profile')), false);
+});
 
 test('--magento and --mageos cannot be combined', t => {
     for (const args of [['--magento', '--mageos'], ['--mageos', '--magento']]) {

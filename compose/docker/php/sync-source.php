@@ -190,10 +190,12 @@ if (realpath($_SERVER['SCRIPT_FILENAME']) === __FILE__) {
             atomicSourceWrite("$argv[2]/.magelens-source.json", json_encode(sourceInventory($argv[2]), JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR) . "\n");
         } elseif (($argv[1] ?? '') === 'sync' && count($argv) === 4) {
             syncSource($argv[2], $argv[3]);
+        } elseif (($argv[1] ?? '') === 'platform' && count($argv) === 3) {
+            echo sourcePlatform($argv[2]), "\n";
         } elseif (($argv[1] ?? '') === 'check-platform' && count($argv) === 4) {
             checkSourcePlatform($argv[2], $argv[3]);
         } else {
-            throw new RuntimeException('Usage: sync-source.php inventory SOURCE | sync SOURCE TARGET | check-platform SOURCE PLATFORM');
+            throw new RuntimeException('Usage: sync-source.php inventory SOURCE | sync SOURCE TARGET | platform SOURCE | check-platform SOURCE PLATFORM');
         }
     } catch (Throwable $error) {
         fwrite(STDERR, $error->getMessage() . "\n");

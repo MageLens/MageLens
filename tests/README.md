@@ -6,7 +6,7 @@ License: see LICENSE in the repository root.
 
 # Test your installation
 
-Run the fast integration checks with `npm run test:integration`.
+Run the fast integration checks with `npm run test:integration`. Put the PHP CLI on your `PATH` so the copied-project tests can run the installer's platform detector.
 
 The full E2E matrix and release qualification use **GitHub Actions**. Focused local browser reproductions, development and debugging are allowed with isolated resources and bounded RAM/disk use. Do not run the full CI suite or E2E matrix locally unless explicitly requested. Local results do not replace final CI qualification. Local syntax, PHP unit and Node integration checks remain available. After `npm ci --ignore-scripts`, `npm run test:integration` limits concurrency to two workers to bound RAM use.
 
