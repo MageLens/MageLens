@@ -29,6 +29,8 @@ final class CronRuntime
     private array $reads = [];
     private array $generation = [];
     private array $saving = [];
+    private array $evaluations = [];
+    private array $displacedPaths = [];
     private array $execution = [];
     private array $direct = [];
     private array $callbacks = [];
@@ -59,7 +61,8 @@ final class CronRuntime
             [Observer::class, 'getConfigSchedule', null, $this->resolvedSchedule(...)],
             [Observer::class, 'saveSchedule', $this->beginSaving(...), $this->endSaving(...)],
             [Observer::class, 'createSchedule', null, $this->createdSchedule(...)],
-            [Schedule::class, 'trySchedule', null, $this->evaluatedSchedule(...)],
+            [Schedule::class, 'trySchedule', $this->beginEvaluation(...), $this->evaluatedSchedule(...)],
+            [DataObject::class, '__call', null, $this->scheduleInput(...)],
             [Observer::class, '_runJob', $this->beginExecution(...), $this->endExecution(...)],
         ];
         if (PHP_SAPI === 'cli') {
@@ -161,8 +164,19 @@ final class CronRuntime
 
     private function jobList($subject, array $args, $result, ?\Throwable $error, string $class): void
     {
-        if (!$error && is_array($result) && $class === Config::class && self::native($subject, Config::class)) {
-            $this->latest[$subject] = $result;
+        if ($error || !is_array($result) || $class !== Config::class || !self::native($subject, Config::class)) return;
+        $this->latest[$subject] = $result;
+
+        // The generation interval can prevent _generateJobs from running at all.
+        // Only a confirmed replacement is conclusive at job-list time.
+        $provenance = $this->provenance($subject);
+        foreach ($this->targets['jobs'] as $group => $jobs) foreach ($jobs as $code => $targets) {
+            $target = $targets['schedule'] ?? null;
+            $job = $result[$group][$code] ?? null;
+            if (($target['kind'] ?? null) !== 'config_path' || !is_array($job)) continue;
+            $limitation = $provenance->schedule((string) $group, (string) $code, $job, $target);
+            if (($limitation[0] ?? null) !== 'displaced') continue;
+            $this->recordSchedule(new CronSchedule((string) $code, $job, $target, $limitation), null);
         }
     }
 
@@ -197,9 +211,9 @@ final class CronRuntime
         if ($error || $class !== Observer::class || ($frame['owner'] ?? null) !== $subject) return;
         $code = self::identifier($args[0]['name'] ?? null);
         $schedule = $frame['schedules'][$code] ?? null;
-        if (!$schedule || !$this->atObserverCallSite($subject, 'getConfigSchedule', 'getCronExpression',
+        if (!$schedule || !$this->atCallSite($subject, Observer::class, 'getConfigSchedule', 'getCronExpression',
             '$cronExpression = $this->getConfigSchedule($jobConfig) ?: null;')) return;
-        if (!$this->atObserverCallSite($subject, 'getCronExpression', '_generateJobs',
+        if (!$this->atCallSite($subject, Observer::class, 'getCronExpression', '_generateJobs',
             '$cronExpression = $this->getCronExpression($jobConfig);')) return;
         $schedule->lookup($args[0], $result);
     }
@@ -210,7 +224,7 @@ final class CronRuntime
         // A nested save must shadow the outer frame even when it is unrelated.
         $this->saving[] = ['owner' => $subject];
         $generation = end($this->generation);
-        if (($generation['owner'] ?? null) !== $subject || !$this->atObserverCallSite($subject, 'saveSchedule',
+        if (($generation['owner'] ?? null) !== $subject || !$this->atCallSite($subject, Observer::class, 'saveSchedule',
             '_generateJobs', '$this->saveSchedule($jobCode, $cronExpression, $timeInterval, $exists);')) return;
         $code = self::identifier($args[0] ?? null);
         $this->saving[array_key_last($this->saving)] += [
@@ -228,26 +242,52 @@ final class CronRuntime
         $index = array_key_last($this->saving);
         $frame = end($this->saving);
         if (!isset($frame['schedule']) || $class !== Observer::class || $frame['owner'] !== $subject || $error) return;
-        if (!$this->atObserverCallSite($subject, 'createSchedule', 'saveSchedule',
+        if (!$this->atCallSite($subject, Observer::class, 'createSchedule', 'saveSchedule',
             '$schedule = $this->createSchedule($jobCode, $cronExpression, $time);')) return;
         if (!self::native($result, Schedule::class) || self::identifier($args[0]) !== $frame['schedule']->code) return;
         $this->saving[$index]['created'] = $args[1];
         $this->saving[$index]['instance'] = $result;
     }
 
-    private function evaluatedSchedule($subject, array $args, $result, ?\Throwable $error, string $class): void
+    private function beginEvaluation($subject, array $args, string $class): void
     {
+        if ($class !== Schedule::class) return;
+        // A nested trySchedule may use the very same schedule instance.
+        $this->evaluations[] = null;
         $frame = end($this->saving);
-        if ($error || !is_bool($result) || $class !== Schedule::class || ($frame['instance'] ?? null) !== $subject) return;
+        if (($frame['instance'] ?? null) !== $subject) return;
         if (!NativeCall::matches($subject, $class, 'trySchedule', $frame['owner'], Observer::class, 'saveSchedule',
             '$valid = $schedule->trySchedule();')) return;
         unset($this->saving[array_key_last($this->saving)]['instance']);
-        $data = $this->scheduleData($subject);
-        if (empty($data['scheduled_at']) || empty($data['cron_expr_arr'])) return;
+        $this->evaluations[array_key_last($this->evaluations)] = $frame;
+    }
+
+    private function scheduleInput($subject, array $args, $result, ?\Throwable $error): void
+    {
+        $index = array_key_last($this->evaluations);
+        if ($index === null || $error || ($this->evaluations[$index]['instance'] ?? null) !== $subject) return;
+        // __call returns the getter value after getData plugins have run.
+        $getter = $args[0] ?? '';
+        $statement = [
+            'getScheduledAt' => '$time = $this->getScheduledAt();',
+            'getCronExprArr' => '$e = $this->getCronExprArr();',
+        ][$getter] ?? null;
+        if ($statement && $this->atCallSite($subject, Schedule::class, '__call', 'trySchedule', $statement)) {
+            $this->evaluations[$index][$getter] = $result;
+        }
+    }
+
+    private function evaluatedSchedule($subject, array $args, $result, ?\Throwable $error, string $class): void
+    {
+        if ($class !== Schedule::class) return;
+        $frame = array_pop($this->evaluations);
+        if ($error || !is_bool($result) || !$frame) return;
+        // Magento returns false before matching when either input is empty.
+        if (empty($frame['getScheduledAt']) || empty($frame['getCronExprArr'])) return;
         $schedule = $frame['schedule'];
-        if (self::identifier($data['job_code'] ?? null) !== $schedule->code) return;
+        if (self::identifier($this->scheduleData($subject)['job_code'] ?? null) !== $schedule->code) return;
         $this->recordSchedule($schedule, [
-            'saved' => $frame['saved'], 'created' => $frame['created'], 'parts' => $data['cron_expr_arr'],
+            'saved' => $frame['saved'], 'created' => $frame['created'], 'parts' => $frame['getCronExprArr'],
         ]);
     }
 
@@ -255,7 +295,12 @@ final class CronRuntime
     {
         $outcome = $schedule->outcome($evaluation);
         if (!$outcome) return false;
-        Recorder::familyEvidence($schedule->target['id'], 'cron-schedule-evaluated', 'crontab', ...$outcome);
+        $id = $schedule->target['id'];
+        if ($evaluation === null && $outcome[0] === 'displaced') {
+            if (isset($this->displacedPaths[$id])) return true;
+            $this->displacedPaths[$id] = true;
+        }
+        Recorder::familyEvidence($id, 'cron-schedule-evaluated', 'crontab', ...$outcome);
         return true;
     }
 
@@ -358,15 +403,15 @@ final class CronRuntime
         Recorder::familyEvidence($id, 'cron-handler-completed', 'crontab', ...($outcome ?? [$error ? 'failed' : 'completed']));
     }
 
-    private function atObserverCallSite(object $owner, string $callee, string $method, string $statement): bool
+    private function atCallSite(object $owner, string $class, string $callee, string $method, string $statement): bool
     {
-        $site = NativeCall::site(Observer::class, $method, $statement);
+        $site = NativeCall::site($class, $method, $statement);
         if ($site === null) return false;
         $trace = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS | DEBUG_BACKTRACE_PROVIDE_OBJECT, 30);
         foreach ($trace as $index => $frame) {
             if (($frame['object'] ?? null) !== $owner || $frame['function'] !== $callee) continue;
             $caller = $trace[$index + 1] ?? [];
-            return ($caller['object'] ?? null) === $owner && ($caller['class'] ?? null) === Observer::class
+            return ($caller['object'] ?? null) === $owner && ($caller['class'] ?? null) === $class
                 && $caller['function'] === $method && [$frame['file'] ?? null, $frame['line'] ?? null] === $site;
         }
         return false;

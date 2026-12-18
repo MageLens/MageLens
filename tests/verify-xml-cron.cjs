@@ -23,13 +23,13 @@ function item(identity, line) {
     return declaration;
 }
 
-function evidence(declaration, effect, outcome, tool) {
+function evidence(declaration, effect, outcome, ...tools) {
     const matches = declaration.evidence.filter(event => event.type === 'cron-' + effect && event.outcome === outcome);
     assert.ok(matches.length, `Missing ${effect} (${outcome}) on ${declaration.path}`);
     for (const match of matches) {
         assert.equal(match.run, report.run);
         assert.equal(match.area, 'crontab');
-        assert.ok(report.requests.some(record => record.id === match.request && record.tool === tool));
+        assert.ok(report.requests.some(record => record.id === match.request && tools.includes(record.tool)));
     }
     return new Set(matches.map(event => event.request));
 }
@@ -71,6 +71,10 @@ assert.ok([...warmCommand].every(command => !seededCommand.has(command)));
 assert.equal(failed.effectStates['cron-handler-completed'], 'uncovered');
 const generationCommand = evidence(evaluated, 'schedule-evaluated', 'observed', 'magento');
 assert.ok([...generationCommand].every(command => !seededCommand.has(command)));
+const generatedHandler = evidence(generated, 'handler-entered', 'entered', 'magento');
+assert.deepEqual(evidence(generated, 'handler-completed', 'completed', 'magento'), generatedHandler);
+const skippedGeneration = [...generatedHandler].filter(command => !generationCommand.has(command));
+assert.equal(skippedGeneration.length, 1, 'Dispatch must run once before the generation interval expires');
 const paths = [
     // The configured job has only its literal fallback overridden.
     ['configured', 25, 'covered'],
@@ -95,9 +99,18 @@ for (const [job, line, state] of paths) {
         assert.deepEqual(effectsWithHits(path), []);
         continue;
     }
-    const outcome = state === 'covered' ? 'observed' : 'displaced';
-    assert.deepEqual(evidence(path, 'schedule-evaluated', outcome, 'magento'), generationCommand);
-    assert.deepEqual(effectsWithHits(path), [['cron-schedule-evaluated', outcome, state === 'covered' ? 2 : 1]]);
+    if (state === 'covered') {
+        assert.deepEqual(evidence(path, 'schedule-evaluated', 'observed', 'magento'), generationCommand);
+        assert.deepEqual(effectsWithHits(path), [['cron-schedule-evaluated', 'observed', 2]]);
+        continue;
+    }
+    // Reading the effective job list proves displacement even on the dispatch
+    // pass where the generation interval has not elapsed.
+    const displaced = evidence(path, 'schedule-evaluated', 'displaced', 'magento', 'magerun');
+    for (const command of [...generationCommand, ...skippedGeneration, ...seededCommand, ...warmCommand]) {
+        assert.ok(displaced.has(command), job);
+    }
+    assert.deepEqual(effectsWithHits(path), [...displaced].map(() => ['cron-schedule-evaluated', 'displaced', 1]));
 }
 const sameExpression = item('magelens_interceptor_probe/magelens_cron_proceeded#config_path', 70);
 assert.deepEqual(file.lines[70], {state: 'uncovered', hits: 0});
@@ -105,9 +118,6 @@ for (const line of [24, 34]) assert.deepEqual(file.lines[line], {state: 'unmeasu
 assert.equal(file.total, 33, 'Exclude the two ambiguous literals and three displaced paths');
 const coveredHandlers = file.declarations.filter(entry => entry.binding.kind === 'handler' && entry.hits);
 assert.equal(file.covered, coveredHandlers.length + 6, 'Four literal schedules and two configuration paths');
-const generatedHandler = evidence(generated, 'handler-entered', 'entered', 'magento');
-assert.deepEqual(evidence(generated, 'handler-completed', 'completed', 'magento'), generatedHandler);
-assert.ok([...generatedHandler].some(command => !generationCommand.has(command)));
 const directCommand = evidence(direct, 'handler-entered', 'entered', 'magerun');
 assert.deepEqual(evidence(direct, 'handler-completed', 'completed', 'magerun'), directCommand);
 assert.ok([...directCommand].every(command => !generationCommand.has(command)));

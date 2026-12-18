@@ -84,3 +84,4 @@ if (!$configured['supported'] || !$configured['effective'] || $configured['start
 }
 echo "Verified literal XML content, DTD rejection, and native cron inventories with and without the schema hint.\n";
 require __DIR__ . '/xml-cron-schedule-proof.php';
+require __DIR__ . '/xml-cron-runtime-proof.php';

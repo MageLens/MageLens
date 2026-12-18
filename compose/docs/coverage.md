@@ -329,7 +329,7 @@ Custom routers, no-route fallbacks, SOAP, asynchronous and bulk REST, GraphQL an
 
 **Cron** reports schedule evaluation, handler entry and handler completion separately. In `crontab.xml`, a literal `<schedule>` or a `<config_path>` earns coverage when Magento evaluates that job’s expression with `Schedule::trySchedule()`, even when the time does not match.
 
-For `<config_path>`, Magento must resolve the job’s store configuration path and evaluate the returned expression. A configuration read alone, a seeded due row or a direct MageRun call leaves the path uncovered. Missing or empty values and literal fallback also leave it uncovered. Changing only the fallback leaves the path eligible. Ambiguous or replaced paths are unmeasured, even if the replacement returns the same expression or Magento skips generation because it has no value.
+For `<config_path>`, Magento must resolve the job’s store configuration path and evaluate the returned expression. A configuration read alone, a seeded due row or a direct MageRun call leaves the path uncovered. Missing or empty values and literal fallback also leave it uncovered. Changing only the fallback leaves the path eligible. Ambiguous or replaced paths are unmeasured, even when the replacement returns the same expression, has no value, or Magento skips generation because the interval has not elapsed. If a plugin substitutes a different expression during evaluation, that evaluation cannot credit the original path.
 
 ## Coverage database
 
