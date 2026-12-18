@@ -17,6 +17,8 @@ mkdir -p "$ROOT/.runtime"
 generated="$ROOT/.runtime/php-base.Dockerfile"
 # Install the same probe from Blackfire's versioned Debian packages. The
 # release API can return an HTML gateway error instead of a probe archive.
+# Retry interrupted transfers. Check HTTP status separately so a permanent
+# error such as a missing package fails immediately with --retry-all-errors.
 # read, not $(cat ...): bash 3.2 (macOS /bin/bash) misparses the case patterns in a
 # here-document inside a command substitution. read returns 1 at the end of input.
 IFS= read -r -d '' blackfireInstall <<'DOCKERFILE' || true
@@ -27,8 +29,10 @@ RUN set -eu; \
         arm64) sha=@BLACKFIRE_ARM64_SHA256@ ;; \
         *) exit 1 ;; \
     esac; \
-    curl -fsSL --retry 3 --connect-timeout 20 --max-time 180 \
-        "https://packages.blackfire.io/debian/pool/any/main/b/blackfire-php/blackfire-php_@BLACKFIRE_VERSION@_${arch}.deb" -o /tmp/blackfire.deb; \
+    status=$(curl -sSL --retry 3 --retry-all-errors --retry-max-time 180 --connect-timeout 20 --max-time 180 \
+        "https://packages.blackfire.io/debian/pool/any/main/b/blackfire-php/blackfire-php_@BLACKFIRE_VERSION@_${arch}.deb" \
+        -o /tmp/blackfire.deb -w '%{http_code}'); \
+    [ "$status" = 200 ] || { echo "Blackfire download returned HTTP $status" >&2; exit 1; }; \
     echo "$sha  /tmp/blackfire.deb" | sha256sum -c -; \
     dpkg-deb -x /tmp/blackfire.deb /tmp/blackfire; \
     extensions=$(php-config --extension-dir); \
