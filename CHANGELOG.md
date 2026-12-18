@@ -6,7 +6,9 @@ License: see LICENSE in the repository root.
 
 # Release notes
 
-## Unreleased
+## 1.12.0 - Unreleased
+
+- Update Mark Shust Docker Magento to 54.0.0 for the supported Nginx 1.30 security line. The upstream service set also advances MariaDB to 11.8, OpenSearch to 3-1 and RabbitMQ to 4.3-0; back up existing databases before adopting the service upgrade. MageLens keeps its pinned PHP bases and Composer overrides.
 
 - Install in Fast mode by default with Magento in production mode and the Cypress Runner UI hidden. Use `./install.sh --debug` for development. Reinstalling without `--debug` switches existing installations to Fast mode. `./bin/run-coverage` checks the Magento mode against the saved selection and records both in `coverage/run.json`. ([#138](https://github.com/MageLens/MageLens/issues/138))
 - Fast mode now compresses PHP coverage records and reads them one at a time for reports. Debug mode keeps raw records. Set `MAGELENS_RECORDS=raw|compressed` to override the default. Existing installations must rerun `./install.sh` with their saved flags to rebuild the PHP image with the new collector. ([#138](https://github.com/MageLens/MageLens/issues/138))
