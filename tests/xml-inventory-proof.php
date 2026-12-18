@@ -83,3 +83,4 @@ if (!$configured['supported'] || !$configured['effective'] || $configured['start
     throw new RuntimeException('The original config_path must be eligible for schedule evaluation');
 }
 echo "Verified literal XML content, DTD rejection, and native cron inventories with and without the schema hint.\n";
+require __DIR__ . '/xml-cron-schedule-proof.php';

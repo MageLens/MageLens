@@ -28,6 +28,15 @@ License: see LICENSE in the repository root.
         <crontab>
             <magelens_generated_probe>
                 <jobs>
+                    <magelens_configured>
+                        <schedule><cron_expr>0 0 31 2 *</cron_expr></schedule>
+                    </magelens_configured>
+                    <magelens_replaced_missing>
+                        <config_path>magelens_schedules/cron/missing</config_path>
+                    </magelens_replaced_missing>
+                    <magelens_replaced_empty>
+                        <config_path>magelens_schedules/cron/empty</config_path>
+                    </magelens_replaced_empty>
                     <magelens_displaced>
                         <schedule>
                             <config_path>magelens_schedules/cron/same_expression</config_path>

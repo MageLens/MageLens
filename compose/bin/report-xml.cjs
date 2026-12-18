@@ -6,7 +6,7 @@ const {writeXmlJson} = require('./xml-report/json.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const {startFamilyDeclaration, observeFamilyEffect, familyWarnings} = require('./xml-family-report.cjs');
+const {startFamilyDeclaration, observeFamilyEffect, finishFamilyDeclaration} = require('./xml-family-report.cjs');
 const {correlateBrowserEvidence, readXmlBrowserEvidence, browserEffects} = require('./xml-browser-evidence.cjs');
 const {createHash} = require('node:crypto');
 const {layoutEvents, layoutDecisions, layoutLimitations, countsAsLayoutCoverage} = require('./xml-report/layout/index.cjs');
@@ -328,16 +328,7 @@ function merge(manifest, records, sources, browserObservations = []) {
                 if (!item.hits) item.state = 'unmeasured';
                 warnings.push({path: file.path, declaration: item.id, reason: item.reason});
             } else if (!item.supported) warnings.push({path: file.path, declaration: item.id, reason: item.reason});
-            if (item.effects) {
-                const limitations = familyWarnings(item, file.path);
-                warnings.push(...limitations);
-                if (item.family === 'cron' && item.binding?.kind === 'config_path' && !item.hits && limitations.length) {
-                    item.supported = item.effective = false;
-                    item.state = item.effectStates['cron-schedule-evaluated'] = 'unmeasured';
-                    item.outcome = limitations.length === 1 ? limitations[0].outcome : 'ambiguous';
-                    item.reason = limitations.map(warning => warning.reason).sort().join('. ');
-                }
-            }
+            if (item.effects) warnings.push(...finishFamilyDeclaration(item, file.path));
             for (let line = item.startLine; line <= (item.highlightEndLine ?? item.endLine); line++) {
                 const previous = file.lines[line];
                 const hits = (previous?.hits || 0) + item.hits;

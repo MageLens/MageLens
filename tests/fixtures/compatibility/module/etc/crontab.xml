@@ -21,6 +21,7 @@ License: see LICENSE in the repository root.
             <schedule>* * * * *</schedule>
         </job>
         <job name="magelens_configured" instance="MageLens\Compatibility\Cli\Jobs" method="runGenerated">
+            <schedule>0 0 1 1 *</schedule>
             <config_path>magelens_schedules/cron/every_minute</config_path>
         </job>
         <job name="magelens_nonmatching" instance="MageLens\Compatibility\Cli\Jobs" method="runGenerated">
@@ -34,6 +35,15 @@ License: see LICENSE in the repository root.
             <config_path>magelens_schedules/cron/empty</config_path>
         </job>
         <job name="magelens_displaced" instance="MageLens\Compatibility\Cli\Jobs" method="runGenerated">
+            <config_path>magelens_schedules/cron/every_minute</config_path>
+        </job>
+        <job name="magelens_empty" instance="MageLens\Compatibility\Cli\Jobs" method="runGenerated">
+            <config_path>magelens_schedules/cron/empty</config_path>
+        </job>
+        <job name="magelens_replaced_missing" instance="MageLens\Compatibility\Cli\Jobs" method="runGenerated">
+            <config_path>magelens_schedules/cron/every_minute</config_path>
+        </job>
+        <job name="magelens_replaced_empty" instance="MageLens\Compatibility\Cli\Jobs" method="runGenerated">
             <config_path>magelens_schedules/cron/every_minute</config_path>
         </job>
     </group>

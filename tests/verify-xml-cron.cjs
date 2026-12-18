@@ -47,20 +47,14 @@ const untouched = item('magelens_probe/magelens_never_probe', 15);
 const untouchedSchedule = item('magelens_probe/magelens_never_probe#schedule', 16);
 const generated = item('magelens_generated_probe/magelens_generated_probe', 20);
 const evaluated = item('magelens_generated_probe/magelens_generated_probe#schedule', 21);
-const configured = item('magelens_generated_probe/magelens_configured#config_path', 24);
-const nonmatching = item('magelens_generated_probe/magelens_nonmatching#config_path', 27);
-const missing = item('magelens_generated_probe/magelens_missing#config_path', 30);
-const fallback = item('magelens_generated_probe/magelens_fallback#config_path', 34);
-const displaced = item('magelens_generated_probe/magelens_displaced#config_path', 37);
-const sameExpression = item('magelens_interceptor_probe/magelens_cron_proceeded#config_path', 60);
-const direct = item('magelens_magerun_probe/magelens_magerun_probe', 41);
-const directNumeric = item('magelens_magerun_probe/456', 42);
-const preferred = item('123/123', 45);
-const numericSchedule = item('123/123#schedule', 46);
-const virtual = item('123/0123', 48);
-const leadingZeroSchedule = item('123/0123#schedule', 49);
-const scoped = item('123/magelens_scoped_probe', 51);
-const scopedSchedule = item('123/magelens_scoped_probe#schedule', 52);
+const direct = item('magelens_magerun_probe/magelens_magerun_probe', 51);
+const directNumeric = item('magelens_magerun_probe/456', 52);
+const preferred = item('123/123', 55);
+const numericSchedule = item('123/123#schedule', 56);
+const virtual = item('123/0123', 58);
+const leadingZeroSchedule = item('123/0123#schedule', 59);
+const scoped = item('123/magelens_scoped_probe', 61);
+const scopedSchedule = item('123/magelens_scoped_probe#schedule', 62);
 
 const seededCommand = evidence(seeded, 'handler-entered', 'entered', 'magento');
 assert.deepEqual(evidence(seeded, 'handler-completed', 'completed', 'magento'), seededCommand);
@@ -77,18 +71,40 @@ assert.ok([...warmCommand].every(command => !seededCommand.has(command)));
 assert.equal(failed.effectStates['cron-handler-completed'], 'uncovered');
 const generationCommand = evidence(evaluated, 'schedule-evaluated', 'observed', 'magento');
 assert.ok([...generationCommand].every(command => !seededCommand.has(command)));
-for (const path of [configured, nonmatching]) {
-    assert.deepEqual(evidence(path, 'schedule-evaluated', 'observed', 'magento'), generationCommand);
-    assert.deepEqual(effectsWithHits(path), [['cron-schedule-evaluated', 'observed', 2]]);
-    assert.equal(path.state, 'covered');
-    assert.deepEqual(file.lines[path.startLine], {state: 'covered', hits: 2});
+const paths = [
+    // The configured job has only its literal fallback overridden.
+    ['configured', 25, 'covered'],
+    ['nonmatching', 28, 'covered'],
+    ['missing', 31, 'uncovered'],
+    ['fallback', 35, 'uncovered'],
+    ['displaced', 38, 'unmeasured'],
+    ['empty', 41, 'uncovered'],
+    ['replaced_missing', 44, 'unmeasured'],
+    ['replaced_empty', 47, 'unmeasured'],
+];
+for (const [job, line, state] of paths) {
+    const path = item('magelens_generated_probe/magelens_' + job + '#config_path', line);
+    assert.equal(path.state, state, job);
+    assert.equal(path.effectStates['cron-schedule-evaluated'], state);
+    assert.equal(path.supported, state !== 'unmeasured');
+    assert.equal(path.effective, path.supported);
+    assert.equal(path.hits, state === 'covered' ? 2 : 0);
+    assert.deepEqual(file.lines[line], {state, hits: path.hits});
+    if (state === 'uncovered') {
+        assert.deepEqual(path.evidence, []);
+        assert.deepEqual(effectsWithHits(path), []);
+        continue;
+    }
+    const outcome = state === 'covered' ? 'observed' : 'displaced';
+    assert.deepEqual(evidence(path, 'schedule-evaluated', outcome, 'magento'), generationCommand);
+    assert.deepEqual(effectsWithHits(path), [['cron-schedule-evaluated', outcome, state === 'covered' ? 2 : 1]]);
 }
-for (const path of [missing, fallback, sameExpression]) {
-    assert.deepEqual(file.lines[path.startLine], {state: 'uncovered', hits: 0});
-}
-assert.deepEqual(evidence(displaced, 'schedule-evaluated', 'displaced', 'magento'), generationCommand);
-assert.equal(displaced.state, 'unmeasured');
-assert.deepEqual(file.lines[displaced.startLine], {state: 'unmeasured', hits: 0});
+const sameExpression = item('magelens_interceptor_probe/magelens_cron_proceeded#config_path', 70);
+assert.deepEqual(file.lines[70], {state: 'uncovered', hits: 0});
+for (const line of [24, 34]) assert.deepEqual(file.lines[line], {state: 'unmeasured', hits: 0});
+assert.equal(file.total, 33, 'Exclude the two ambiguous literals and three displaced paths');
+const coveredHandlers = file.declarations.filter(entry => entry.binding.kind === 'handler' && entry.hits);
+assert.equal(file.covered, coveredHandlers.length + 6, 'Four literal schedules and two configuration paths');
 const generatedHandler = evidence(generated, 'handler-entered', 'entered', 'magento');
 assert.deepEqual(evidence(generated, 'handler-completed', 'completed', 'magento'), generatedHandler);
 assert.ok([...generatedHandler].some(command => !generationCommand.has(command)));
@@ -116,14 +132,14 @@ for (const declaration of [preferred, virtual]) {
     assert.deepEqual(evidence(declaration, 'handler-completed', 'completed', 'magento'), entered);
     assert.ok([...scopedDispatch].every(command => entered.has(command)));
 }
-for (const declaration of [seededSchedule, failedSchedule, untouched, untouchedSchedule, missing, fallback, sameExpression]) {
+for (const declaration of [seededSchedule, failedSchedule, untouched, untouchedSchedule, sameExpression]) {
     assert.equal(declaration.supported, true);
     assert.equal(declaration.state, 'uncovered');
     assert.equal(declaration.hits, 0);
     assert.deepEqual(declaration.evidence, []);
 }
-const skipped = item('magelens_interceptor_probe/magelens_cron_skipped', 56);
-const proceeded = item('magelens_interceptor_probe/magelens_cron_proceeded', 59);
+const skipped = item('magelens_interceptor_probe/magelens_cron_skipped', 66);
+const proceeded = item('magelens_interceptor_probe/magelens_cron_proceeded', 69);
 assert.deepEqual(skipped.evidence, []);
 assert.equal(skipped.hits, 0);
 assert.deepEqual(skipped.effectStates, {'cron-handler-entered': 'uncovered', 'cron-handler-completed': 'uncovered'});

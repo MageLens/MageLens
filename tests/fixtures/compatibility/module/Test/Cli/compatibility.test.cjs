@@ -85,7 +85,8 @@ test('executes a scheduled Magento cron job', async () => {
         for (const job of ['magelens_configured', 'magelens_fallback', 'magelens_displaced']) {
             assert.ok(JSON.parse((await probe('generated-schedules', job)).stdout).includes('pending'), 'Missing future row for ' + job);
         }
-        for (const job of ['magelens_nonmatching', 'magelens_missing']) {
+        for (const job of ['magelens_nonmatching', 'magelens_missing', 'magelens_empty',
+            'magelens_replaced_missing', 'magelens_replaced_empty']) {
             assert.deepEqual(JSON.parse((await probe('generated-schedules', job)).stdout), [], 'Unexpected row for ' + job);
         }
 
