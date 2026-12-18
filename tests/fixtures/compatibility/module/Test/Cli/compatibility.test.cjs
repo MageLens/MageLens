@@ -82,6 +82,13 @@ test('executes a scheduled Magento cron job', async () => {
         assert.ok(generated.includes('pending'), 'The native scheduler must persist a future due row');
         assert.ok(generated.every(status => status === 'pending' || status === 'success'));
 
+        for (const job of ['magelens_configured', 'magelens_fallback', 'magelens_displaced']) {
+            assert.ok(JSON.parse((await probe('generated-schedules', job)).stdout).includes('pending'), 'Missing future row for ' + job);
+        }
+        for (const job of ['magelens_nonmatching', 'magelens_missing']) {
+            assert.deepEqual(JSON.parse((await probe('generated-schedules', job)).stdout), [], 'Unexpected row for ' + job);
+        }
+
         // Magento runs one pending row per job each pass. Clear the rows just
         // verified, retaining the generation timestamp for the dispatch pass.
         await probe('delete-generated', generatedJob);

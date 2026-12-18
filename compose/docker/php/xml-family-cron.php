@@ -43,7 +43,7 @@ final class CronFamily
                 $schedule = FamilyEvidence::declaration($path, 'cron', $node, $ranges, "$identity#$kind", ['cron-schedule-evaluated']);
                 $schedule['binding'] = ['group' => $group, 'job' => $code, 'kind' => $kind];
                 if ($kind === 'config_path') {
-                    self::limit($schedule, 'Scope configuration cron expressions have unmeasured XML provenance');
+                    $schedule['binding']['config_path'] = $node->textContent;
                 } elseif ($job->getElementsByTagName('config_path')->length) {
                     self::limit($schedule, 'A scope configuration path can replace this literal schedule', 'ambiguous');
                 }
@@ -102,6 +102,15 @@ final class CronFamily
                 continue;
             }
             $nativeJob = $native[$group][$code] ?? [];
+            if ($kind === 'config_path') {
+                $pathBinding = $item['binding']['config_path'];
+                if (trim($pathBinding) === '' || ($nativeJob['config_path'] ?? null) !== $pathBinding) {
+                    self::limit($item, 'The native cron job selected a different configuration path', 'displaced');
+                } else {
+                    $jobs[$group][$code]['schedule'] = ['id' => $item['id'], 'config_path' => $pathBinding];
+                }
+                continue;
+            }
             if ($kind === 'schedule') {
                 if (!is_string($nativeJob['schedule'] ?? null) || isset($nativeJob['config_path'])) {
                     self::limit($item, 'The native cron job has no uniquely attributable literal expression', 'displaced');

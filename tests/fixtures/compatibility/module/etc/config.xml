@@ -17,5 +17,24 @@ License: see LICENSE in the repository root.
             <visibility><enabled>1</enabled><disabled>0</disabled></visibility>
             <actions><allowed>1</allowed><denied>0</denied><duplicate>1</duplicate><same_allowed>1</same_allowed><same_denied>0</same_denied></actions>
         </magelens_layout_fixture>
+        <magelens_schedules>
+            <cron>
+                <every_minute>* * * * *</every_minute>
+                <empty/>
+                <never>0 0 31 2 *</never>
+                <same_expression>* * * * *</same_expression>
+            </cron>
+        </magelens_schedules>
+        <crontab>
+            <magelens_generated_probe>
+                <jobs>
+                    <magelens_displaced>
+                        <schedule>
+                            <config_path>magelens_schedules/cron/same_expression</config_path>
+                        </schedule>
+                    </magelens_displaced>
+                </jobs>
+            </magelens_generated_probe>
+        </crontab>
     </default>
 </config>
