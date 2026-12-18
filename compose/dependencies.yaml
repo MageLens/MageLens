@@ -49,5 +49,5 @@ CORE_VERSION: "0.3.0"
 CORE_SHA512: "20d7db01440297675480033bd0f630e980acff804332ede1200c4846bc14edc4d0ef4b41d60d2453b90d3225c9b3a6b2d54a3135d070ed76496a09c69ac17081"
 
 # Node and browser system dependencies for the Cypress runner.
-RUNNER_IMAGE: "node:24.22.3-bookworm-slim"
-PLAYWRIGHT_RUNNER_IMAGE: "node:24.22.3-bookworm-slim"
+RUNNER_IMAGE: "node:24.24.0-bookworm-slim"
+PLAYWRIGHT_RUNNER_IMAGE: "node:24.24.0-bookworm-slim"
