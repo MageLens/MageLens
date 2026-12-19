@@ -74,7 +74,7 @@ class Interceptor extends Schedule
 require_once $hooks . '/xml-recorder.php';
 $jobs = [];
 $targets = [];
-foreach (['configured', 'control', 'plugin', 'replaced'] as $code) {
+foreach (['configured', 'control', 'filtered', 'filtered_original', 'plugin', 'replaced'] as $code) {
     $jobs[$code] = ['name' => $code] + $nativeJobs[0]['default']['configured'];
     $targets[$code]['schedule'] = ['id' => $code, 'kind' => 'config_path', 'value' => $jobs[$code]['config_path']];
 }
@@ -92,10 +92,17 @@ $data = (new ReflectionClass(Config\Data::class))->newInstanceWithoutConstructor
 $data->merge(['default' => $jobs]);
 $origins = (new ReflectionProperty($runtime, 'origins'))->getValue($runtime);
 $origins[$data] = ['fresh' => true, 'displaced' => []];
-$data->merge(['default' => ['replaced' => ['config_path' => 'vendor/module/missing']]]);
+$data->merge(['default' => [
+    'filtered' => ['config_path' => 'vendor/module/missing'],
+    'filtered_original' => ['schedule' => '0 0 31 2 *'],
+    'replaced' => ['config_path' => 'vendor/module/missing'],
+]]);
 $plugin = new class {
     public function afterGetJobs(Config $subject, array $jobs): array
     {
+        // Filtering must preserve a known path override without turning a
+        // fallback-only override into displacement.
+        unset($jobs['default']['filtered'], $jobs['default']['filtered_original']);
         $jobs['default']['plugin']['config_path'] = 'vendor/module/missing';
         $jobs['default']['control']['schedule'] = '0 0 31 2 *';
         return $jobs;
@@ -144,9 +151,20 @@ $evidence = static function () {
     ksort($counts);
     return $counts;
 };
-$config->getJobs();
+$effective = $config->getJobs();
+if (array_keys($effective['default']) !== ['configured', 'control', 'plugin', 'replaced']) {
+    throw new RuntimeException('Unexpected job list after filtering');
+}
+$latest = (new ReflectionProperty($runtime, 'latest'))->getValue($runtime);
+if ($latest[$config] !== $effective) {
+    throw new RuntimeException('MageRun selection retained jobs removed by the plugin');
+}
 (new ReflectionMethod($observer, 'generateSchedules'))->invoke($observer, 'default');
-$expected = ['plugin' => ['displaced' => 1], 'replaced' => ['displaced' => 1]];
+$expected = [
+    'filtered' => ['displaced' => 1],
+    'plugin' => ['displaced' => 1],
+    'replaced' => ['displaced' => 1],
+];
 if ($evidence() !== $expected) {
     throw new RuntimeException('Missing merged or plugin displacement during the interval guard ' . json_encode($evidence()));
 }

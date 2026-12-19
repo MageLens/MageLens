@@ -165,13 +165,13 @@ final class CronRuntime
     private function jobList($subject, array $args, $result, ?\Throwable $error, string $class): void
     {
         if ($error || !is_array($result) || !self::native($subject, Config::class)) return;
-        // Hooks see both the parent and the interceptor. Only the method selected
-        // on this receiver returns the job list after plugins have run.
-        if ((new \ReflectionMethod($subject, 'getJobs'))->class !== $class) return;
-        $this->latest[$subject] = $result;
+        // MageRun selects from the final list returned to its caller.
+        if ((new \ReflectionMethod($subject, 'getJobs'))->class === $class) {
+            $this->latest[$subject] = $result;
+        }
 
-        // The generation interval can prevent _generateJobs from running at all.
-        // Only a confirmed replacement is conclusive at job-list time.
+        // Either list can prove displacement before generation. The parent sees
+        // database overrides even for jobs a plugin later filters out.
         $provenance = $this->provenance($subject);
         foreach ($this->targets['jobs'] as $group => $jobs) foreach ($jobs as $code => $targets) {
             $target = $targets['schedule'] ?? null;
