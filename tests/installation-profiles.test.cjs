@@ -224,7 +224,7 @@ for (const platform of ['magento', 'mageos']) {
         fs.writeFileSync(path.join(directory, '.runtime/installed'), '3\n');
         fs.mkdirSync(path.join(directory, 'commands'));
         fs.writeFileSync(path.join(directory, 'commands/docker'), '#!/bin/sh\nif [ "$*" = "compose version --short" ]; then echo 2.24.4; fi\n', {mode: 0o755});
-        const result = spawnSync('bash', ['bin/install', ...(platform === 'magento' ? ['--mageos'] : [])],
+        const result = spawnSync('bash', ['bin/install', platform === 'magento' ? '--mageos' : '--magento'],
             {cwd: directory, encoding: 'utf8', env: {...process.env, PATH: `${directory}/commands:${process.env.PATH}`}});
         assert.equal(result.status, 1);
         assert.match(result.stderr, /changing platforms in place is not supported/);

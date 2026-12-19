@@ -83,7 +83,7 @@ jobs:
         shell: bash
         run: |
           php_series=$(jq -er .qualificationPhp docker/demo.lock.json)
-          options=(--mageos --demo --php "$php_series" --container-only --project-name "magelens-demo-$DEMO_CASE")
+          options=(--demo --php "$php_series" --container-only --project-name "magelens-demo-$DEMO_CASE")
           if [[ "$DEMO_RUNNER" == playwright ]]; then options+=(--playwright); fi
           status=0
           ./install.sh "${options[@]}" magelens-demo.test || status=$?

@@ -15,6 +15,7 @@ License: see LICENSE in the repository root.
 - `./bin/ddev-coverage` and `./bin/warden-coverage` now refuse to run when `coverage` is a symlink. Previously preparing a run deleted everything in the directory it pointed to.
 - Update MagentoTemplateCoverage to 2.1.6 so checkout loading masks clear and form controls work again when coverage includes the Magento UI templates. ([#185](https://github.com/MageLens/MageLens/issues/185))
 - Update Hyvä CSP to 1.5.7 and its order cancellation web API to 1.0.2 for the December 2026 security fixes. New `--hyva` installations failed because Composer blocks the previous versions (PKSA-8x6y-6bhb-xvvx, PKSA-dz4z-n5vm-jx7g). Existing installations must rerun `./install.sh` with their saved flags to update.
+- Install Mage-OS by default, so `./install.sh` and `./install.sh --demo` need no Magento Marketplace keys. Use `--magento` for a new Magento Open Source installation. Without a platform flag, existing installations keep their platform and a project copied into `src/` selects its own. Scripts that create Magento Open Source installations must add `--magento`. ([#192](https://github.com/MageLens/MageLens/issues/192))
 
 ## 1.11.1 - 2026-12-14
 
