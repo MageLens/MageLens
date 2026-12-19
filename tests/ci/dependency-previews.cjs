@@ -93,7 +93,7 @@ function prepare(root = process.cwd()) {
             fs.copyFileSync(archive, path.join(root, '.runtime/template-coverage.tgz'));
             fs.mkdirSync(path.join(root, 'compose/.runtime'), {recursive: true});
             fs.copyFileSync(archive, path.join(root, 'compose/.runtime/template-coverage.tgz'));
-            syncDependencies(root, {...process.env, ...pins, MAGELENS_RUNNER: 'cypress', TEMPLATE_COVERAGE_PACKAGE: '.runtime/template-coverage.tgz'});
+            syncDependencies(root, {...process.env, ...pins, MAGELENS_RUNNER: 'cypress', TEMPLATE_COVERAGE_PACKAGE: '.runtime/template-coverage.tgz'}, undefined, {contributor: true});
             syncDependencies(path.join(root, 'compose'), {...process.env, ...pins, MAGELENS_RUNNER: process.env.MAGELENS_E2E_RUNNER || 'cypress', TEMPLATE_COVERAGE_PACKAGE: '.runtime/template-coverage.tgz'});
         } else {
             const header = fs.readFileSync(path.join(source, 'php_pcov.h'), 'utf8');
