@@ -43,6 +43,9 @@ $template = <<<'XML'
         <job name="probe" instance="MageLens\Compatibility\Cli\Jobs" method="run">
             <schedule>* * * * *</schedule>
         </job>
+        <job name="configured" instance="MageLens\Compatibility\Cli\Jobs" method="run">
+            <config_path>vendor/module/cron_expression</config_path>
+        </job>
     </group>
 </config>
 XML;
@@ -69,7 +72,16 @@ foreach ([$hint, ''] as $attributes) {
     $nativeJobs[] = $reader->read();
     $inventories[] = CronFamily::declarations($path, $bytes);
 }
-if ($nativeJobs[0] !== $nativeJobs[1] || count($inventories[0]) !== 2 || $inventories[0] !== $inventories[1]) {
+if ($nativeJobs[0] !== $nativeJobs[1] || count($inventories[0]) !== 4 || $inventories[0] !== $inventories[1]) {
     throw new RuntimeException('The optional schema hint changed native cron jobs or the handler and schedule inventories');
 }
+$configured = $inventories[0][3];
+if (!$configured['supported'] || !$configured['effective'] || $configured['startLine'] !== 7
+    || $configured['path'] !== 'default/configured#config_path'
+    || $configured['effects'] !== ['cron-schedule-evaluated']
+    || $configured['binding']['config_path'] !== $nativeJobs[0]['default']['configured']['config_path']) {
+    throw new RuntimeException('The original config_path must be eligible for schedule evaluation');
+}
 echo "Verified literal XML content, DTD rejection, and native cron inventories with and without the schema hint.\n";
+require __DIR__ . '/xml-cron-schedule-proof.php';
+require __DIR__ . '/xml-cron-runtime-proof.php';
