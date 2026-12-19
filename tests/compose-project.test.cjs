@@ -202,7 +202,12 @@ for (const [description, {args = [], profile, project}, expected] of [
     ['a copied Magento project without a package name', {project: {require: {'magento/product-community-edition': '2.4.9'}}}, 'magento'],
     ['a copied Mage-OS project', {project: {name: 'mage-os/project-community-edition'}}, 'mageos'],
     ['a renamed Mage-OS project', {project: {name: 'acme/shop', require: {'mage-os/product-community-edition': '4.0.0'}}}, 'mageos'],
+    ['an escaped Mage-OS project name', {project: '{"name":"mage-os\\/project-community-edition"}'}, 'mageos'],
     ['an escaped Mage-OS requirement', {project: '{"require":{"mage-os\\/product-community-edition":"4.0.0"}}'}, 'mageos'],
+    ['a Magento project with unrelated Mage-OS references', {project: {
+        require: {'magento/product-community-edition': '2.4.9', 'mage-os/module-example': '^1.0'},
+        conflict: {'mage-os/product-community-edition': '*'}
+    }}, 'magento'],
     ['a Magento project with a nested Mage-OS package', {project: {
         require: {'magento/product-community-edition': '2.4.9'},
         repositories: [{type: 'package', package: {name: 'mage-os/module-example'}}]
@@ -229,6 +234,8 @@ for (const [platform, other, vendor] of [['magento', 'mageos', 'magento'], ['mag
         assert.equal(result.status, 1);
         assert.match(result.stderr, /different platform/);
         assert.equal(fs.existsSync(path.join(f.root, '.runtime/install-profile')), false);
+        assert.equal(fs.existsSync(path.join(f.root, '.env')), false);
+        assert.equal(fs.existsSync(path.join(f.root, '.runtime/compose-project-name')), false);
         assert.equal(f.install().status, 29);
         assert.equal(f.read('.runtime/install-profile').split(' ')[2], platform);
 
@@ -238,6 +245,46 @@ for (const [platform, other, vendor] of [['magento', 'mageos', 'magento'], ['mag
         assert.equal(f.read('.runtime/install-profile'), 'luma cypress ' + platform + ' 8.4 fast\n');
     });
 }
+
+test('a copied source-ready tree without a profile still validates the platform before saving', t => {
+    const f = workspace(t);
+    fs.mkdirSync(path.join(f.root, 'src'));
+    f.write('src/.application-source-ready', '');
+    f.write('src/composer.json', '{"name":"magento/project-community-edition"}');
+    const result = f.install(['--mageos']);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /different platform/);
+    assert.equal(fs.existsSync(path.join(f.root, '.runtime/install-profile')), false);
+    assert.equal(f.install().status, 29);
+    assert.equal(f.read('.runtime/install-profile'), 'luma cypress magento 8.5 fast\n');
+});
+
+test('a changed Composer platform cannot overwrite an installed profile or clear the installed marker', t => {
+    const f = workspace(t);
+    const profile = 'hyva playwright mageos 8.4 debug\n';
+    f.write('.runtime/install-profile', profile);
+    f.write('.runtime/installed', '7\n');
+    fs.mkdirSync(path.join(f.root, 'src'));
+    f.write('src/.application-source-ready', '');
+    f.write('src/composer.json', '{"name":"magento/project-community-edition"}');
+    const result = f.install();
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /different platform/);
+    assert.equal(f.read('.runtime/install-profile'), profile);
+    assert.equal(f.read('.runtime/installed'), '7\n');
+});
+
+test('an interrupted source copy keeps its platform even before composer.json arrives', t => {
+    const f = workspace(t);
+    f.write('.runtime/install-profile', 'luma cypress magento 8.4 fast\n');
+    fs.mkdirSync(path.join(f.root, 'src'));
+    f.write('src/.application-source-copying', '/bootstrap/magento-2.4.9\n');
+    const result = f.install(['--mageos']);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /changing platforms in place/);
+    assert.equal(f.read('.runtime/install-profile'), 'luma cypress magento 8.4 fast\n');
+    assert.equal(f.install().status, 29);
+});
 
 test('invalid Composer JSON cannot create a platform profile', t => {
     const f = workspace(t);
