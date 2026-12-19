@@ -13,6 +13,7 @@ License: see LICENSE in the repository root.
 - Update the PHP 8.5 and 8.4 FPM bases to 8.5.14 and 8.4.29 with verified multiarch digests for the December OPcache, MySQLnd, SOAP and request-cleanup security fixes.
 - Update Chrome for Testing to 159.0.8154.112 for the critical FileAPI use-after-free and other December security fixes, with verified amd64 and arm64 archives.
 - Update the Node.js 24 runner and Cypress build runtime to 24.24.0 for HTTP/2, TLS identity validation and proxy credential-redaction security fixes.
+- Update the locked glob, minimatch, semver and ws security fixes while preserving existing dependency major-version boundaries and coverage assertions.
 
 - Install in Fast mode by default with Magento in production mode and the Cypress Runner UI hidden. Use `./install.sh --debug` for development. Reinstalling without `--debug` switches existing installations to Fast mode. `./bin/run-coverage` checks the Magento mode against the saved selection and records both in `coverage/run.json`. ([#138](https://github.com/MageLens/MageLens/issues/138))
 - Fast mode now compresses PHP coverage records and reads them one at a time for reports. Debug mode keeps raw records. Set `MAGELENS_RECORDS=raw|compressed` to override the default. Existing installations must rerun `./install.sh` with their saved flags to rebuild the PHP image with the new collector. ([#138](https://github.com/MageLens/MageLens/issues/138))
