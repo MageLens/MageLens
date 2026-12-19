@@ -6,8 +6,16 @@ License: see LICENSE in the repository root.
 
 # Release notes
 
-## Unreleased
+## 1.12.0 - Unreleased
 
+- Update Cypress to 16.6.0 for per-command timeout resets, cross-origin parent-domain cookie visibility and native-network page-loading fixes. Retain the complete source patch, all eleven runner regressions and verified Electron packaging.
+- Update Composer to 2.11.4 and PIE to 1.5.9 for project-autoloader execution, VCS and archive path security fixes.
+- Update the PHP 8.5 and 8.4 FPM bases to 8.5.14 and 8.4.29 with verified multiarch digests for the December OPcache, MySQLnd, SOAP and request-cleanup security fixes.
+- Update Chrome for Testing to 159.0.8154.112 for the critical FileAPI use-after-free and other December security fixes, with verified amd64 and arm64 archives.
+- Update the Node.js 24 runner and Cypress build runtime to 24.24.0 for HTTP/2, TLS identity validation and proxy credential-redaction security fixes.
+- Update the locked glob, minimatch, semver and ws security fixes while preserving existing dependency major-version boundaries and coverage assertions.
+- Update Mark Shust Docker Magento to 54.0.0 for the supported Nginx 1.30 security line. The upstream service set also advances MariaDB to 11.8, OpenSearch to 3-1 and RabbitMQ to 4.3-0; back up existing databases before adopting the service upgrade. MageLens keeps its pinned PHP bases and Composer overrides.
+- Update MagentoTemplateCoverage to 2.1.7 for corrected optional-property and following-division parsing in template bindings. Keep both browser runners available to contributor checks during source previews.
 - Install in Fast mode by default with Magento in production mode and the Cypress Runner UI hidden. Use `./install.sh --debug` for development. Reinstalling without `--debug` switches existing installations to Fast mode. `./bin/run-coverage` checks the Magento mode against the saved selection and records both in `coverage/run.json`. ([#138](https://github.com/MageLens/MageLens/issues/138))
 - Fast mode now compresses PHP coverage records and reads them one at a time for reports. Debug mode keeps raw records. Set `MAGELENS_RECORDS=raw|compressed` to override the default. Existing installations must rerun `./install.sh` with their saved flags to rebuild the PHP image with the new collector. ([#138](https://github.com/MageLens/MageLens/issues/138))
 - Record REST handler entry when production mode resolves a service to its generated interceptor. Previously these calls were reported as displaced.

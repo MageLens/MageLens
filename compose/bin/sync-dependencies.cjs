@@ -11,17 +11,17 @@ const {createHash} = require('node:crypto');
 // Run in the selected base image before building the browser runner image.
 // Resolve in a temporary directory: a registry failure must not corrupt the
 // project's current manifests or replace its installed node_modules.
-function syncDependencies(root, env = process.env, execute = execFileSync) {
+function syncDependencies(root, env = process.env, execute = execFileSync, {contributor = false} = {}) {
     const runner = env.MAGELENS_RUNNER || 'cypress';
     if (!['cypress', 'playwright'].includes(runner)) throw new Error(`Unknown browser runner: ${runner}`);
     const matcher = '@magelens/cypress-globby';
-    const excluded = runner === 'cypress' ? ['@playwright/test', 'playwright', 'playwright-core'] : ['cypress', '@cypress/code-coverage', matcher];
+    const excluded = contributor ? [] : runner === 'cypress' ? ['@playwright/test', 'playwright', 'playwright-core'] : ['cypress', '@cypress/code-coverage', matcher];
     const requested = {
-        ...(runner === 'cypress' ? {
+        ...(contributor || runner === 'cypress' ? {
             cypress: env.CYPRESS_VERSION, '@cypress/code-coverage': env.CYPRESS_CODE_COVERAGE_VERSION,
             [matcher]: env.CYPRESS_GLOBBY_VERSION
-        }
-            : {'@playwright/test': env.PLAYWRIGHT_VERSION}),
+        } : {}),
+        ...(contributor || runner === 'playwright' ? {'@playwright/test': env.PLAYWRIGHT_VERSION} : {}),
         '@magelens/magento-template-coverage': env.TEMPLATE_COVERAGE_VERSION,
         'istanbul-lib-coverage': env.ISTANBUL_LIB_COVERAGE_VERSION,
         'istanbul-lib-instrument': env.ISTANBUL_LIB_INSTRUMENT_VERSION,
@@ -36,7 +36,7 @@ function syncDependencies(root, env = process.env, execute = execFileSync) {
             throw new Error(`Missing or invalid configured version for ${name}`);
         }
     }
-    if (runner === 'cypress') requested[matcher] = 'npm:globby@' + requested[matcher];
+    if (contributor || runner === 'cypress') requested[matcher] = 'npm:globby@' + requested[matcher];
     const coreVersion = env.CORE_VERSION;
     if (!/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(coreVersion || '')) {
         throw new Error('Missing or invalid configured Core version');

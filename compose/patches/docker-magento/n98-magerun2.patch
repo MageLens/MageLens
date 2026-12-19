@@ -2,7 +2,7 @@ Copyright (c)  MageLens
 SPDX-License-Identifier: Elastic-2.0
 License: see LICENSE in the repository root.
 
-Target: Mark Shust Docker Magento 53.2.0
+Target: Mark Shust Docker Magento 54.0.0
 
 Pin and verify the upstream wrapper download and allow cache preparation for CLI coverage.
 

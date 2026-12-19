@@ -295,7 +295,8 @@ check(isset($streamTargets['plain_stream']['plainStream']['around'], $streamTarg
     'Manifest did not distinguish synchronous and deferred stream callbacks');
 
 $data[$subject] += $streamRegistrations;
-$data[$subject]['invalid'] = ['instance' => Invalid::class];
+// Keep this first without subtracting PHP_INT_MIN from a positive order in the native sorter.
+$data[$subject]['invalid'] = ['instance' => Invalid::class, 'sortOrder' => 0];
 $data[Before::class] = ['touch' => ['instance' => Touch::class]];
 $data[Ignored::class] = ['ignored' => ['instance' => IgnoredPlugin::class]];
 $list = (new \ReflectionClass(PluginList::class))->newInstanceWithoutConstructor();
