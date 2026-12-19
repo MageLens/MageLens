@@ -327,7 +327,9 @@ Custom routers, no-route fallbacks, SOAP, asynchronous and bulk REST, GraphQL an
 
 **Admin ACL and menus** report the decision on a native resource check and the individual menu entries rendered or followed. ACL declarations describe the resource hierarchy. Role assignments come from the database. Following an entry requires a browser navigation linked to that entry's emitted anchor and destination response.
 
-**Cron** separates evaluation of a literal `crontab.xml` schedule, entry into the configured handler and successful or failed completion. A pre-seeded due row and a direct MageRun job can exercise the handler. They supply schedule evidence only when Magento also evaluates that XML expression.
+**Cron** reports schedule evaluation, handler entry and handler completion separately. In `crontab.xml`, a literal `<schedule>` or a `<config_path>` earns coverage when Magento evaluates that job’s expression with `Schedule::trySchedule()`, even when the time does not match.
+
+For `<config_path>`, Magento must resolve the job’s store configuration path and evaluate the returned expression. A configuration read alone, a seeded due row or a direct MageRun call leaves the path uncovered. Missing or empty values and literal fallback also leave it uncovered. Changing only the fallback leaves the path eligible. Ambiguous or replaced paths are unmeasured, even when the replacement returns the same expression, has no value, or Magento skips generation because the interval has not elapsed. If a plugin substitutes a different expression during evaluation, that evaluation cannot credit the original path.
 
 ## Coverage database
 

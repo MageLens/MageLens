@@ -1274,6 +1274,33 @@ test('XML family effects distinguish observations, failed completion and uncerta
     assert.match(html, /cron-handler-entered.*uncovered.*displaced.*Another module supplied the handler/s);
 });
 
+test('Cron paths with uncertain runtime bindings are unmeasured unless a proven evaluation also exists', () => {
+    for (const outcome of ['ambiguous', 'displaced', 'cache-only']) {
+        const {manifest, record, sources, file} = familyFixture();
+        const path = manifest.files.find(entry => entry.path === file).declarations[1];
+        const type = 'cron-schedule-evaluated';
+        path.binding = {kind: 'config_path', config_path: 'vendor/module/cron_expression'};
+        path.effects = [type];
+        const event = {id: path.id, type, area: 'crontab', hits: 1, outcome, reason: 'Unconfirmed cron path'};
+        const report = events => merge(manifest, [{...record, events}], sources).files.find(entry => entry.path === file);
+        const uncertain = report([event]);
+        assert.equal(uncertain.declarations[1].supported, false);
+        assert.equal(uncertain.declarations[1].effective, false);
+        assert.equal(uncertain.declarations[1].outcome, outcome);
+        assert.equal(uncertain.declarations[1].state, 'unmeasured');
+        assert.equal(uncertain.declarations[1].effectStates[type], 'unmeasured');
+        assert.deepEqual(uncertain.lines[3], {state: 'unmeasured', hits: 0});
+        assert.equal(uncertain.total, 2);
+        const observed = {...event, outcome: 'observed', reason: null};
+        for (const events of [[event, observed], [observed, event]]) {
+            const proven = report(events);
+            assert.equal(proven.declarations[1].supported, true);
+            assert.deepEqual(proven.lines[3], {state: 'covered', hits: 1});
+            assert.equal(proven.declarations[1].effectStates[type], 'covered');
+        }
+    }
+});
+
 test('XML family evidence rejects undeclared effects, malformed outcomes and extra data', () => {
     const {manifest, record, sources} = familyFixture();
     for (const patch of [{type: 'webapi-match'}, {outcome: 'true'}, {reason: null}, {payload: 'private'}]) {
