@@ -8,7 +8,7 @@ License: see LICENSE in the repository root.
 
 ## 1.12.0 - Unreleased
 
-- Update MagentoTemplateCoverage to 2.1.7 for corrected optional-property and following-division parsing in template bindings.
+- Update MagentoTemplateCoverage to 2.1.7 for corrected optional-property and following-division parsing in template bindings. Keep both browser runners available to contributor checks during source previews.
 
 - Install in Fast mode by default with Magento in production mode and the Cypress Runner UI hidden. Use `./install.sh --debug` for development. Reinstalling without `--debug` switches existing installations to Fast mode. `./bin/run-coverage` checks the Magento mode against the saved selection and records both in `coverage/run.json`. ([#138](https://github.com/MageLens/MageLens/issues/138))
 - Fast mode now compresses PHP coverage records and reads them one at a time for reports. Debug mode keeps raw records. Set `MAGELENS_RECORDS=raw|compressed` to override the default. Existing installations must rerun `./install.sh` with their saved flags to rebuild the PHP image with the new collector. ([#138](https://github.com/MageLens/MageLens/issues/138))
