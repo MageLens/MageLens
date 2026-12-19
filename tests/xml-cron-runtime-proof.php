@@ -6,11 +6,34 @@
  */
 declare(strict_types=1);
 
+namespace Magento\Cron\Model\Config;
+
+use Magento\Cron\Model\Config;
+use Magento\Framework\Interception\{InterceptorInterface, PluginListInterface};
+
+class Interceptor extends Config implements InterceptorInterface
+{
+    use \Magento\Framework\Interception\Interceptor;
+
+    public function __construct(Data $data, PluginListInterface $plugins)
+    {
+        parent::__construct($data);
+        $this->subjectType = Config::class;
+        $this->pluginList = $plugins;
+    }
+
+    public function getJobs()
+    {
+        return $this->___callPlugins('getJobs', [], $this->pluginList->getNext(Config::class, 'getJobs'));
+    }
+}
+
 namespace Magento\Cron\Model\Schedule;
 
 use MageLens\XmlCoverage\{CronRuntime, Recorder};
 use Magento\Cron\Model\{Config, Schedule};
 use Magento\Cron\Observer\ProcessCronQueueObserver as Observer;
+use Magento\Framework\Interception\{DefinitionInterface, PluginListInterface};
 use Magento\Framework\Intl\DateTimeFactory;
 use ReflectionClass;
 use ReflectionMethod;
@@ -51,7 +74,7 @@ class Interceptor extends Schedule
 require_once $hooks . '/xml-recorder.php';
 $jobs = [];
 $targets = [];
-foreach (['configured', 'control', 'replaced'] as $code) {
+foreach (['configured', 'control', 'plugin', 'replaced'] as $code) {
     $jobs[$code] = ['name' => $code] + $nativeJobs[0]['default']['configured'];
     $targets[$code]['schedule'] = ['id' => $code, 'kind' => 'config_path', 'value' => $jobs[$code]['config_path']];
 }
@@ -70,7 +93,19 @@ $data->merge(['default' => $jobs]);
 $origins = (new ReflectionProperty($runtime, 'origins'))->getValue($runtime);
 $origins[$data] = ['fresh' => true, 'displaced' => []];
 $data->merge(['default' => ['replaced' => ['config_path' => 'vendor/module/missing']]]);
-$config = new Config($data);
+$plugin = new class {
+    public function afterGetJobs(Config $subject, array $jobs): array
+    {
+        $jobs['default']['plugin']['config_path'] = 'vendor/module/missing';
+        $jobs['default']['control']['schedule'] = '0 0 31 2 *';
+        return $jobs;
+    }
+};
+$config = new Config\Interceptor($data, new class($plugin) implements PluginListInterface {
+    public function __construct(private object $plugin) {}
+    public function getNext($type, $method, $code = null) { return [DefinitionInterface::LISTENER_AFTER => ['replace']]; }
+    public function getPlugin($type, $code) { return $this->plugin; }
+});
 $clock = new class {
     public function gmtTimestamp() { return 1700000000; }
     public function load($key) { return $this->gmtTimestamp(); }
@@ -111,7 +146,10 @@ $evidence = static function () {
 };
 $config->getJobs();
 (new ReflectionMethod($observer, 'generateSchedules'))->invoke($observer, 'default');
-$skipped = $evidence();
+$expected = ['plugin' => ['displaced' => 1], 'replaced' => ['displaced' => 1]];
+if ($evidence() !== $expected) {
+    throw new RuntimeException('Missing merged or plugin displacement during the interval guard ' . json_encode($evidence()));
+}
 
 $exists = [];
 foreach (array_keys($jobs) as $code) foreach ([0, 60] as $offset) {
@@ -121,8 +159,7 @@ foreach (array_keys($jobs) as $code) foreach ([0, 60] as $offset) {
 if (Interceptor::$results !== ['configured' => [false, false], 'control' => [true, true]]) {
     throw new RuntimeException('Unexpected native trySchedule results');
 }
-$expected = ['replaced' => ['displaced' => 1]];
-if ($skipped !== $expected || $evidence() !== ['configured' => ['displaced' => 2], 'control' => ['observed' => 2]] + $expected) {
-    throw new RuntimeException('Wrong schedule evidence before and after generation ' . json_encode([$skipped, $evidence()]));
+if ($evidence() !== ['configured' => ['displaced' => 2], 'control' => ['observed' => 2]] + $expected) {
+    throw new RuntimeException('Wrong schedule evidence after generation ' . json_encode($evidence()));
 }
-echo "Verified intercepted cron expression reads and displacement before generation.\n";
+echo "Verified intercepted cron getters and pre-generation displacement by merges and afterGetJobs plugins.\n";

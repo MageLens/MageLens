@@ -164,7 +164,10 @@ final class CronRuntime
 
     private function jobList($subject, array $args, $result, ?\Throwable $error, string $class): void
     {
-        if ($error || !is_array($result) || $class !== Config::class || !self::native($subject, Config::class)) return;
+        if ($error || !is_array($result) || !self::native($subject, Config::class)) return;
+        // Hooks see both the parent and the interceptor. Only the method selected
+        // on this receiver returns the job list after plugins have run.
+        if ((new \ReflectionMethod($subject, 'getJobs'))->class !== $class) return;
         $this->latest[$subject] = $result;
 
         // The generation interval can prevent _generateJobs from running at all.
