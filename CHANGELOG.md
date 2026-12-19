@@ -9,6 +9,7 @@ License: see LICENSE in the repository root.
 ## 1.12.0 - Unreleased
 
 - Update Cypress to 16.6.0 for per-command timeout resets, cross-origin parent-domain cookie visibility and native-network page-loading fixes. Retain the complete source patch, all eleven runner regressions and verified Electron packaging.
+- Update Composer to 2.11.4 and PIE to 1.5.9 for project-autoloader execution, VCS and archive path security fixes.
 
 - Install in Fast mode by default with Magento in production mode and the Cypress Runner UI hidden. Use `./install.sh --debug` for development. Reinstalling without `--debug` switches existing installations to Fast mode. `./bin/run-coverage` checks the Magento mode against the saved selection and records both in `coverage/run.json`. ([#138](https://github.com/MageLens/MageLens/issues/138))
 - Fast mode now compresses PHP coverage records and reads them one at a time for reports. Debug mode keeps raw records. Set `MAGELENS_RECORDS=raw|compressed` to override the default. Existing installations must rerun `./install.sh` with their saved flags to rebuild the PHP image with the new collector. ([#138](https://github.com/MageLens/MageLens/issues/138))
