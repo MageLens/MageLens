@@ -43,7 +43,7 @@ function workspace(t, change = () => {}) {
         'coverage/templates/coverage-summary.json': {records: 2, templates: [{id: 't1', path: 'app/code/Acme/Shop/view/frontend/templates/cart.phtml',
             statements: [{id: 'binding:1', hits: 3}, {id: 'binding:2', hits: 0}], functions: [], branches: []}]},
         // Playwright stores the absolute spec and starts the title path with the spec file.
-        'coverage/raw/templates/1.mtc': {spec: path.resolve(spec), test: [spec, 'cart', 'adds'], retry: 1, project: '', hits: {t1: {'binding:1': 2}}},
+        'coverage/raw/templates/1.mtc': {recordId: 'one', spec: path.resolve(spec), test: [spec, 'cart', 'adds'], retry: 1, project: '', hits: {t1: {'binding:1': 2}}},
         // XML evidence of a browser request, a request without an attempt and a CLI command, named as in the XML report.
         'coverage/raw/php/current/r1.json': {attempt: first}, 'coverage/raw/php/current/r2.json': {attempt: null},
         'coverage/raw/php/current/c1.json': {attempt: retry, commandId: 'c1'},
@@ -52,7 +52,7 @@ function workspace(t, change = () => {}) {
         'coverage/xml/coverage.json': {files: [{path: 'app/code/Acme/Shop/etc/config.xml', declarations: [{id: 'd1', hits: 5}, {id: 'd2', hits: 0}, {id: 'd3', hits: 1}]}],
             requests: [{id: 'r1', events: [{id: 'd1', hits: 2}, {id: 'd3', area: 'frontend', hits: 1}]}, {id: 'r2', events: [{id: 'd1', hits: 1}]},
                 {id: 'c1', events: [{id: 'd1', hits: 1}, {id: 'd1', hits: 1}]}]},
-        'coverage/raw/templates/2.mtc': {spec: path.resolve(spec), test: [spec, 'cart', 'unknown'], retry: 0, project: '', hits: {t1: {'binding:1': 1}}}
+        'coverage/raw/templates/2.mtc': {recordId: 'two', spec: path.resolve(spec), test: [spec, 'cart', 'unknown'], retry: 0, project: '', hits: {t1: {'binding:1': 1}}}
     };
     change(data);
     for (const [file, contents] of Object.entries(data)) write(file, contents);
@@ -132,6 +132,12 @@ test('attribution that disagrees with the aggregate reports blocks the run', t =
         [data => { data['coverage/php/attribution.json'].tests[3] = 'f'.repeat(32); data['coverage/php/attribution.json'].lines['app/code/Acme/Shop/Model/Cart.php'][13] = [3]; }, /unknown attempt/],
         [data => { Object.values(data[`coverage/raw/javascript-attempts/${retry}.json`])[0].s[0] = 5; }, /exceeds the aggregate/],
         [data => { data['coverage/raw/templates/2.mtc'].hits.t1['binding:1'] = 2; }, /Template attribution differs/],
+        [data => { data['coverage/raw/templates/shard/copy.mtc'] = {...data['coverage/raw/templates/1.mtc'], hits: {}}; }, /Conflicting template hit records/],
+        [data => { data['coverage/templates/coverage-summary.json'].records++; }, /Template attribution record count differs/],
+        [data => {
+            data['coverage/raw/templates/1.mtc'].attempt = retry;
+            delete data['coverage/raw/templates/1.mtc'].test;
+        }, /Missing test identity/],
         [data => {
             data['coverage/templates/coverage-summary.json'].templates[0].statements[0].hits = 0;
             delete data['coverage/raw/templates/1.mtc'];

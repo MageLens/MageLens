@@ -231,6 +231,8 @@ The collector files map each file and unit to its owners: the position of an att
 
 When `templates.json` has an empty `files` map, check `collectors.templates.status` in `index.json`. With `inventory_only`, the run received no template observations. With `collected`, the run received observations and recorded no template execution hits.
 
+The browser report and per-test attribution read `.mtc` files in `coverage/raw/templates/` and all its subdirectories. Identical copies with the same `recordId` count once. Conflicting copies stop publication.
+
 - Every attributed unit is checked against the aggregate report of its collector, and every covered unit has an owner. A difference stops the run before reports are published.
 - PHP lines are expanded per attempt exactly as in the PHP report. A request that starts after its attempt finished keeps the attempt and is counted as `lateRecords`.
 - Template records that carry their attempt ID are attributed to it; Cypress and Playwright pass the ID as the template package's record `metadata` where the installed package keeps it. The ID must belong to an attempt of the same spec, title path, retry and project. Other records are matched by spec, title path, retry and project. Two attempts with the same identity, such as Cypress tests with duplicate titles, cannot be told apart that way: their records are counted as `ambiguousRecords` and stay unattributed.
