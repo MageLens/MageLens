@@ -21,19 +21,26 @@ async function assignOnce(request, issuePath, author) {
     try {
         const updated = await request('POST', `${issuePath}/assignees`, {assignees: [author]});
         if (hasClaimDetails(updated)) {
-            return updated;
+            // GitHub can return 201 even when it silently ignores an ineligible user.
+            return {updated, rejected: updated.state === 'open' && updated.assignees.length === 0};
+        }
+    } catch (error) {
+        console.error(error.message);
+        if (error.status >= 400 && error.status < 500 && error.status !== 408) {
+            return {rejected: true};
+        }
+    }
+
+    // This read can race a still-pending write. An empty list here cannot prove rejection.
+    try {
+        const updated = await request('GET', issuePath);
+        if (hasClaimDetails(updated)) {
+            return {updated};
         }
     } catch (error) {
         console.error(error.message);
     }
-
-    // GitHub may have saved the assignment even if the response never reached us.
-    try {
-        return await request('GET', issuePath);
-    } catch (error) {
-        console.error(error.message);
-        return null;
-    }
+    return {};
 }
 
 async function claim(request, event) {
@@ -47,32 +54,31 @@ async function claim(request, event) {
     if (!hasClaimDetails(issue)) {
         throw new Error('Cannot check whether this issue is available to claim.');
     }
+    if (issue.assignees.some(isAuthor)) {
+        return 'unchanged';
+    }
     if (issue.state === 'closed') {
         await reply('This issue is closed, so it cannot be claimed.');
         return 'closed';
-    }
-    if (issue.assignees.some(isAuthor)) {
-        return 'unchanged';
     }
     if (issue.assignees.length > 0) {
         await reply(`This issue is already assigned to ${assigneeNames(issue)}.`);
         return 'taken';
     }
 
-    const updated = await assignOnce(request, issuePath, author);
-    if (!hasClaimDetails(updated)) {
-        await reply('I could not verify the assignment. Please check the assignee list or ask a maintainer.');
-        return 'unverified';
+    const {updated, rejected} = await assignOnce(request, issuePath, author);
+    if (rejected) {
+        await reply('The assignment did not succeed. A maintainer can assign the issue to you.');
+        return 'failed';
     }
     // A maintainer can change the issue during the claim. Undoing the assignment could undo their work.
-    if (updated.state === 'closed') {
+    if (updated?.state === 'closed') {
         await reply('This issue was closed during your claim. Please check with a maintainer before starting work.');
         return 'closed';
     }
-    // GitHub can return 201 even when it silently ignores an ineligible user.
-    if (updated.assignees.length === 0) {
-        await reply('The assignment did not succeed. A maintainer can assign the issue to you.');
-        return 'failed';
+    if (!updated || updated.assignees.length === 0) {
+        await reply('I could not verify the assignment. Please check the assignee list or ask a maintainer.');
+        return 'unverified';
     }
     if (updated.assignees.length !== 1 || !isAuthor(updated.assignees[0])) {
         await reply(`This issue is now assigned to ${assigneeNames(updated)}. Please check with a maintainer before starting work.`);
@@ -94,7 +100,10 @@ async function request(method, url, body) {
         body: body ? JSON.stringify(body) : undefined,
     });
     if (!response.ok) {
-        throw new Error(`GitHub API ${method} ${url}: ${response.status} ${await response.text()}`);
+        const detail = await response.text().catch(() => response.statusText);
+        const error = new Error(`GitHub API ${method} ${url}: ${response.status} ${detail}`);
+        error.status = response.status;
+        throw error;
     }
     return response.json();
 }

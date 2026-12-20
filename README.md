@@ -425,11 +425,11 @@ To work on an open issue that nobody is assigned to, post this as a comment of i
 @MageLens I am working on this
 ```
 
-You don’t need write access. A thumbs-up confirms that the issue was open and you were its only assignee when MageLens checked. If the issue is closed or assigned to someone else, you get a short reply. Repeating a claim while you’re assigned changes nothing.
+You don’t need write access. A thumbs-up confirms that the issue was open and you were its only assignee when MageLens checked. If you’re already assigned, repeating the command does nothing, even on a closed issue. Otherwise, you get a short reply if the issue is closed or assigned to someone else.
 
 GitHub’s [assignment API](https://docs.github.com/en/rest/issues/assignees#add-assignees-to-an-issue) has no way to check availability and assign you in one step. If a maintainer closes the issue or assigns someone else during your claim, you may still appear as an assignee. MageLens reports the conflict and leaves the assignments for a maintainer to review.
 
-If GitHub’s response is lost, MageLens checks the issue once without retrying the assignment. It tells you if it can’t verify the result.
+If GitHub’s response is lost, MageLens checks the issue once without retrying the assignment. An empty assignee list at that point can mean GitHub is still processing the request. MageLens tells you it couldn’t verify the result.
 
 ## License
 

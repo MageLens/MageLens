@@ -14,7 +14,7 @@ const workflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/clai
 // returns 201, without that user in the returned assignees.
 function fakeGitHub({
     state = 'open', assignees = [], assignable = ['contributor', 'rival'],
-    beforeAssign, failAssign = false, loseResponse = false, failVerification = false,
+    beforeAssign, assignmentStatus, loseResponse = false, failVerification = false,
 } = {}) {
     const issue = {number: 199, state, assignees: assignees.map(login => ({login}))};
     const calls = [];
@@ -28,8 +28,10 @@ function fakeGitHub({
         }
         if (method === 'POST' && url === '/repos/MageLens/MageLens/issues/199/assignees') {
             beforeAssign?.(issue);
-            if (failAssign) {
-                throw new Error('GitHub API POST /repos/MageLens/MageLens/issues/199/assignees: 500');
+            if (assignmentStatus) {
+                const error = new Error(`GitHub API POST ${url}: ${assignmentStatus}`);
+                error.status = assignmentStatus;
+                throw error;
             }
             if (!Array.isArray(body?.assignees)) {
                 throw new Error('GitHub API POST /repos/MageLens/MageLens/issues/199/assignees: 422');
@@ -112,13 +114,15 @@ test('an open unassigned issue is assigned to the comment author and confirmed',
     ]);
 });
 
-test('a repeated claim by the assignee changes nothing', async () => {
-    for (const assignees of [['Contributor'], ['rival', 'Contributor']]) {
-        const github = fakeGitHub({assignees});
-        assert.equal(await claim(github.request, event()), 'unchanged');
-        assert.deepEqual(writes(github.calls), []);
-    }
-});
+for (const state of ['open', 'closed']) {
+    test(`repeated claims by existing assignees are silent on ${state} issues`, async () => {
+        for (const assignees of [['Contributor'], ['rival', 'Contributor']]) {
+            const github = fakeGitHub({state, assignees});
+            assert.equal(await claim(github.request, event()), 'unchanged');
+            assert.deepEqual(writes(github.calls), []);
+        }
+    });
+}
 
 test('an incomplete initial issue cannot trigger an assignment', async () => {
     const github = fakeGitHub({state: null});
@@ -188,12 +192,38 @@ test('a lost response after assignment is confirmed from one fresh read', async 
     assertClaimCalls(github.calls, {verify: true, confirm: true});
 });
 
-test('an assignment error is reported as a failure when the issue is still unassigned', async () => {
-    const github = fakeGitHub({failAssign: true});
+test('a rejected assignment is reported as a failure', async () => {
+    const github = fakeGitHub({assignmentStatus: 422});
     assert.equal(await claim(github.request, event()), 'failed');
     assert.deepEqual(github.issue.assignees, []);
-    assertClaimCalls(github.calls, {verify: true});
+    assertClaimCalls(github.calls, {verify: false});
     assert.match(replies(github.calls)[0], /^@contributor The assignment did not succeed/);
+});
+
+test('verification can see an empty list before a disconnected assignment finishes', async () => {
+    let finishAssignment;
+    const github = fakeGitHub({beforeAssign(issue) {
+        finishAssignment = () => issue.assignees.push({login: 'contributor'});
+        throw new Error('Connection lost while GitHub is processing the assignment');
+    }});
+    const outcome = await claim(github.request, event());
+    assert.deepEqual(github.issue.assignees, []);
+    finishAssignment();
+    assert.deepEqual(github.issue.assignees, [{login: 'contributor'}]);
+    assert.equal(outcome, 'unverified');
+    assertClaimCalls(github.calls, {verify: true});
+    assert.match(replies(github.calls)[0], /could not verify/i);
+    assert.doesNotMatch(replies(github.calls)[0], /did not succeed/);
+});
+
+test('an empty verification after a timeout or server error is inconclusive', async () => {
+    for (const assignmentStatus of [408, 500]) {
+        const github = fakeGitHub({assignmentStatus});
+        assert.equal(await claim(github.request, event()), 'unverified');
+        assert.deepEqual(github.issue.assignees, []);
+        assertClaimCalls(github.calls, {verify: true});
+        assert.match(replies(github.calls)[0], /could not verify/i);
+    }
 });
 
 test('a failed verification leaves the outcome unknown even when the assignment was saved', async () => {
