@@ -12,12 +12,13 @@ const {writeIndex, templateLimitations} = require('./report-index.cjs');
 const {writeReport: writeHtmlValidationReport} = require('./html-validation.cjs');
 const {buildCoverage} = require('./combined-report/data.cjs');
 const {writeCombinedReport} = require('./combined-report/index.cjs');
+const {templateReport} = require('./template-report.cjs');
 const {writeDatabase} = require('./report-database.cjs');
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const run = read('coverage/run.json');
 const php = read('coverage/php/coverage-summary.json');
 const js = read('coverage/js/coverage-summary.json');
-const templates = read('coverage/templates/coverage-summary.json');
+const templates = templateReport(read('coverage/templates/coverage-summary.json'));
 const includeMachineReport = process.argv.includes('--include-machine-report');
 const mapRecords = includeMachineReport ? {} : {files: ({path, reason, lines, declarations}) => ({path, reason, lines,
     declarations: declarations.map(({id, state, startLine, endLine, highlightEndLine}) => ({id, state, startLine, endLine, highlightEndLine}))})};
@@ -69,7 +70,7 @@ const metrics = {
     xml: {label: 'XML configuration lines', percent: xml.percent},
     php: {label: 'PHP lines', percent: php.percent},
     js: {label: 'JavaScript statements', percent: js.total.statements.total ? js.total.statements.pct : 0},
-    templates: {label: 'Template executable lines', percent: templates.lines.percent}
+    templates: {label: 'Template executable lines', status: templates.status, percent: templates.lines.percent}
 };
 const generatedAt = new Date().toISOString();
 const htmlValidation = writeHtmlValidationReport(run);
@@ -82,11 +83,11 @@ fs.writeFileSync('coverage/summary.json', JSON.stringify(versionReportData({run:
 fs.mkdirSync('coverage/badges', {recursive: true});
 fs.writeFileSync(`coverage/badges/${runner}.svg`, cypressBadge(tests, runner));
 for (const [type, metric] of Object.entries(metrics)) {
-    fs.writeFileSync(`coverage/badges/${type}.svg`, badge(type, metric.percent));
+    fs.writeFileSync(`coverage/badges/${type}.svg`, badge(type, metric.percent, metric.status));
 }
 const executed = outcomes[runner].passed + outcomes[runner].failed;
 if (process.argv.includes('--update-readme')) setBadgeSection(`[![${label}: ${outcomes[runner].passed}/${executed} passed](coverage/badges/${runner}.svg)](coverage/index.html)\n` + Object.entries(metrics).map(([type, metric]) =>
-    `[![${metric.label}: ${formatPercent(metric.percent)}](coverage/badges/${type}.svg)](coverage/${type}/index.html)`
+    `[![${metric.label}: ${formatPercent(metric.percent, metric.status)}](coverage/badges/${type}.svg)](coverage/${type}/index.html)`
 ).join('\n') + `\n\nFull ${label} run: \`${run.id}\` · ${generatedAt}`);
 fs.rmSync('coverage/.active-run', {force: true});
 console.log('Verified all reports, current PHP collection and unchanged original sources.');

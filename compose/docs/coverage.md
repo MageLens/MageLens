@@ -161,6 +161,17 @@ The template badge measures **executable template lines**: starting lines of bin
 
 **DOM presence** is reported separately. Hidden elements count as present, while fetching HTML alone does not. Templates with unsupported execution syntax remain visible with an explanation of the available DOM coverage.
 
+If the run receives no template observation records, execution and DOM presence both show **N/A**. Check collection before adding tests. Inline scripts also drop out of JavaScript line totals, while PHP in the same PHTML files still counts.
+
+| Template observations | Execution | DOM presence |
+| --- | --- | --- |
+| No records (`inventory_only`) | N/A | N/A |
+| Records, no hits on eligible units (`collected`) | 0% | 0% |
+| Only inline scripts ran, no template entered the DOM (`collected`) | Based on executed lines | 0% |
+| Records, static markup only (`collected`) | N/A | Measured separately |
+
+Read `metrics.templates.status` in `coverage/summary.json` or `status` in `coverage/templates/coverage-summary.json`. Both use `null` for an unavailable percentage. For `inventory_only`, the detailed report keeps the unit counts in `inventory` and the source locations in `templates`. Measured totals and missed counts are zero. Once any record arrives, eligible templates with no hits count as uncovered.
+
 ## HTML validation
 
 Tests can audit the HTML of selected pages. Validation is opt-in: only pages for which a test calls `mageLensValidateHtml` are audited, and a run without calls is shown as not audited.
@@ -339,12 +350,13 @@ For `<config_path>`, Magento must resolve the job’s store configuration path a
 | --- | --- |
 | `manifest` | One row per collector: `php`, `js`, `template` and `xml`, named as in `records.source_type`, and `test-attribution`. `measurements` has a row when the run used [`--measure`](#run-measurements). `status` is `collected`, `not_collected`, `inventory_only` or `in_progress`; `scope` says what is measured; `limitations` is a JSON array of `{id, count, description}` for what could not be measured; `export_paths` is a JSON array of the detailed exports. Every row repeats `schema_version`, `run_id`, `generated_at` and `commit_sha` (`NULL` when it cannot be read from the checkout). |
 | `records` | One eligible unit per row: `record_type`, `source_type`, `metric`, `record_key`, `file_path`, `module_name`, `start_line`, `end_line`. Uncovered units are included; unmeasurable code has no row. |
+| `record_coverage` | Every inventory record with a `covered` value of `1` for a hit, `0` for a measured miss or `NULL` for missing observations. |
 | `hits` | Positive observations only, by `record_id`. `hit_count` is the number of observations the collector counted: executions of a statement, function or branch, the sum over the units of a template or XML line, or the observations of a template in a document. It is `NULL` where the collector records only that the unit ran (PHP lines). |
 | `attempts` | One row per test attempt from [`coverage/attribution/`](#per-test-attribution): `attempt_key` (the recorded attempt ID), `runner`, `spec`, `title_path` (JSON), `test_name`, `retry`, `project`, `started_at`, `finished_at`, `outcome`. Empty while `test-attribution` is `not_collected`. |
 | `attempt_hits`, `unattributed_hits` | Which attempt reached which record, and execution outside any attempt, with `hit_count` as in `hits`. Template executable lines and DOM presence are not attributed; see the `test-attribution` limitations. |
 | `record_attempts` | View joining records, attempts and their hits, for questions such as which tests ran a file. |
 | `metric_totals`, `module_totals`, `file_totals` | Views with `total`, `covered` and `percent` per metric for the run, a module or a file, summed from counts. `percent` has two decimals and matches the source's report: JavaScript truncates as Istanbul does, PHP and templates round, XML is formatted as the XML report shows it. |
-| `uncovered_records` | View of eligible units without a hit. |
+| `uncovered_records` | View of measured misses only (`record_coverage.covered = 0`). |
 | `measurement_environment`, `measurement_stages`, `measurement_sizes` | [Run measurements](#run-measurements), only with `--measure`. |
 
 `file_path` is relative to the Magento root (`src/`). `module_name` is the name registered in the module's `etc/module.xml` for `app/code`, `design/<area>/<Vendor>/<theme>` for local themes and `vendor/<vendor>/<package>` for opted-in packages.
@@ -360,7 +372,13 @@ For `<config_path>`, Magento must resolve the job’s store configuration path a
 | `xml` | `observers`, `plugins`, `preferences`, `virtual-types`, `arguments`, `lifecycles` | A declaration in one eligible configuration area. |
 | `xml` | `layout` | A layout declaration whose effects are measured; its lines also count in XML `lines`. |
 
-A metric is the pair of `source_type` and `metric`: PHP `lines` and XML `lines` are different metrics. Metrics have different denominators, so never add or compare their totals. `record_key` identifies a unit within its file and metric for the sources of this run: a line number, the collector's statement, function or branch identifier, or `<declaration>@<area>` for XML declarations. Keys of a file can change when the file changes, so compare runs by file and line only for unchanged sources (`commit_sha`). A file or metric without eligible units has no rows. A collector with status `collected` and no hits has uncovered code; `not_collected` means there is no data, which is not 0%. `inventory_only` means the eligible units are listed without observations: the template collector found no observation records, so its records have no hits and are not measured as uncovered. `schema_version` and `PRAGMA user_version` increase when a table, column, view or documented value is removed, renamed or changes meaning; additions keep the version.
+A metric is the pair of `source_type` and `metric`: PHP `lines` and XML `lines` are different metrics. Metrics have different denominators, so never add or compare their totals. `record_key` identifies a unit within its file and metric for the sources of this run: a line number, the collector's statement, function or branch identifier, or `<declaration>@<area>` for XML declarations. Keys of a file can change when the file changes, so compare runs by file and line only for unchanged sources (`commit_sha`). A file or metric without eligible units has no rows.
+
+Check `manifest.status` before interpreting a zero. With `collected`, eligible units without hits are uncovered. With `not_collected`, there are no records. With `inventory_only`, the units remain in `records` and none appear in `uncovered_records`.
+
+**SQLite schema version 2** counts only measured units in all three totals views. Inventory-only rows have `total = 0`, `covered = 0` and `percent IS NULL`. The module view also counts zero measured files. Use `total > 0` when ranking coverage or looking for files with zero hits. For version 1 databases, filter by `manifest.status = 'collected'` before using totals or missed units.
+
+`schema_version` and `PRAGMA user_version` increase when a table, column, view or documented value is removed, renamed or changes meaning. Additions keep the version.
 
 Query it read-only with any client based on SQLite 3.37 or newer, or with `node:sqlite` through `./bin/runner node`. For example, the least covered PHP files of a module and the uncovered lines of one file:
 

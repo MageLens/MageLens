@@ -9,6 +9,7 @@ const {coverageHeadings, headings} = require('./report-views/collectors.cjs');
 const {writeAttemptPages} = require('./report-views/attempts.cjs');
 const {directoryView, writeLanguagePages} = require('./combined-report/index.cjs');
 const {createSourceReader} = require('./share-report-source.cjs');
+const {inventoryNote} = require('./template-report.cjs');
 const localTemplate = require('./report-views/template.cjs');
 
 function templateLimitations(templates) {
@@ -74,7 +75,8 @@ function writeIndex({run, generatedAt, templates, outcomes, htmlValidation, comb
     fs.copyFileSync(path.join(__dirname, 'report-views', 'overview.js'), path.join(directory, 'overview.js'));
     writePage(directory, 'index.html', {
         title: 'MageLens coverage report',
-        body: localTemplate('results', {sections, suites}),
+        body: (templates.status === 'inventory_only' ? render('overview', {intro: inventoryNote}) : '') +
+            localTemplate('results', {sections, suites}),
         scripts: ['overview.js', 'combined/tree.js'],
         footer: localTemplate('index-footer', {run: run.id, generatedAt})
     });

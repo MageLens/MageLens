@@ -4,6 +4,7 @@
 
 const path = require('node:path').posix;
 const {hierarchy, render, renderDirectory, writePage, writeStyles, writeTreeScript} = require('@magelens/core/shared-coverage/v1');
+const {inventoryNote} = require('../template-report.cjs');
 const {createSourceReader} = require('../share-report-source.cjs');
 const {coverageHeadings, metricCell, sourceBody, counterDetails} = require('../report-views/collectors.cjs');
 const {types, scopedFile} = require('./data.cjs');
@@ -59,6 +60,9 @@ function writeTree(files, readSource, {directory, target, title, mode, intro, no
         return {path, extension, covered, total, partial: Number(warnings.length > 0), href};
     });
     const directories = hierarchy.directoryTotals(files);
+    if (files.some(file => file.dimensions.template?.inventoryOnly || file.dimensions.js?.inventoryOnly)) {
+        notes = [...(notes || []), inventoryNote];
+    }
     writePage(output, listing, {title, style, breadcrumbs: [{href: overview, label: label || 'Coverage report'}],
         body: render('overview', {intro, notes}) + directoryView(directories, viewFiles, {overviewHref: overview}) + render('overview', {links}),
         scripts: [path.dirname(target) === 'combined' ? 'tree.js' : '../combined/tree.js']});

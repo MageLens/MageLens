@@ -90,6 +90,54 @@ test('reporting still rejects application coverage outside the discovered scope'
         error => error.status !== 0 && error.stderr.toString().includes(`Browser coverage outside the discovered scope: ${file}`));
 });
 
+test('native reports distinguish inventory from an eligible template with zero hits', t => {
+    const {write} = fixture(t);
+    const read = file => fs.readFileSync('coverage/templates/' + file, 'utf8');
+    for (const collected of [false, true]) {
+        if (collected) write('coverage/raw/templates/empty.mtc', JSON.stringify({schemaVersion: 2, recordId: 'empty', ids: [], hits: {}}));
+        const output = execFileSync(process.execPath, [projectFile('bin/report-browser.cjs')], {encoding: 'utf8'});
+        const report = JSON.parse(read('coverage-summary.json'));
+        const [entry] = report.templates;
+        const expected = {total: Number(collected), covered: 0, uncovered: Number(collected), percent: collected ? 0 : null};
+        assert.equal(report.status, collected ? 'collected' : 'inventory_only');
+        assert.equal(entry.statements.length, 1);
+        assert.deepEqual(report.lines, expected);
+        assert.deepEqual(report.statements, expected);
+        assert.deepEqual(entry.lineSummary, expected);
+        assert.deepEqual(entry.statementSummary, expected);
+        assert.equal(report.summary.percent, expected.percent);
+        assert.equal(report.summary.uncovered, expected.uncovered);
+        assert.equal(report.summary.unsupported, 0);
+        for (const directory of report.directories) {
+            assert.deepEqual(directory.lines, expected);
+            assert.deepEqual(directory.statements, expected);
+            assert.equal(directory.dom.total, expected.total);
+            assert.equal(directory.dom.percent, expected.percent);
+            assert.equal(directory.unsupported, 0);
+        }
+        const detail = 'files/' + entry.id + '.html';
+        for (const page of ['all.html', detail, ...report.directories.map(directory => directory.report)]) {
+            const html = read(page);
+            if (collected) {
+                assert.match(html, />0\.00%<\/td>/);
+                assert.doesNotMatch(html, /inventory only/);
+            } else {
+                assert.match(html, /inventory only/i);
+                assert.match(html, />N\/A<\/td>/);
+                assert.doesNotMatch(html, /0\.00%|0 \/ 1|class="line uncovered"/);
+            }
+        }
+        if (collected) {
+            assert.match(read(detail), /class="line uncovered"/);
+            assert.match(output, /Template execution: 0\/1 lines/);
+        } else {
+            assert.match(output, /Template execution: N\/A/);
+            assert.match(output, /Template DOM coverage: N\/A/);
+            assert.match(output, /inventory only/i);
+        }
+    }
+});
+
 test('template scripts appear only in template coverage and unvisited JS files retain zeros', t => {
     const {base, write} = fixture(t);
     const file = `${base}/view/frontend/templates/example.phtml`;
@@ -104,7 +152,10 @@ test('template scripts appear only in template coverage and unvisited JS files r
     execFileSync(process.execPath, [`${projectRoot}/bin/report-browser.cjs`], {encoding: 'utf8'});
     const summary = JSON.parse(fs.readFileSync('coverage/js/coverage-summary.json'));
     assert.ok(Object.keys(summary).every(key => key === 'total' || key.endsWith('.js')));
-    const template = JSON.parse(fs.readFileSync('coverage/templates/coverage-summary.json')).templates.find(entry => entry.path === file);
+    const templates = JSON.parse(fs.readFileSync('coverage/templates/coverage-summary.json'));
+    assert.equal(templates.status, 'collected');
+    assert.equal(templates.summary.percent, 0, 'Executing an inline statement does not imply DOM presence');
+    const template = templates.templates.find(entry => entry.path === file);
     assert.equal(template.statementSummary.total, 2);
     assert.equal(template.statementSummary.covered, 1);
     assert.equal(template.functionSummary.total, 1);
