@@ -147,6 +147,9 @@ plan_migration() {
     if [[ -f "$migration/plan" ]]; then
         [[ $(head -1 "$migration/plan") == "$shop" ]] || fail 'This destination belongs to another migration. Use an empty workspace.'
         if [[ -f .runtime/installed ]]; then
+            if [[ -n "$requested_platform" && -z "$installed_platform" ]]; then
+                fail "Cannot confirm --$requested_platform for this completed migration. Restore .runtime/install-profile and retry."
+            fi
             check_requested_platform "$installed_platform"
             say "Already migrated. Continue editing $ROOT/src/ and run ./bin/run-coverage. Nothing was copied."
             exit 0

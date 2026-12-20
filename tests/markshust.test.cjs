@@ -45,7 +45,7 @@ for (const entry of ['install.sh', 'bin/install']) {
     });
 }
 
-test('repeating a completed Mage-OS migration changes nothing and refuses the other platform', t => {
+function completedMigration(t, platform) {
     const {dir} = fixture(t);
     const workspace = path.join(dir, 'copy');
     for (const file of ['install.sh', 'dependencies.yaml', 'bin/install', 'bin/common', 'bin/dependencies',
@@ -53,13 +53,18 @@ test('repeating a completed Mage-OS migration changes nothing and refuses the ot
         fs.mkdirSync(path.dirname(path.join(workspace, file)), {recursive: true});
         fs.copyFileSync(path.join(root, file), path.join(workspace, file));
     }
-    const saved = {'install-profile': 'luma cypress mageos 8.5 fast\n', installed: '7\n',
+    const saved = {'install-profile': `luma cypress ${platform} 8.5 fast\n`, installed: '7\n',
         'markshust/plan': fs.realpathSync(path.join(dir, 'shop')) + '\n'};
     for (const [file, contents] of Object.entries(saved)) {
         fs.mkdirSync(path.dirname(path.join(workspace, '.runtime', file)), {recursive: true});
         fs.writeFileSync(path.join(workspace, '.runtime', file), contents);
     }
     const migrate = (...args) => spawnSync('bash', [path.join(workspace, 'install.sh'), '--from-markshust', 'shop', ...args], {cwd: dir, encoding: 'utf8'});
+    return {workspace, saved, migrate};
+}
+
+test('repeating a completed Mage-OS migration changes nothing and refuses the other platform', t => {
+    const {workspace, saved, migrate} = completedMigration(t, 'mageos');
     for (const args of [[], ['--mageos']]) {
         const result = migrate(...args);
         assert.equal(result.status, 0, result.stderr);
@@ -72,6 +77,35 @@ test('repeating a completed Mage-OS migration changes nothing and refuses the ot
         assert.equal(fs.readFileSync(path.join(workspace, '.runtime', file), 'utf8'), contents);
     }
 });
+
+for (const [platform, vendor] of [['magento', 'magento'], ['mageos', 'mage-os']]) {
+    for (const dryRun of [false, true]) {
+        test(`repeated ${platform} ${dryRun ? 'preview' : 'migration'} requests the missing profile before confirming a platform`, t => {
+            const {workspace, saved, migrate} = completedMigration(t, platform);
+            const profile = path.join(workspace, '.runtime/install-profile');
+            const composer = path.join(workspace, 'src/composer.json');
+            const project = JSON.stringify({name: `${vendor}/project-community-edition`});
+            fs.mkdirSync(path.dirname(composer));
+            fs.writeFileSync(composer, project);
+            fs.unlinkSync(profile);
+            const args = dryRun ? ['--dry-run'] : [];
+            for (const flag of ['--magento', '--mageos']) {
+                const result = migrate(...args, flag);
+                assert.equal(result.status, 1);
+                assert.match(result.stderr, /Restore \.runtime\/install-profile/);
+                assert.doesNotMatch(result.stderr, /does not match|pass --\./);
+            }
+            const unchanged = migrate(...args);
+            assert.equal(unchanged.status, 0, unchanged.stderr);
+            assert.match(unchanged.stdout, /Already migrated/);
+            assert.equal(fs.existsSync(profile), false);
+            assert.equal(fs.readFileSync(composer, 'utf8'), project);
+            for (const file of ['installed', 'markshust/plan']) {
+                assert.equal(fs.readFileSync(path.join(workspace, '.runtime', file), 'utf8'), saved[file]);
+            }
+        });
+    }
+}
 
 for (const [detected, name] of [['magento', 'Magento Open Source'], ['mageos', 'Mage-OS']]) {
     for (const requested of ['', 'magento', 'mageos']) {
