@@ -12,6 +12,30 @@ const isClaim = body => typeof body === 'string' && body.trim().toLowerCase() ==
 const shouldHandle = event => event.action === 'created' && !event.issue.pull_request &&
     event.comment.user.type !== 'Bot' && isClaim(event.comment.body);
 
+const hasClaimDetails = issue => ['open', 'closed'].includes(issue?.state) && Array.isArray(issue.assignees) &&
+    issue.assignees.every(assignee => typeof assignee?.login === 'string' && assignee.login.length > 0);
+
+const assigneeNames = issue => issue.assignees.map(assignee => assignee.login).join(', ');
+
+async function assignOnce(request, issuePath, author) {
+    try {
+        const updated = await request('POST', `${issuePath}/assignees`, {assignees: [author]});
+        if (hasClaimDetails(updated)) {
+            return updated;
+        }
+    } catch (error) {
+        console.error(error.message);
+    }
+
+    // GitHub may have saved the assignment even if the response never reached us.
+    try {
+        return await request('GET', issuePath);
+    } catch (error) {
+        console.error(error.message);
+        return null;
+    }
+}
+
 async function claim(request, event) {
     const repository = `/repos/${event.repository.owner.login}/${event.repository.name}`;
     const issuePath = `${repository}/issues/${event.issue.number}`;
@@ -20,7 +44,10 @@ async function claim(request, event) {
     const reply = body => request('POST', `${issuePath}/comments`, {body: `@${author} ${body}`});
 
     const issue = await request('GET', issuePath);
-    if (issue.state !== 'open') {
+    if (!hasClaimDetails(issue)) {
+        throw new Error('Cannot check whether this issue is available to claim.');
+    }
+    if (issue.state === 'closed') {
         await reply('This issue is closed, so it cannot be claimed.');
         return 'closed';
     }
@@ -28,19 +55,28 @@ async function claim(request, event) {
         return 'unchanged';
     }
     if (issue.assignees.length > 0) {
-        await reply(`This issue is already assigned to ${issue.assignees.map(assignee => assignee.login).join(', ')}.`);
+        await reply(`This issue is already assigned to ${assigneeNames(issue)}.`);
         return 'taken';
     }
-    let assigned = false;
-    try {
-        // GitHub answers 201 even when it cannot assign the user; only the returned assignees tell.
-        assigned = (await request('POST', `${issuePath}/assignees`, {assignees: [author]})).assignees.some(isAuthor);
-    } catch (error) {
-        console.error(error.message);
+
+    const updated = await assignOnce(request, issuePath, author);
+    if (!hasClaimDetails(updated)) {
+        await reply('I could not verify the assignment. Please check the assignee list or ask a maintainer.');
+        return 'unverified';
     }
-    if (!assigned) {
+    // A maintainer can change the issue during the claim. Undoing the assignment could undo their work.
+    if (updated.state === 'closed') {
+        await reply('This issue was closed during your claim. Please check with a maintainer before starting work.');
+        return 'closed';
+    }
+    // GitHub can return 201 even when it silently ignores an ineligible user.
+    if (updated.assignees.length === 0) {
         await reply('The assignment did not succeed. A maintainer can assign the issue to you.');
         return 'failed';
+    }
+    if (updated.assignees.length !== 1 || !isAuthor(updated.assignees[0])) {
+        await reply(`This issue is now assigned to ${assigneeNames(updated)}. Please check with a maintainer before starting work.`);
+        return 'conflict';
     }
     await request('POST', `${repository}/issues/comments/${event.comment.id}/reactions`, {content: '+1'});
     return 'assigned';
