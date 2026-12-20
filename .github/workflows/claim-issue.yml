@@ -1,0 +1,35 @@
+# Copyright (c)  MageLens
+# SPDX-License-Identifier: Elastic-2.0
+# License: see LICENSE in the repository root.
+
+name: Claim an issue
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  issues: write
+
+# queue: max keeps every pending claim; without it a newer run cancels the pending one and that claim gets no answer.
+concurrency:
+  group: claim-issue-${{ github.event.issue.number }}
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  claim:
+    name: Assign the issue to the commenter
+    if: ${{ !github.event.issue.pull_request && github.event.comment.user.type != 'Bot' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # issue_comment runs from the default branch, so no contributor code is checked out.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/claim-issue.cjs
+          sparse-checkout-cone-mode: false
+      - name: Claim the issue
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .github/scripts/claim-issue.cjs
