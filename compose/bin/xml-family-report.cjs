@@ -41,11 +41,23 @@ function observeFamilyEffect(item, event, evidence) {
     return covered;
 }
 
-function familyWarnings(item, path) {
+function finishCron(item, warnings) {
+    if (item.binding?.kind !== 'config_path' || item.hits || !warnings.length) return;
+    item.supported = item.effective = false;
+    item.state = item.effectStates['cron-schedule-evaluated'] = 'unmeasured';
+    item.outcome = warnings.length === 1 ? warnings[0].outcome : 'ambiguous';
+    item.reason = warnings.map(warning => warning.reason).sort().join('. ');
+}
+
+const finalizers = {cron: finishCron};
+
+function finishFamilyDeclaration(item, path) {
     const warnings = item.evidence.filter(event => limitations.has(event.outcome)).map(event => ({
         path, declaration: item.id, area: event.area, effect: event.type, outcome: event.outcome, reason: event.reason
     }));
-    return [...new Map(warnings.map(warning => [JSON.stringify(warning), warning])).values()];
+    const unique = [...new Map(warnings.map(warning => [JSON.stringify(warning), warning])).values()];
+    finalizers[item.family]?.(item, unique);
+    return unique;
 }
 
 function familyOutcomes(item) {
@@ -56,4 +68,4 @@ function familyOutcomes(item) {
     });
 }
 
-module.exports = {startFamilyDeclaration, observeFamilyEffect, familyWarnings, familyOutcomes, countsAsFamilyCoverage};
+module.exports = {startFamilyDeclaration, observeFamilyEffect, finishFamilyDeclaration, familyOutcomes, countsAsFamilyCoverage};

@@ -226,7 +226,7 @@ test('a completed migration is a no-op even when the source services are stopped
         echo 7 > .runtime/installed
         echo local > src/edit
         markshust=../shop dry_run=0 requested_project='' requested_domain='' demo=0 php_requested=0
-        requested_platform= previous_platform=magento MAGELENS_THEME=luma
+        requested_platform= installed_platform=magento MAGELENS_THEME=luma
         preflight() { exit 99; }
         plan_migration
         exit 98`);

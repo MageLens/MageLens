@@ -335,7 +335,8 @@ function manifests(directory, version = '1.0.0') {
     }}));
 }
 
-test('changing browser versions updates both manifests before npm ci, without changing other settings', t => {
+for (const contributor of [false, true]) {
+test(`${contributor ? 'contributor' : 'runtime'} dependency synchronization preserves its runners and other settings`, t => {
     const directory = workspace(t);
     manifests(directory);
     let resolutions = 0;
@@ -350,19 +351,20 @@ test('changing browser versions updates both manifests before npm ci, without ch
         fs.writeFileSync(path.join(options.cwd, 'package-lock.json'), JSON.stringify(lock));
     };
     const selected = browserVersions;
-    assert.equal(syncDependencies(directory, selected, resolve), true);
+    assert.equal(syncDependencies(directory, selected, resolve, {contributor}), true);
     const result = JSON.parse(fs.readFileSync(path.join(directory, 'package.json')));
-    for (const [key, name] of Object.entries(browserPackages)) assert.equal(result.devDependencies[name], key === 'PLAYWRIGHT_VERSION' ? undefined : manifestPin(key, selected[key]));
+    for (const [key, name] of Object.entries(browserPackages)) assert.equal(result.devDependencies[name], !contributor && key === 'PLAYWRIGHT_VERSION' ? undefined : manifestPin(key, selected[key]));
     assert.equal(result.devDependencies.unrelated, '3.0.0');
     assert.deepEqual(result.nyc, {include: ['keep']});
-    assert.equal(syncDependencies(directory, selected, resolve), false);
+    assert.equal(syncDependencies(directory, selected, resolve, {contributor}), false);
     assert.equal(resolutions, 1, 'An unchanged rerun must not resolve dependencies again');
 
     const installedLock = JSON.parse(fs.readFileSync(path.join(directory, 'package-lock.json')));
     const changedArchive = {...selected, CORE_SHA512: 'ff'.repeat(64)};
-    assert.throws(() => syncDependencies(directory, changedArchive, resolve), /npm did not resolve the configured @magelens\/core/);
+    assert.throws(() => syncDependencies(directory, changedArchive, resolve, {contributor}), /npm did not resolve the configured @magelens\/core/);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(directory, 'package-lock.json'))), installedLock);
 });
+}
 
 test('failed dependency resolution preserves the working manifest and lock', t => {
     const directory = workspace(t);

@@ -17,7 +17,12 @@ markshust=''
 migrated=0
 dry_run=0
 usage='Usage: ./install.sh [--from-markshust PATH [--dry-run]] [--build-from-source] [--project-name NAME] [--php 8.4|8.5] [--magento|--mageos] [--hyva] [--playwright] [--debug] [--demo] [--container-only] [domain]'
-previous_platform=$MAGELENS_PLATFORM
+# A failed first import may have saved a profile before validating the project.
+# Once copying starts, the profile belongs to that installation.
+installed_platform=''
+if [[ -f .runtime/install-profile && ( -f src/.application-source-copying || -f src/.application-source-ready || -f .runtime/installed ) ]]; then
+    installed_platform=$MAGELENS_PLATFORM
+fi
 export MAGELENS_THEME=luma MAGELENS_RUNNER=cypress MAGELENS_MODE=fast
 while (( $# )); do
     argument=$1
@@ -69,14 +74,27 @@ while (( $# )); do
     esac
     shift
 done
-# Keep the platform of an existing installation or a copied project.
+# A copy can outlive its profile and stop before composer.json arrives.
+# Only resume origins accepted by docker/php/expose-source.sh.
+copy_marker=src/.application-source-copying
+if [[ ! -f src/.application-source-ready && ( -e "$copy_marker" || -L "$copy_marker" ) ]]; then
+    [[ -f "$copy_marker" && ! -L "$copy_marker" ]] || fail 'Invalid source copy marker.'
+    case "$(<"$copy_marker")" in
+        "/bootstrap/magento-$MAGENTO_VERSION"|/opt/magento|/legacy) copy_platform=magento ;;
+        "/bootstrap/mageos-$MAGEOS_VERSION") copy_platform=mageos ;;
+        *) fail 'Invalid source copy origin. Restore the original dependency versions before resuming.' ;;
+    esac
+    [[ -z "$installed_platform" || "$installed_platform" == "$copy_platform" ]] ||
+        fail 'The interrupted source copy conflicts with the saved platform. Restore the original install profile.'
+    installed_platform=$copy_platform
+elif [[ ! -f .runtime/install-profile && ! -f src/composer.json && ( -f .runtime/installed || -f src/.application-source-ready ) ]]; then
+    fail 'Cannot determine the platform of this installation. Restore .runtime/install-profile or src/composer.json.'
+fi
 if [[ -n "$requested_platform" ]]; then
     MAGELENS_PLATFORM=$requested_platform
-elif [[ -f .runtime/install-profile ]]; then
-    MAGELENS_PLATFORM=$previous_platform
-elif [[ -f src/composer.json ]] && ! grep -qE '"mage-os/product-community-edition"[[:space:]]*:|"name"[[:space:]]*:[[:space:]]*"mage-os/' src/composer.json; then
-    MAGELENS_PLATFORM=magento
-else
+elif [[ -n "$installed_platform" ]]; then
+    MAGELENS_PLATFORM=$installed_platform
+elif [[ ! -f .runtime/install-profile ]]; then
     MAGELENS_PLATFORM=mageos
 fi
 if [[ -n "$markshust" ]]; then
@@ -91,15 +109,8 @@ elif [[ -d .runtime/markshust || -f src/.magelens-markshust ]]; then
     migrated=1
 fi
 if (( demo )); then validate_record_storage; fi
-select_platform
-store_label="$MAGELENS_PLATFORM_NAME $MAGELENS_PLATFORM_VERSION"
-if (( migrated )); then
-    store_theme="existing theme"
-    store_label="migrated store"
-    if [[ -n "$markshust" ]]; then store_label="$store_name $store_version"; fi
-fi
-if [[ -f src/.application-source-ready && -f .runtime/install-profile && "$previous_platform" != "$MAGELENS_PLATFORM" ]]; then
-    fail "This installation uses $previous_platform. Omit --$MAGELENS_PLATFORM when reinstalling. To use $MAGELENS_PLATFORM, install in a separate directory; changing platforms in place is not supported."
+if [[ -n "$installed_platform" && "$installed_platform" != "$MAGELENS_PLATFORM" ]]; then
+    fail "This installation uses $installed_platform. Omit --$MAGELENS_PLATFORM when reinstalling. To use $MAGELENS_PLATFORM, install in a separate directory; changing platforms in place is not supported."
 fi
 if [[ "$MAGELENS_THEME" == hyva && "$TEMPLATE_COVERAGE_VERSION" == 1.[0-4].* && -z "${MAGELENS_TEMPLATE_COVERAGE_PACKAGE:-}" ]]; then
     fail 'Hyva CSP requires template coverage 1.5 or newer. Update dependencies.yaml.'
@@ -122,6 +133,27 @@ fi
 # A legacy profile can recover its installed PHP after the project is validated.
 if [[ -f .runtime/install-profile && -z "${saved_php:-}" ]] && (( ! php_requested )); then
     select_php "$(legacy_php_series)"
+fi
+# Use the same detector as the workspace before saving settings or asking for keys.
+if [[ $migrated == 0 && -f src/composer.json ]]; then
+    MAGELENS_PLATFORM=$(docker run --rm --network none --user "$LOCAL_UID:$LOCAL_GID" \
+        --mount "type=bind,source=$ROOT/docker/php/sync-source.php,target=/sync-source.php,readonly" \
+        --mount "type=bind,source=$ROOT/src/composer.json,target=/project/composer.json,readonly" \
+        --entrypoint php "$PHP_IMAGE" /sync-source.php platform /project) ||
+        fail 'Cannot determine the platform from src/composer.json.'
+    if [[ -n "$installed_platform" && "$installed_platform" != "$MAGELENS_PLATFORM" ]]; then
+        fail "The project in src/ uses a different platform from the installed $installed_platform project. Restore the original source or install in a separate directory."
+    fi
+    if [[ -n "$requested_platform" && "$requested_platform" != "$MAGELENS_PLATFORM" ]]; then
+        fail "The project in src/ uses a different platform. Omit --$requested_platform or use --$MAGELENS_PLATFORM."
+    fi
+fi
+select_platform
+store_label="$MAGELENS_PLATFORM_NAME $MAGELENS_PLATFORM_VERSION"
+if (( migrated )); then
+    store_theme="existing theme"
+    store_label="migrated store"
+    if [[ -n "$markshust" ]]; then store_label="$store_name $store_version"; fi
 fi
 if [[ ! -f .env ]]; then
     printf 'APPLICATION_PORT=80\nAPPLICATION_HTTPS_PORT=443\nRUNNER_VIEW_PORT=6080\n' > .env

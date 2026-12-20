@@ -75,6 +75,36 @@ test('PHP base replaces the Blackfire release endpoint with verified native Debi
     assert.match(generated, /php -d extension=blackfire.so --ri blackfire/);
 });
 
+test('Blackfire download recovers from a reset but rejects missing and corrupt packages', async t => {
+    const {directory, generated} = workspace(t);
+    const {promisify} = require('node:util');
+    const run = promisify(require('node:child_process').execFile);
+    const body = 'probe package';
+    const sha = require('node:crypto').createHash('sha256').update(body).digest('hex');
+    let calls = 0, status = 200;
+    const server = require('node:http').createServer((request, response) => {
+        if (++calls === 1) return request.socket.destroy();
+        response.writeHead(status);
+        response.end(body);
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => server.close());
+    const script = generated.split('\n\n').find(block => block.includes('packages.blackfire.io'))
+        .split('dpkg-deb')[0].replace(/^RUN /, '').replace('$(dpkg --print-architecture)', 'amd64')
+        .replace(/https:\/\/packages\.blackfire\.io\/[^"]+/, `http://127.0.0.1:${server.address().port}/probe`)
+        .replaceAll('/tmp/blackfire.deb', 'probe.deb')
+        .replace(/sha=[a-f0-9]{64}/g, 'sha=' + sha);
+    const download = (command = script) => run('sh', ['-c', command], {cwd: directory});
+    await download();
+    assert.equal(calls, 2);
+    status = 404;
+    await assert.rejects(download());
+    assert.equal(calls, 3);
+    status = 200;
+    await assert.rejects(download(script.replaceAll(sha, '0'.repeat(64))));
+    assert.equal(calls, 4);
+});
+
 test('PHP base makes pinned PHP and FPM configuration readable under restrictive checkout modes', t => {
     const {build, generated} = workspace(t);
     assert.equal(build.status, 0, build.stderr);

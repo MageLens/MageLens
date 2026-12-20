@@ -44,10 +44,10 @@ Use the same browser-based flows for **functional testing** by mocking external 
 
 On Linux, Windows with WSL2, or macOS with Apple Silicon, choose one of the following commands.
 
-For the **latest stable release**, run the bootstrap one-liner in an empty directory.
+For the **latest stable release**, run the bootstrap one-liner in an empty directory. The explicit `--mageos` flag avoids the Marketplace credential prompt on releases that default to Magento Open Source.
 
 ```bash
-bash -c "$(wget -qO- https://raw.githubusercontent.com/MageLens/MageLens/main/bootstrap.sh)" --
+bash -c "$(wget -qO- https://raw.githubusercontent.com/MageLens/MageLens/main/bootstrap.sh)" -- --mageos
 ```
 
 To **install the demo from this checkout**, run the following command from `compose/`. In a standalone installation, run it from the directory containing `install.sh`.
@@ -58,10 +58,10 @@ To **install the demo from this checkout**, run the following command from `comp
 
 The installer adds the pinned Magefan Blog and SampleTests, runs your selected browser suite and generates `coverage/index.html`. Each test prepares its own data. Use a disposable local shop. It uses Mage-OS and needs no Magento Marketplace keys. For Playwright, use `./install.sh --playwright --demo`. For Magento Open Source, add `--magento`.
 
-For a [release](https://github.com/MageLens/MageLens/releases) that includes SampleTests v2, use the bootstrap one-liner in an empty directory with `--demo` after the `--` separator. Bootstrap downloads the latest stable release by default. Older releases lack automatic demo coverage.
+To run the demo on the [latest stable release](https://github.com/MageLens/MageLens/releases/latest), add `--demo` to the bootstrap command in an empty directory.
 
 ```bash
-bash -c "$(wget -qO- https://raw.githubusercontent.com/MageLens/MageLens/main/bootstrap.sh)" -- --demo
+bash -c "$(wget -qO- https://raw.githubusercontent.com/MageLens/MageLens/main/bootstrap.sh)" -- --mageos --demo
 ```
 
 To select a specific release or prerelease, prefix the command with `MAGELENS_VERSION=TAG`, replacing `TAG` with its published tag.
@@ -72,7 +72,7 @@ New installations use PHP 8.5 by default. Add `--php 8.4` to select PHP 8.4. Rei
 
 Installation pulls compatible, digest-pinned Cypress or Playwright and PHP/PCOV images from GHCR when the checkout matches a published release. PHP applies a small local UID/GID layer. Use `./install.sh --build-from-source` (with your platform, theme, runner and mode flags) to build everything locally. Unpublished or modified image inputs and unsupported architectures fall back to source builds; registry or provenance failures stop installation. Linux amd64 and arm64 images are published, including native images for Apple Silicon. GHCR retains prebuilt images for at least three years (1,096 days) after a MageLens release is published. The Latest stable release, the five most recent stable releases, pinned releases, and published prereleases keep their images beyond that window. Checkouts without published images or with modified inputs build from source. Application packages, credentials and databases remain local. Custom npm dependencies are installed when the project lock differs from the bundled dependencies.
 
-By default, MageLens installs Mage-OS with Luma and Cypress. Add `--magento` to install Magento Open Source instead; the installer asks for your Magento Marketplace keys unless they are already saved. On Linux and Apple Silicon macOS, both platforms are tested with every storefront and browser runner combination:
+In this checkout, `./install.sh` defaults to Mage-OS with Luma and Cypress. Add `--magento` to install Magento Open Source. The installer asks for your Magento Marketplace keys unless they are already saved. On Linux and Apple Silicon macOS, both platforms are tested with every storefront and browser runner combination:
 
 | Mage-OS | Magento Open Source | Storefront | Browser runner |
 | --- | --- | --- | --- |
@@ -87,7 +87,7 @@ For development, add `--debug` to any installation command above. **Debug mode**
 
 Fast mode compresses PHP coverage records (`.pcov.gz`) to save disk space. Debug mode keeps raw `.pcov` records. Both modes keep request metadata, failure records, XML, template and browser evidence uncompressed.
 
-On Windows, run the commands from Ubuntu 24.04 under WSL2 and keep the project in the Linux filesystem. Append `--container-only` to the bootstrap command above to select the Mage-OS, Luma, and Cypress profile tested in Windows CI.
+On Windows, run the commands from Ubuntu 24.04 under WSL2 and keep the project in the Linux filesystem. Use `--mageos --container-only` after the bootstrap command’s `--` separator to select the Mage-OS, Luma, and Cypress profile tested in Windows CI.
 
 On macOS with Apple Silicon (Intel Macs are not supported), run the commands with Docker (Docker Desktop or Colima with vz virtualization, e.g. `colima start --vm-type vz --cpu 4 --memory 8`). Compatible installations use the published native `linux/arm64` images, subject to the image selection and source-build conditions above. Keep the project within your user home directory so the Docker engine can mount workspace files.
 
@@ -275,7 +275,7 @@ This is the single place to choose the main dependency versions:
 
 Use exact release versions and keep values quoted. `RUNNER_IMAGE` is an image with a version tag. PHP images use `php:X.Y.Z-fpm-bookworm`, optionally pinned with `@sha256:<digest>`. Choose a PHP version supported by both the selected Mark Shust release and your platform. The defaults pair Magento Open Source 2.4.9 and Mage-OS 4.0.0, which share the same Magento foundation.
 
-The PHP image uses PIE 1.5.5 to install PCOV 2.1.3, including the [PIE installer security fix](https://github.com/php/pie/security/advisories/GHSA-4538-pqqf-mv67). After updating MageLens, rerun the installer with your existing platform, theme, runner and mode flags to rebuild the PHP image.
+The PHP image uses PIE 1.5.9 to install PCOV 2.1.4. The service update includes MariaDB 11.8. Back up your database and review the upgrade before rerunning the installer with your saved platform, theme, runner, PHP and mode selections.
 
 The installer updates `package.json` and `package-lock.json` for your selected runner and coverage tools. You do not need to install Cypress or Playwright separately. Hyvä upgrades also require a matching package list in `docker/php/hyva-packages.json` for the selected `HYVA_VERSION`.
 

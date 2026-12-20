@@ -1,6 +1,6 @@
 {
   "name": "magelens",
-  "version": "1.11.1",
+  "version": "1.12.0",
   "private": true,
   "license": "Elastic-2.0",
   "description": "Run Magento tests with PHP, JavaScript, HTML/PHTML template and XML configuration coverage",
@@ -12,9 +12,9 @@
     "@cypress/code-coverage": "4.1.3",
     "@magelens/core": "https://codeload.github.com/MageLens/Core/tar.gz/refs/tags/v0.3.0",
     "@magelens/cypress-globby": "npm:globby@11.1.0",
-    "@magelens/magento-template-coverage": "2.1.6",
-    "cypress": "16.5.1",
-    "html-validate": "11.27.0",
+    "@magelens/magento-template-coverage": "2.1.7",
+    "cypress": "16.6.0",
+    "html-validate": "11.29.0",
     "istanbul-lib-coverage": "3.2.2",
     "istanbul-lib-instrument": "6.0.3",
     "istanbul-lib-report": "3.0.1",
@@ -23,8 +23,11 @@
     "nyc": "18.0.0"
   },
   "overrides": {
-    "glob@>=9.0.0 <=14.0.1": "14.0.4",
-    "minimatch@>=7.0.0 <11.0.1": "11.0.5"
+    "glob@>=9.0.0 <=14.0.5": "14.0.6",
+    "semver@>=6.0.0 <6.3.2": "6.3.2",
+    "semver@>=7.0.0 <7.8.6": "7.8.6",
+    "ws@>=7.0.0 <7.5.14": "7.5.14",
+    "minimatch@>=7.0.0 <=11.0.9": "11.0.10"
   },
   "nyc": {
     "include": [

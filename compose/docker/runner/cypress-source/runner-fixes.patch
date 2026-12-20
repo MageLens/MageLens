@@ -3,12 +3,12 @@ SPDX-License-Identifier: Elastic-2.0
 License: see LICENSE in the repository root.
 
 diff --git a/.node-version b/.node-version
-index ce62013c39aed63f656bb7ae41bdd45d81163ffe..229b3ce85a631ccd5991b25f75f414171ccc7942 100644
+index ce62013c39aed63f656bb7ae41bdd45d81163ffe..2d13ceba3e92f0d4432fd5d9516f1702dc65a57e 100644
 --- a/.node-version
 +++ b/.node-version
 @@ -1 +1 @@
 -24.22.1
-+24.22.3
++24.24.0
 diff --git a/nx.json b/nx.json
 index 5bfbf35f4fe47c69d54bf432161587ecaaa9172c..11fd4513a638839a7efd43188407c6fac70bbdc0 100644
 --- a/nx.json
