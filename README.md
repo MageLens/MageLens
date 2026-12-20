@@ -417,6 +417,16 @@ Thank you to [Mark Shust](https://github.com/markshust) for creating and maintai
 
 For reproducible setup or reporting problems, [open an issue](https://github.com/MageLens/MageLens/issues) with the MageLens version, platform, theme, runner and relevant diagnostics. See [releases](https://github.com/MageLens/MageLens/releases) and the [changelog](CHANGELOG.md) for version changes.
 
+### Claim an issue
+
+To work on an open issue that nobody is assigned to, post this as a comment of its own:
+
+```text
+@MageLens I am working on this
+```
+
+The issue is assigned to you and your comment gets a thumbs-up reaction. No repository access is needed. Closed and already assigned issues are not reassigned; you get a short reply instead.
+
 ## License
 
 MageLens TM is owned by Vitalii Boiko; copyright notices naming MageLens refer to Vitalii Boiko.
