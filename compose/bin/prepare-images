@@ -66,7 +66,7 @@ done
 if [[ -n "$runner_image" && "$MAGELENS_RUNNER" == cypress ]]; then
     docker run --rm --entrypoint node \
         --mount "type=bind,source=$ROOT/.runtime/core,target=/expected,readonly" \
-        "$runner_image" -e 'require("/expected/browser-runner/v1/index.cjs").verifyInstalled()'
+        "$runner_image" -e 'require("/expected/browser-runner/index.cjs").verifyInstalled()'
 fi
 if [[ -n "$php_image" ]]; then
     # Only account ownership is local; no PHP extensions or Composer packages rebuild.

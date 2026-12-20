@@ -133,7 +133,7 @@ services:
     init: true
     build:
       context: .
-      dockerfile: .runtime/core/browser-runner/v1/Dockerfile
+      dockerfile: .runtime/core/browser-runner/Dockerfile
       target: ${MAGELENS_RUNNER:-cypress}
       args:
         RUNNER_BRAND: MageLens

@@ -15,5 +15,4 @@
 !.runtime/core/
 !.runtime/core/package.json
 !.runtime/core/browser-runner/
-!.runtime/core/browser-runner/v1/
-!.runtime/core/browser-runner/v1/cypress-source/**
+!.runtime/core/browser-runner/cypress-source/**

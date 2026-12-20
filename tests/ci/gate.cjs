@@ -11,7 +11,7 @@ const {browserTitles, cliTitles, verifyScenarios} = require('../verify-scenarios
 const {cases} = require('./cases.cjs');
 const {validateSnapshot, compareThemes} = require('./report-equivalence.cjs');
 const {snapshotFile, xmlFile, readProjection} = require('./report-artifact.cjs');
-const {provenance, verifyRegressions} = require('@magelens/core/browser-runner/v1');
+const {provenance, verifyRegressions} = require('@magelens/core/browser-runner');
 const {configuration: previewConfiguration, verifyEvidence: verifyPreviewEvidence} = require('./dependency-previews.cjs');
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 function verifyCase(entry, evidence, directory, context) {

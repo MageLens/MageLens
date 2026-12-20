@@ -16,7 +16,7 @@ const selected = runner === 'cypress' ? ['cypress', '@cypress/code-coverage'] : 
 const rejected = runner === 'cypress' ? ['@playwright/test', 'playwright', 'playwright-core'] : ['cypress', '@cypress/code-coverage'];
 let runnerBuild;
 if (runner === 'cypress') {
-    runnerBuild = require('@magelens/core/browser-runner/v1').verifyInstalled();
+    runnerBuild = require('@magelens/core/browser-runner').verifyInstalled();
 }
 for (const name of selected) assert.ok(fs.existsSync(`node_modules/${name}/package.json`), `Missing selected runner package: ${name}`);
 for (const name of rejected) {

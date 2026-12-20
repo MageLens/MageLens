@@ -33,7 +33,7 @@ chmod 0600 package.json package-lock.json
 find .runtime/core .runtime/template-package -type f -exec chmod 0600 {} +
 find .runtime/core .runtime/template-package -type d -exec chmod 0700 {} +
 say "Building the $MAGELENS_RUNNER runner from a context with 0600 files and 0700 directories"
-docker build --pull --target "$MAGELENS_RUNNER" --file .runtime/core/browser-runner/v1/Dockerfile --build-arg RUNNER_BRAND=MageLens --tag "$image" \
+docker build --pull --target "$MAGELENS_RUNNER" --file .runtime/core/browser-runner/Dockerfile --build-arg RUNNER_BRAND=MageLens --tag "$image" \
     --label "org.magelens.inputs=$fingerprint" --label "org.opencontainers.image.source=$release_source" \
     --build-arg "RUNNER_IMAGE=$RUNNER_IMAGE" --build-arg "PLAYWRIGHT_RUNNER_IMAGE=$PLAYWRIGHT_RUNNER_IMAGE" \
     --build-arg "CHROME_VERSION=$CHROME_VERSION" --build-arg "CHROME_LINUX_X64_SHA256=$CHROME_LINUX_X64_SHA256" \

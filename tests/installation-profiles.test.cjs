@@ -10,7 +10,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {spawnSync} = require('node:child_process');
 const {syncDependencies} = require(projectFile('bin/sync-dependencies.cjs'));
-const {source} = require('@magelens/core/browser-runner/v1');
+const {source} = require('@magelens/core/browser-runner');
 const versions = {CYPRESS_GLOBBY_VERSION: '11.1.0', PLAYWRIGHT_VERSION: '1.64.1',
     ISTANBUL_LIB_REPORT_VERSION: '3.0.1', ISTANBUL_REPORTS_VERSION: '3.2.0',
     TEMPLATE_COVERAGE_VERSION: '1.1.2', CYPRESS_CODE_COVERAGE_VERSION: '4.0.3',

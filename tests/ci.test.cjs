@@ -14,7 +14,7 @@ const {cases} = require('./ci/cases.cjs');
 const {verifyCase} = require('./ci/gate.cjs');
 const {sanitizedCoverage} = require('./ci/evidence.cjs');
 const {writeCoverage} = require('./ci-coverage-fixture.cjs');
-const {provenance, source} = require('@magelens/core/browser-runner/v1');
+const {provenance, source} = require('@magelens/core/browser-runner');
 const {snapshot, validateSnapshot, compareThemes} = require('./ci/report-equivalence.cjs');
 const {snapshotFile, xmlFile, readProjection, writeProjection} = require('./ci/report-artifact.cjs');
 const pins = Object.fromEntries([...fs.readFileSync(projectFile('dependencies.yaml'), 'utf8').matchAll(/^(\w+): "([^"]+)"$/gm)].map(m => [m[1], m[2]]));

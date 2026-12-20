@@ -56,7 +56,7 @@ for kind in $image_kinds; do
         [[ "$runner" != cypress ]] || checks=(--cypress-regressions)
         bash "$TESTS_ROOT/runner-container.sh" "$image" ${checks[@]+"${checks[@]}"}
         if [[ "$runner" == cypress ]]; then
-            node -e 'require("@magelens/core/browser-runner/v1").verifyRegressions(require("./coverage/cypress-runner-results.json"))'
+            node -e 'require("@magelens/core/browser-runner").verifyRegressions(require("./coverage/cypress-runner-results.json"))'
         fi
     fi
     [[ "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" == "$MAGELENS_IMAGE_PLATFORM" ]] || fail 'Image architecture does not match the builder.'

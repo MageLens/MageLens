@@ -20,7 +20,7 @@ function nativePlaywright() {
 }
 
 async function nativeCypress() {
-    require('@magelens/core/browser-runner/v1').verifyInstalled();
+    require('@magelens/core/browser-runner').verifyInstalled();
     const result = await require('cypress').run({
         browser: 'chrome-for-testing', headed: true,
         configFile: 'tests/fixtures/ui-module/cypress-native.config.cjs'
