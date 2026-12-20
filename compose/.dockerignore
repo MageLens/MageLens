@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: Private Entrepreneur Vitalii Boiko
+# Copyright (c)  MageLens
 # SPDX-License-Identifier: Elastic-2.0
 # License: see LICENSE in the repository root.
 
@@ -12,3 +12,8 @@
 .runtime/*
 !.runtime/template-package/
 !.runtime/template-package/**
+!.runtime/core/
+!.runtime/core/package.json
+!.runtime/core/browser-runner/
+!.runtime/core/browser-runner/v1/
+!.runtime/core/browser-runner/v1/cypress-source/**

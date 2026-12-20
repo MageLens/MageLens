@@ -10,7 +10,8 @@ const os = require('node:os');
 const path = require('node:path');
 const {spawnSync} = require('node:child_process');
 const {syncDependencies} = require(projectFile('bin/sync-dependencies.cjs'));
-const versions = {CYPRESS_VERSION: '16.2.0', CYPRESS_GLOBBY_VERSION: '11.1.0', PLAYWRIGHT_VERSION: '1.64.1',
+const {source} = require('@magelens/core/browser-runner/v1');
+const versions = {CYPRESS_GLOBBY_VERSION: '11.1.0', PLAYWRIGHT_VERSION: '1.64.1',
     ISTANBUL_LIB_REPORT_VERSION: '3.0.1', ISTANBUL_REPORTS_VERSION: '3.2.0',
     TEMPLATE_COVERAGE_VERSION: '1.1.2', CYPRESS_CODE_COVERAGE_VERSION: '4.0.3',
     ISTANBUL_LIB_COVERAGE_VERSION: '3.2.2', ISTANBUL_LIB_INSTRUMENT_VERSION: '6.0.3', NYC_VERSION: '18.0.0',
@@ -29,14 +30,14 @@ test('switching runners prunes only runner dependencies and preserves Globby bro
             'node_modules/globby': {version: '11.1.0'},
             ...Object.fromEntries(Object.entries(manifest.devDependencies).map(([name, version]) => [
                 `node_modules/${name}`, name === '@magelens/core'
-                    ? {version: versions.CORE_VERSION, resolved: version, integrity: 'sha512-' + Buffer.from(versions.CORE_SHA512, 'hex').toString('base64')}
+                    ? {peerDependencies: {cypress: source.version}, version: versions.CORE_VERSION, resolved: version, integrity: 'sha512-' + Buffer.from(versions.CORE_SHA512, 'hex').toString('base64')}
                     : name === '@magelens/cypress-globby' ? {name: 'globby', version: versions.CYPRESS_GLOBBY_VERSION}
                     : {version}
             ]))
         }}));
     };
     for (const runner of ['cypress', 'playwright', 'cypress']) {
-        syncDependencies(root, {...versions, MAGELENS_RUNNER: runner}, resolve);
+        syncDependencies(root, {...versions, MAGELENS_RUNNER: runner}, resolve, {cypressVersion: source.version});
         const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json')));
         const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json')));
         for (const name of ['cypress', '@cypress/code-coverage', '@playwright/test', '@magelens/cypress-globby']) {

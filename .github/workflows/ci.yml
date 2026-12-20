@@ -177,6 +177,7 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - run: bash tests/ci/prepare-disk.sh
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Build and validate both PHP variants and both browser runner images without publishing
         run: bash tests/release/build-images.sh test
   warden:
@@ -274,6 +275,8 @@ jobs:
         with:
           pattern: case-*-attempt-${{ github.run_attempt }}
           path: ci-artifacts
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        if: always()
       - name: Verify the Debug report, eight Fast cases, same-theme report equality and the complete matrix comparison
         if: always()
         env:
