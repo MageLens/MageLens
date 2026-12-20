@@ -44,6 +44,12 @@ source_container() {
     printf '%s' "$id"
 }
 
+# A platform flag confirms the store's platform; it never selects one.
+check_requested_platform() {
+    [[ -z "$requested_platform" || "$requested_platform" == "$1" ]] ||
+        fail "--$requested_platform does not match this store, which uses $1. Omit the flag or pass --$1. Migration does not change platforms."
+}
+
 check_source() {
     local files file project db_volume address database metadata size tables unsupported space
     local config=() paths=()
@@ -79,6 +85,7 @@ check_source() {
         "$(docker inspect -f '{{json .Mounts}}' "$source_app")" "$address" "$database" < docker/php/markshust-source.php)
     read -r MAGELENS_PLATFORM store_version series lock_hash store_name <<< "$metadata"
     [[ "$lock_hash" =~ ^[a-f0-9]{64}$ ]] || fail 'Could not identify the source Composer lock.'
+    check_requested_platform "$MAGELENS_PLATFORM"
     select_php "$series"
     source_php composer --no-plugins --no-scripts check-platform-reqs --lock --no-dev </dev/null >/dev/null 2>&1 ||
         fail 'Resolve the source PHP and Composer platform requirements before migrating.'
@@ -134,12 +141,16 @@ plan_migration() {
     [[ "$shop/" != "$destination/"* && "$destination/" != "$shop/"* && -f "$shop/compose.yaml" ]] ||
         fail 'Use a separate destination outside the Docker Magento project and pass its root containing compose.yaml.'
     [[ -z "$requested_project$requested_domain" && $demo == 0 && $php_requested == 0 &&
-       "$MAGELENS_THEME" == luma && -z "$requested_platform" ]] ||
-        fail 'Migration detects platform and PHP, preserves themes and selects a project and domain. Omit --demo, --php, --magento, --mageos, --hyva, --project-name and domain.'
+       "$MAGELENS_THEME" == luma ]] ||
+        fail 'Migration detects platform and PHP, preserves themes and selects a project and domain. Omit --demo, --php, --hyva, --project-name and domain.'
     unset COMPOSE_PROJECT_NAME APPLICATION_DOMAIN APPLICATION_PORT APPLICATION_HTTPS_PORT RUNNER_VIEW_PORT CYPRESS_VIEW_PORT
     if [[ -f "$migration/plan" ]]; then
         [[ $(head -1 "$migration/plan") == "$shop" ]] || fail 'This destination belongs to another migration. Use an empty workspace.'
         if [[ -f .runtime/installed ]]; then
+            if [[ -n "$requested_platform" && -z "$installed_platform" ]]; then
+                fail "Cannot confirm --$requested_platform for this completed migration. Restore .runtime/install-profile and retry."
+            fi
+            check_requested_platform "$installed_platform"
             say "Already migrated. Continue editing $ROOT/src/ and run ./bin/run-coverage. Nothing was copied."
             exit 0
         fi

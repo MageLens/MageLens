@@ -143,7 +143,7 @@ Leave the original store running. In an empty directory beside it, use the boots
 bash -c "$(wget -qO- https://raw.githubusercontent.com/MageLens/MageLens/main/bootstrap.sh)" -- --from-markshust ../my-shop
 ```
 
-In a fresh MageLens workspace, run `./install.sh --from-markshust ../my-shop`. Add `--dry-run` to preview the detected store, destination, domain and ports. Add `--debug` for development or `--playwright` for Playwright. The installer detects PHP and the platform and keeps the configured storefront theme.
+In a fresh MageLens workspace, run `./install.sh --from-markshust ../my-shop`. Add `--dry-run` to preview the detected store, destination, domain and ports. Add `--debug` for development or `--playwright` for Playwright. The installer detects PHP and the platform and keeps the configured storefront theme. Add `--magento` or `--mageos` to confirm the platform: the installer stops before copying if the store uses the other one.
 
 Use a trusted local Magento Open Source, Adobe Commerce or Mage-OS installation with PHP 8.4 or 8.5, installed Composer dependencies matching the lock, and one running `app`, `phpfpm` and MariaDB `db` service. The web and PHP services must see the same application at `/var/www/html` through the standard `src/` binds or Docker volumes. Use local media and a single InnoDB database on `db`. The installer checks for stored procedures, functions and scheduled events using the local MariaDB root account. If the schema contains any of these objects, or the project uses remote services or custom mounts, [copy the project manually](#copy-a-complete-magento-project).
 
@@ -153,9 +153,9 @@ MageLens preserves `src/app/etc/env.php` byte for byte. Magento runs with a sepa
 
 Open the printed HTTPS URL and edit the new `src/`. Run `./bin/run-coverage` after adding a first spec if needed. The two stores do not sync. Use `bin/mysql` in MageLens to query or import into the copied database. Stop the copy with `./bin/application-compose stop` in MageLens.
 
-After migration you can stop the original store. For maintenance, including changes to `vendorRoots`, run `./install.sh` without `--from-markshust`. Repeat your platform, runner, mode and `--container-only` flags as applicable. MageLens refreshes the scoped store URLs and detects Hyvä CSP from the default store view’s theme and parent themes. You can omit `--hyva` on migrated stores.
+After migration you can stop the original store. For maintenance, including changes to `vendorRoots`, run `./install.sh` without `--from-markshust`. Repeat your runner, mode and `--container-only` flags as applicable. MageLens refreshes the scoped store URLs and detects Hyvä CSP from the default store view’s theme and parent themes. You can omit `--hyva` on migrated stores.
 
-If migration is interrupted, keep the workspace and repeat the same options with `./install.sh`. Check for active runs before removing a stale `.runtime/workflow.lock`. MageLens reuses the copied source and completed import. An interrupted import uses a fresh schema on retry and leaves partial data in the destination volume. Repeating a completed migration leaves local edits and data alone. Use a fresh directory for a new snapshot.
+If migration is interrupted, keep the workspace and repeat the same options with `./install.sh`. Check for active runs before removing a stale `.runtime/workflow.lock`. MageLens reuses the copied source and completed import. An interrupted import uses a fresh schema on retry and leaves partial data in the destination volume. Repeating a completed migration leaves local edits and data alone. If you repeat the command with a platform flag and the installation profile is missing, restore `.runtime/install-profile` from backup first. Use a fresh directory for a new snapshot.
 
 ### Use an existing store
 
