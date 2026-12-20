@@ -7,15 +7,18 @@ const assert = require('node:assert/strict');
 const inventoryNote = 'Template inventory only. No observation records were collected.';
 const empty = {total: 0, covered: 0, uncovered: 0, percent: null};
 
+function templateStatus({records, status}) {
+    assert.ok(Number.isSafeInteger(records) && records >= 0, 'Invalid template observation count');
+    const expected = records > 0 ? 'collected' : 'inventory_only';
+    if (status !== undefined) assert.equal(status, expected, 'Inconsistent template collection status');
+    return expected;
+}
+
 // The collector supplies the full baseline even when no records arrived. Keep
 // its unit locations and counters, but only count them in a collected run.
 function templateReport(report) {
-    assert.ok(Number.isSafeInteger(report.records) && report.records >= 0, 'Invalid template observation count');
-    const status = report.records > 0 ? 'collected' : 'inventory_only';
-    if (report.status !== undefined) {
-        assert.equal(report.status, status, 'Inconsistent template collection status');
-        return report;
-    }
+    const status = templateStatus(report);
+    if (report.status !== undefined) return report;
     if (status === 'collected') return {...report, status};
 
     // Older reports and the collector's merge() result still include inventory
@@ -35,4 +38,4 @@ function templateReport(report) {
         summary: {...report.summary, eligible: 0, uncovered: 0, percent: null}};
 }
 
-module.exports = {templateReport, inventoryNote};
+module.exports = {templateReport, templateStatus, inventoryNote};

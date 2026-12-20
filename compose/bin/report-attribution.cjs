@@ -12,6 +12,7 @@ const assert = require('node:assert/strict');
 const {isCoverageExcluded} = require('./project.cjs');
 const {mergeCounters} = require('./javascript-attempts.cjs');
 const {projectPath} = require('./test-attempts.cjs');
+const {templateStatus} = require('./template-report.cjs');
 const {countsAsFamilyCoverage} = require('./xml-family-report.cjs');
 const {countsAsLayoutCoverage} = require('./xml-report/layout/index.cjs');
 
@@ -147,6 +148,8 @@ function templates(attempts, index) {
             for (const [unit, hits] of Object.entries(counters)) result.add(entries.get(id).path, unit, owner, hits);
         }
     }
+    const status = templateStatus(summary);
+    assert.equal(templateStatus(stats), status, 'Template attribution observation status differs from the report');
     const json = result.toJSON();
     for (const entry of summary.templates) {
         for (const item of [...entry.statements, ...entry.functions, ...entry.branches]) {
@@ -154,7 +157,7 @@ function templates(attempts, index) {
             assert.equal(total, item.hits, `Template attribution differs from the report: ${entry.path} ${item.id}`);
         }
     }
-    return {result, stats};
+    return {result, stats, status};
 }
 
 function xml(index, run) {
@@ -201,9 +204,9 @@ function writeAttribution() {
     fs.rmSync('coverage/attribution', {recursive: true, force: true});
     fs.mkdirSync('coverage/attribution');
     const summary = {schemaVersion: 1, run, attempts, collectors: {}};
-    for (const [name, {result, stats}] of Object.entries(collectors)) {
+    for (const [name, {result, stats, status = 'collected'}] of Object.entries(collectors)) {
         fs.writeFileSync(`coverage/attribution/${name}.json`, JSON.stringify({schemaVersion: 1, run, files: result}));
-        summary.collectors[name] = {status: 'collected', ...stats, attributedUnits: result.count(byAnAttempt), unattributedOnlyUnits: result.count(unattributedOnly)};
+        summary.collectors[name] = {status, ...stats, attributedUnits: result.count(byAnAttempt), unattributedOnlyUnits: result.count(unattributedOnly)};
     }
     fs.writeFileSync('coverage/attribution/index.json', JSON.stringify(summary, null, 2) + '\n');
     return summary;
@@ -213,7 +216,8 @@ if (require.main === module) {
     const summary = writeAttribution();
     if (summary) {
         const {php, javascript, templates, xml} = summary.collectors;
-        console.log(`Attributed ${summary.attempts.length} test attempts: ${php.attributedUnits} PHP lines, ${javascript.attributedUnits} JavaScript counters, ${templates.attributedUnits} template counters, ${xml.attributedUnits} XML declarations.`);
+        const templateCounts = templates.status === 'inventory_only' ? 'template counters N/A (inventory only)' : `${templates.attributedUnits} template counters`;
+        console.log(`Attributed ${summary.attempts.length} test attempts: ${php.attributedUnits} PHP lines, ${javascript.attributedUnits} JavaScript counters, ${templateCounts}, ${xml.attributedUnits} XML declarations.`);
     }
 }
 
