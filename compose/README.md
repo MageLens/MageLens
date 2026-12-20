@@ -155,7 +155,7 @@ Open the printed HTTPS URL and edit the new `src/`. Run `./bin/run-coverage` aft
 
 After migration you can stop the original store. For maintenance, including changes to `vendorRoots`, run `./install.sh` without `--from-markshust`. Repeat your runner, mode and `--container-only` flags as applicable. MageLens refreshes the scoped store URLs and detects Hyvä CSP from the default store view’s theme and parent themes. You can omit `--hyva` on migrated stores.
 
-If migration is interrupted, keep the workspace and repeat the same options with `./install.sh`. Check for active runs before removing a stale `.runtime/workflow.lock`. MageLens reuses the copied source and completed import. An interrupted import uses a fresh schema on retry and leaves partial data in the destination volume. Repeating a completed migration leaves local edits and data alone. Use a fresh directory for a new snapshot.
+If migration is interrupted, keep the workspace and repeat the same options with `./install.sh`. Check for active runs before removing a stale `.runtime/workflow.lock`. MageLens reuses the copied source and completed import. An interrupted import uses a fresh schema on retry and leaves partial data in the destination volume. Repeating a completed migration leaves local edits and data alone. If you repeat the command with a platform flag and the installation profile is missing, restore `.runtime/install-profile` from backup first. Use a fresh directory for a new snapshot.
 
 ### Use an existing store
 
