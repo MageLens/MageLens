@@ -1,0 +1,170 @@
+Copyright (c)  MageLens
+SPDX-License-Identifier: Elastic-2.0
+License: see LICENSE in the repository root.
+
+OpenTelemetry PHP instrumentation 1.5.0 (dd0e147a80d0aeac15c95ec119b146c0b2bc3285).
+The Docker recipes verify the PECL archive SHA-256 before applying this patch.
+
+--- a/opentelemetry.c
++++ b/opentelemetry.c
+@@ -123,0 +124,19 @@
++PHP_FUNCTION(OpenTelemetry_Instrumentation_hook_post_for_receiver) {
++    zend_string *class_name;
++    zend_string *function_name;
++    zval *post;
++    zend_string *receiver_class = NULL;
++    zend_object *receivers = NULL;
++    zend_class_entry *weakmap = zend_hash_str_find_ptr(EG(class_table), ZEND_STRL("weakmap"));
++
++    ZEND_PARSE_PARAMETERS_START(4, 4)
++        Z_PARAM_STR(class_name)
++        Z_PARAM_STR(function_name)
++        Z_PARAM_OBJECT_OF_CLASS(post, zend_ce_closure)
++        Z_PARAM_OBJ_OF_CLASS_OR_STR(receivers, weakmap, receiver_class)
++    ZEND_PARSE_PARAMETERS_END();
++
++    RETURN_BOOL(add_filtered_post_observer(class_name, function_name, post,
++                                           receiver_class, receivers));
++}
++
+--- a/opentelemetry.stub.php
++++ b/opentelemetry.stub.php
+@@ -23 +23,9 @@
+-): bool {}
+\ No newline at end of file
++): bool {}
++
++/** Observe a method after execution only for instances of a class or keys in a WeakMap. */
++function hook_post_for_receiver(
++    string $class,
++    string $function,
++    \Closure $post,
++    \WeakMap|string $receiver,
++): bool {}
+--- a/opentelemetry_arginfo.h
++++ b/opentelemetry_arginfo.h
+@@ -2 +2 @@
+- * Stub hash: b656d042f34f83d9cc4896db217aff36ba902df4 */
++ * Stub hash: 2498a538bbf3ea623e0718a62ff6a69cb0d9533f */
+@@ -11,0 +12,8 @@
++ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(
++    arginfo_OpenTelemetry_Instrumentation_hook_post_for_receiver, 0, 4, _IS_BOOL, 0)
++    ZEND_ARG_TYPE_INFO(0, class, IS_STRING, 0)
++    ZEND_ARG_TYPE_INFO(0, function, IS_STRING, 0)
++    ZEND_ARG_OBJ_INFO(0, post, Closure, 0)
++    ZEND_ARG_OBJ_TYPE_MASK(0, receiver, WeakMap, MAY_BE_STRING, NULL)
++ZEND_END_ARG_INFO()
++
+@@ -12,0 +21 @@
++ZEND_FUNCTION(OpenTelemetry_Instrumentation_hook_post_for_receiver);
+@@ -16 +25,5 @@
+-    arginfo_OpenTelemetry_Instrumentation_hook) ZEND_FE_END};
++    arginfo_OpenTelemetry_Instrumentation_hook)
++    ZEND_NS_FALIAS("OpenTelemetry\\Instrumentation", hook_post_for_receiver,
++                   OpenTelemetry_Instrumentation_hook_post_for_receiver,
++                   arginfo_OpenTelemetry_Instrumentation_hook_post_for_receiver)
++    ZEND_FE_END};
+--- a/otel_observer.c
++++ b/otel_observer.c
+@@ -19,0 +20,35 @@
++
++typedef struct otel_post_hook {
++    zval callback;
++    zend_string *receiver_class_name;
++    zend_class_entry *receiver_class;
++    zend_object *receivers;
++} otel_post_hook;
++
++static void post_hook_addref(otel_post_hook *hook) {
++    Z_TRY_ADDREF(hook->callback);
++    if (hook->receiver_class_name) zend_string_addref(hook->receiver_class_name);
++    if (hook->receivers) GC_ADDREF(hook->receivers);
++}
++
++static void post_hook_destroy(otel_post_hook *hook) {
++    zval_ptr_dtor(&hook->callback);
++    if (hook->receiver_class_name) zend_string_release(hook->receiver_class_name);
++    if (hook->receivers) OBJ_RELEASE(hook->receivers);
++}
++
++static bool post_hook_matches(otel_post_hook *hook, zval *receiver) {
++    if (!hook->receiver_class_name && !hook->receivers) return true;
++    if (Z_TYPE_P(receiver) != IS_OBJECT) return false;
++    if (hook->receivers) {
++        return hook->receivers->handlers->has_dimension(hook->receivers, receiver, 0);
++    }
++    // A non-block can be the first call to an inherited method. Resolve
++    // eligibility per receiver and look up classes without autoloading.
++    if (!hook->receiver_class) {
++        hook->receiver_class = zend_lookup_class_ex(hook->receiver_class_name,
++                                                    hook->receiver_class_name,
++                                                    ZEND_FETCH_CLASS_NO_AUTOLOAD);
++    }
++    return hook->receiver_class && instanceof_function(Z_OBJCE_P(receiver), hook->receiver_class);
++}
+@@ -1240,0 +1276,6 @@
++    zend_llist_element *element = hooks->tail;
++    while (element && !post_hook_matches((otel_post_hook *)element->data, &execute_data->This)) {
++        element = element->prev;
++    }
++    if (!element) return;
++
+@@ -1253,2 +1294,4 @@
+-    for (zend_llist_element *element = hooks->tail; element;
+-         element = element->prev) {
++    zend_llist_element *first_match = element;
++    for (; element; element = element->prev) {
++        otel_post_hook *hook = (otel_post_hook *)element->data;
++        if (element != first_match && !post_hook_matches(hook, &execute_data->This)) continue;
+@@ -1257 +1300 @@
+-        if (UNEXPECTED(zend_fcall_info_init((zval *)element->data, 0, &fci,
++        if (UNEXPECTED(zend_fcall_info_init(&hook->callback, 0, &fci,
+@@ -1346,2 +1389,2 @@
+-    zend_llist_init(&observer->post_hooks, sizeof(zval),
+-                    (llist_dtor_func_t)zval_ptr_dtor, 0);
++    zend_llist_init(&observer->post_hooks, sizeof(otel_post_hook),
++                    (llist_dtor_func_t)post_hook_destroy, 0);
+@@ -1374,2 +1417,2 @@
+-            zval_add_ref((zval *)&element->data);
+-            zend_llist_add_element(post_hooks, &element->data);
++            post_hook_addref((otel_post_hook *)element->data);
++            zend_llist_add_element(post_hooks, element->data);
+@@ -1533 +1576 @@
+-                                  zval *pre_hook, zval *post_hook) {
++                                  zval *pre_hook, otel_post_hook *post_hook) {
+@@ -1556 +1599 @@
+-        zval_add_ref(post_hook);
++        post_hook_addref(post_hook);
+@@ -1562 +1605 @@
+-                                zval *pre_hook, zval *post_hook) {
++                                zval *pre_hook, otel_post_hook *post_hook) {
+@@ -1580,0 +1624,2 @@
++    otel_post_hook post = {0};
++    if (post_hook) ZVAL_COPY_VALUE(&post.callback, post_hook);
+@@ -1583 +1628 @@
+-                            post_hook);
++                            post_hook ? &post : NULL);
+@@ -1586,3 +1631,15 @@
+-                              post_hook);
+-    }
+-
++                              post_hook ? &post : NULL);
++    }
++
++    return true;
++}
++
++bool add_filtered_post_observer(zend_string *cn, zend_string *fn, zval *post_hook,
++                                zend_string *receiver_class, zend_object *receivers) {
++    if (op_array_extension == -1) return false;
++
++    otel_post_hook post = {.receivers = receivers};
++    ZVAL_COPY_VALUE(&post.callback, post_hook);
++    if (receiver_class) post.receiver_class_name = zend_string_tolower(receiver_class);
++    add_method_observer(OTEL_G(observer_class_lookup), cn, fn, NULL, &post);
++    if (post.receiver_class_name) zend_string_release(post.receiver_class_name);
+--- a/otel_observer.h
++++ b/otel_observer.h
+@@ -10,0 +11,2 @@
++bool add_filtered_post_observer(zend_string *cn, zend_string *fn, zval *post_hook,
++                                zend_string *receiver_class, zend_object *receivers);

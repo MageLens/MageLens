@@ -8,7 +8,7 @@ ARG PCOV_VERSION
 ARG OPENTELEMETRY_VERSION
 ARG OPENTELEMETRY_SHA256
 WORKDIR /tmp
-RUN dnf install -y gcc make autoconf diffutils tar gzip && dnf clean all
+RUN dnf install -y gcc make autoconf diffutils patch tar gzip && dnf clean all
 # Remi rotates old php-devel RPMs out of the repository. PCOV needs headers
 # matching the store's exact PHP patch, so install only the release's build tools.
 ENV PATH="/opt/php-build/bin:${PATH}"
@@ -30,9 +30,12 @@ RUN curl -fsSL --retry 3 "https://codeload.github.com/MageLens/PCOV/tar.gz/refs/
     && phpize && ./configure && make -j2 && make install \
     && cp -R tools /opt/pcov-tools && cd .. && rm -rf pcov pcov.tgz \
     && mkdir -p /opt/warden-extensions && cp "$(php-config --extension-dir)/pcov.so" /opt/warden-extensions/
+COPY docker/php/opentelemetry-receiver-filter.patch /tmp/opentelemetry-receiver-filter.patch
 RUN curl -fsSL --retry 3 "https://pecl.php.net/get/opentelemetry-${OPENTELEMETRY_VERSION}.tgz" -o otel.tgz \
     && echo "$OPENTELEMETRY_SHA256  otel.tgz" | sha256sum -c - \
     && mkdir otel && tar xzf otel.tgz -C otel --strip-components=1 && cd otel \
+    && sha256sum /tmp/opentelemetry-receiver-filter.patch \
+    && patch --fuzz=0 -p1 < /tmp/opentelemetry-receiver-filter.patch \
     && phpize && ./configure && make -j2 && make install && cd .. && rm -rf otel otel.tgz \
     && cp "$(php-config --extension-dir)/opentelemetry.so" /opt/warden-extensions/
 
@@ -49,7 +52,7 @@ RUN ext_dir=$(php -r 'echo ini_get("extension_dir");') \
     && cp /tmp/warden-extensions/*.so "$ext_dir/" && rm -r /tmp/warden-extensions \
     && (php -m | grep -qix pcov || echo 'extension=pcov.so' > /etc/php.d/50-magelens-pcov.ini) \
     && (php -m | grep -qix opentelemetry || echo 'extension=opentelemetry.so' > /etc/php.d/51-magelens-otel.ini) \
-    && php -r 'exit(phpversion("pcov") === $argv[1] && function_exists("pcov\\export") && phpversion("opentelemetry") === $argv[2] ? 0 : 1);' "$PCOV_VERSION" "$OPENTELEMETRY_VERSION"
+    && php -r 'exit(phpversion("pcov") === $argv[1] && function_exists("pcov\\export") && phpversion("opentelemetry") === $argv[2] && function_exists("OpenTelemetry\\Instrumentation\\hook_post_for_receiver") ? 0 : 1);' "$PCOV_VERSION" "$OPENTELEMETRY_VERSION"
 RUN probe=$(mktemp -d) \
     && printf '<?php return 1;\n' > "$probe/source.php" \
     && php -d pcov.enabled=1 -d "pcov.directory=$probe" -r ' \

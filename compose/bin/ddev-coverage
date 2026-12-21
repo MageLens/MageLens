@@ -292,7 +292,7 @@ require_no_mutagen
 runner_exec node bin/prepare.cjs --plain
 context=$MAGELENS_DDEV_PROJECT/.ddev/web-build
 mkdir "$context/magelens"
-cp docker/php/{composer.json,composer.lock,coverage.ini,collect.php,php-layout-compatibility.php,collection.php} "$context/magelens/"
+cp docker/php/{composer.json,composer.lock,coverage.ini,collect.php,php-layout-compatibility.php,collection.php,opentelemetry-receiver-filter.patch} "$context/magelens/"
 {
     for key in PCOV_VERSION OPENTELEMETRY_VERSION OPENTELEMETRY_SHA256 MAGERUN_VERSION MAGERUN_SHA256; do
         printf 'ARG %s=%s\n' "$key" "${!key}"

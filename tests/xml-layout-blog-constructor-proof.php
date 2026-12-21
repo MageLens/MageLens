@@ -50,9 +50,12 @@ $action = $argv[1] ?? 'index';
 };
 $request->setRouteName('blog')->setControllerName($route)->setActionName($action);
 $controller = $objects->create($controllerClass);
+$untracked = new Magento\Framework\DataObject(['template' => 'untracked.phtml']);
+$untracked->getTemplate();
 $page = $controller->execute();
 $response = $objects->create(Http::class);
 $page->renderResult($response);
+$untracked->getTemplate();
 $body = $response->getBody();
 if (!str_contains($body, $marker)) throw new RuntimeException("Missing native Blog $action output");
 if ($coldHyva && !preg_match('/\bhyva\.str\s*=\s*function\b/', $body)) {

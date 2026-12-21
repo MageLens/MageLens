@@ -17,13 +17,17 @@ RUN curl -fsSL --retry 4 --retry-max-time 120 --connect-timeout 20 --max-time 60
     && chmod +x /usr/local/bin/pie \
     && pie install "magelens/pcov:${PCOV_VERSION}" --no-interaction \
     && php -r 'if (phpversion("pcov") !== getenv("PCOV_VERSION") || !function_exists("pcov\\export") || extension_loaded("xdebug")) exit(1);'
+COPY docker/php/opentelemetry-receiver-filter.patch /tmp/opentelemetry-receiver-filter.patch
 RUN curl -fsSL --retry 4 --retry-max-time 120 --connect-timeout 20 --max-time 60 \
         "https://pecl.php.net/get/opentelemetry-${OPENTELEMETRY_VERSION}.tgz" -o /tmp/opentelemetry.tgz \
     && echo "$OPENTELEMETRY_SHA256  /tmp/opentelemetry.tgz" | sha256sum -c - \
-    && pecl install /tmp/opentelemetry.tgz \
-    && rm /tmp/opentelemetry.tgz \
+    && mkdir /tmp/otel && tar xzf /tmp/opentelemetry.tgz -C /tmp/otel --strip-components=1 && cd /tmp/otel \
+    && sha256sum /tmp/opentelemetry-receiver-filter.patch \
+    && patch --fuzz=0 -p1 < /tmp/opentelemetry-receiver-filter.patch \
+    && phpize && ./configure --enable-opentelemetry && make -j2 && make install \
+    && cd / && rm -r /tmp/otel /tmp/opentelemetry.tgz /tmp/opentelemetry-receiver-filter.patch \
     && docker-php-ext-enable opentelemetry \
-    && php -r 'if (phpversion("opentelemetry") !== getenv("OPENTELEMETRY_VERSION") || !function_exists("OpenTelemetry\\Instrumentation\\hook")) exit(1);'
+    && php -r 'if (phpversion("opentelemetry") !== getenv("OPENTELEMETRY_VERSION") || !function_exists("OpenTelemetry\\Instrumentation\\hook_post_for_receiver")) exit(1);'
 RUN mkdir /opt/pcov-tools \
     && curl -fsSL --retry 4 --retry-max-time 120 --connect-timeout 20 --max-time 60 "https://codeload.github.com/MageLens/PCOV/tar.gz/refs/tags/v${PCOV_VERSION}" -o /tmp/pcov.tar.gz \
     && tar xzf /tmp/pcov.tar.gz --strip-components=2 -C /opt/pcov-tools --wildcards '*/tools/*' \

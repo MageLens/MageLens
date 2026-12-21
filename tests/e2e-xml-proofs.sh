@@ -30,6 +30,22 @@ layout_cases() {
     for variant in "$@"; do layout_proof "$name" "$variant"; done
 }
 
+prove_layout_getter_load() (
+    cleanup_getter_load() {
+        local result=$?
+        ./bin/application-compose exec -T phpfpm php /application/docker/php/collection.php stop || result=1
+        find coverage -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + || result=1
+        exit "$result"
+    }
+    trap cleanup_getter_load EXIT
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/theme-scope.php > .runtime/active-themes.json
+    ./bin/runner node bin/prepare.cjs --theme-roots .runtime/active-themes.json
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/xml-manifest.php
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/manifest.php
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/collection.php start
+    xml_proof xml-layout-getter-load-client.php
+)
+
 prove_blog_controllers() {
     local action
     for action in index view; do
@@ -274,6 +290,7 @@ run_xml_proofs() {
     printf 'Verified identical native asset output and getter calls with collection off and on.\n'
     layout_cases equal-mutation block offset-set offset-unset-restore
     xml_proof xml-layout-cache-scope.test.php
+    xml_proof xml-layout-runtime-hooks.test.php receiver
 
     for internal_bridge_mode in early late-closure late-property limit callback-error; do
         xml_proof xml-layout-internal-bridge.test.php "$internal_bridge_mode"
