@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {templateReport, inventoryNote} = require('../template-report.cjs');
 const nativePath = require('node:path');
 const {posix: path} = nativePath;
 const parent = file => path.dirname(file) === '.' ? '' : path.dirname(file);
@@ -49,7 +50,7 @@ function writeCollector(output, report) {
         }))
     ];
     const totals = new Map();
-    const directoryCounts = new Map();
+    const unsupported = new Map();
     for (const [directory, {children, files}] of [...directories].reverse()) {
         const metrics = {};
         for (const values of [...files.map(file => file.metrics), ...[...children].map(child => totals.get(child))]) {
@@ -59,7 +60,7 @@ function writeCollector(output, report) {
                 metric.total += total;
             }
         }
-        directoryCounts.set(directory, files.length + [...children].reduce((count, child) => count + directoryCounts.get(child), 0));
+        unsupported.set(directory, files.filter(file => file.unsupported).length + [...children].reduce((count, child) => count + unsupported.get(child), 0));
         totals.set(directory, Object.fromEntries(report.labels.map(label => [label, metrics[label] ?? {covered: 0, total: 0}])));
     }
 
@@ -79,7 +80,7 @@ function writeCollector(output, report) {
         const file = report.directoryFile(directory);
         writePage(output, file, {title: directory || report.title, heading: directory ? path.basename(directory) : report.title,
             breadcrumbs: breadcrumbs(file, directory ? parent(directory) : ''),
-            body: table(file, children, files, directory ? totals.get(directory) : report.metrics) + (!directory ? report.notes : '')});
+            body: table(file, children, files, directory ? totals.get(directory) : report.metrics) + (directory ? report.directoryNote || '' : report.notes)});
     }
     for (const entry of report.files.filter(file => file.page)) {
         const directory = parent(entry.path);
@@ -92,7 +93,7 @@ function writeCollector(output, report) {
     }
     return [...directories.keys()].sort((a, b) => a.localeCompare(b)).map(directory => ({
         path: directory, report: report.directoryFile(directory), metrics: totals.get(directory),
-        unsupported: totals.get(directory)['DOM presence'] ? directoryCounts.get(directory) - totals.get(directory)['DOM presence'].total : 0
+        unsupported: unsupported.get(directory)
     }));
 }
 
@@ -115,30 +116,29 @@ function writeJavascript(output, coverage, summary, group, readSource) {
         }});
 }
 
-function templateDom(entries) {
-    const eligible = entries.filter(entry => entry.instrumented);
-    const covered = eligible.filter(entry => entry.status === 'observed').length;
-    return {total: eligible.length, covered, percent: eligible.length ? Math.round(covered / eligible.length * 10000) / 100 : null};
-}
-
-function writeTemplates(output, report) {
+function writeTemplates(output, input) {
+    const report = templateReport(input);
+    const collected = report.status === 'collected';
     const labels = ['Lines', 'Statements', 'Functions', 'Branches', 'DOM presence'];
     const directoryFile = directory => directory
         ? `directories/${createHash('sha256').update(directory).digest('hex').slice(0, 32)}.html` : 'index.html';
     const fileMetric = entry => ({
         Lines: entry.lineSummary, Statements: entry.statementSummary, Functions: entry.functionSummary,
-        Branches: entry.branchSummary, 'DOM presence': templateDom([entry])
+        Branches: entry.branchSummary,
+        'DOM presence': {total: Number(collected && entry.instrumented), covered: Number(collected && entry.status === 'observed')}
     });
     const files = report.templates.map(entry => ({path: entry.path, page: entry.instrumented ? `files/${entry.id}.html` : null,
-        entry, metrics: fileMetric(entry), note: [entry.engines?.join(', ') || entry.kind, entry.status,
+        entry, unsupported: !entry.instrumented, metrics: fileMetric(entry), note: [entry.engines?.join(', ') || entry.kind,
+            collected || !entry.instrumented ? entry.status : null,
             ...adapters.template(entry, report.records, false).warnings].filter(Boolean).join(' · ')}));
     const metrics = {Lines: report.lines, Statements: report.statements, Functions: report.functions, Branches: report.branches,
-        'DOM presence': templateDom(report.templates)};
+        'DOM presence': {total: report.summary.eligible, covered: report.summary.covered, percent: report.summary.percent}};
     const scripts = report.scripts;
     const notes = scripts ? [`Inline scripts: ${scripts.instrumented} instrumented · ${scripts.unsupported.length} unsupported · ${scripts.generated.length} PHP-generated fragments without a static map.`] : [];
-    const directories = writeCollector(output, {title: 'Magento template coverage', labels, files, metrics, directoryFile, allFiles: true,
-        notes: render('overview', {intro: report.records ? 'Execution covers the starting lines of measured expressions and inline scripts. DOM presence is separate.' :
-            'Template inventory only. No observation records were collected.', notes, links: [{label: 'All template files', href: 'all.html'},
+    const tree = writeCollector(output, {title: 'Magento template coverage', labels, files, metrics, directoryFile, allFiles: true,
+        directoryNote: collected ? '' : render('overview', {intro: inventoryNote}),
+        notes: render('overview', {intro: collected ? 'Execution covers the starting lines of measured expressions and inline scripts. DOM presence is separate.' :
+            inventoryNote, notes, links: [{label: 'All template files', href: 'all.html'},
                 {label: 'Template coverage data (JSON)', href: 'coverage-summary.json'}]}),
         detail: file => {
             const {entry} = file;
@@ -153,7 +153,7 @@ function writeTemplates(output, report) {
                 (references.length ? render('details', {title: 'PHP-generated script references',
                     content: render('table', {headings: headings(['Status', 'Line', 'Target']), rows: references})}) : '');
         }});
-    return directories.map(({path, report, metrics, unsupported}) => {
+    const directories = tree.map(({path, report, metrics, unsupported}) => {
         const aggregate = label => {
             const {covered, total} = metrics[label];
             return {total, covered, uncovered: total - covered, percent: total ? Math.round(covered / total * 10000) / 100 : null};
@@ -162,6 +162,7 @@ function writeTemplates(output, report) {
         return {path, report, lines: aggregate('Lines'), statements: aggregate('Statements'), functions: aggregate('Functions'),
             branches: aggregate('Branches'), dom: {covered, total, percent}, unsupported};
     });
+    return {...report, directories};
 }
 
 module.exports = {headings, coverageHeadings, metricCell, sourceBody, counterDetails, writeJavascript, writeTemplates};
