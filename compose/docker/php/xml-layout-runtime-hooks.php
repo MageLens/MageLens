@@ -15,12 +15,24 @@ final class LayoutRuntimeHooks
     private static array $internal = [];
     private static int $internalCallbacks = 0;
     private static array $internalObserved = [];
+    /** @var \WeakMap<\Closure, string|\WeakMap>|null */
+    private static ?\WeakMap $receivers = null;
 
     private function __construct(private readonly \Closure $callback) {}
 
     public static function wrap(?\Closure $callback): ?\Closure
     {
-        return $callback === null ? null : (new self($callback))->__invoke(...);
+        if ($callback === null) return null;
+        $wrapped = (new self($callback))->__invoke(...);
+        $receiver = self::$receivers[$callback] ?? null;
+        return $receiver === null ? $wrapped : self::forReceiver($wrapped, $receiver);
+    }
+
+    public static function forReceiver(\Closure $post, string|\WeakMap $receiver): \Closure
+    {
+        self::$receivers ??= new \WeakMap();
+        self::$receivers[$post] = $receiver;
+        return $post;
     }
 
     public static function register(string $class, string $method, ?\Closure $pre, ?\Closure $post): bool
@@ -35,6 +47,14 @@ final class LayoutRuntimeHooks
             if (++self::$internalCallbacks > 1024) throw new \RuntimeException('Internal layout hook subscribers exceeded 1024 callbacks');
             self::$internal[$key][] = [$pre, $post];
             return true;
+        }
+        $receiver = $post === null ? null : (self::$receivers[$post] ?? null);
+        if ($receiver !== null) {
+            if ($pre !== null) throw new \LogicException('A receiver filter requires a post-only layout hook');
+            if (!function_exists('OpenTelemetry\\Instrumentation\\hook_post_for_receiver')) {
+                throw new \RuntimeException('XML layout collection requires receiver filtering; rerun installation');
+            }
+            return \OpenTelemetry\Instrumentation\hook_post_for_receiver($class, $method, $post, $receiver);
         }
         return \OpenTelemetry\Instrumentation\hook($class, $method, $pre, $post);
     }

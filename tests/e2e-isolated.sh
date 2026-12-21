@@ -268,6 +268,7 @@ fi
         ./bin/application-compose exec -T phpfpm php bin/magento deploy:mode:show | grep -F 'Current application mode: production'
         coverage_options+=(--refresh-assets)
     fi
+    prove_layout_getter_load
     # Prepare the pinned cache through the interactive entry point before coverage.
     ./bin/n98-magerun2 --skip-core-commands --version | grep -F "$MAGERUN_VERSION"
     # Run from the same host as Compose (WSL on Windows), before collection starts.

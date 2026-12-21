@@ -116,16 +116,26 @@ $events = [];
 if (!$freshConfig->hasPageLayout('opaque') || $events) throw new RuntimeException('Opaque registry replacement affected native behavior or earned source credit');
 
 $manager->get(\Magento\Framework\App\Cache\Type\Config::class)->remove('page_types_config');
+$untracked = new \Magento\Framework\DataObject(['id' => 'magelens_page_type_fixture', 'label' => 'Page type overlay']);
+$untracked->getLabel();
 $storage = $manager->create('Magento\\Framework\\View\\Layout\\PageType\\Config\\Data');
 $typeConfig = $manager->create(\Magento\Framework\View\Layout\PageType\Config::class, ['dataStorage' => $storage]);
 $types = $typeConfig->getPageTypes();
-if ($types['magelens_page_type_fixture']->getData('label') !== 'Page type overlay') throw new RuntimeException('Native page type label mismatch');
+$type = $types['magelens_page_type_fixture'];
+if ($type->getLabel() !== 'Page type overlay' || $type->getId() !== 'magelens_page_type_fixture') {
+    throw new RuntimeException('Native page type values mismatch');
+}
 $typeLabel = array_values(array_filter($files[3]['declarations'], static fn($item) => $item['layout']['element'] === 'magelens_page_type_fixture'
     && $item['layout']['kind'] === 'page-type-label'))[0];
-if (!isset($events[$typeLabel['id']]['layout-page-type-applied'], $events[$typeLabel['id']]['layout-page-type-read'])) {
+$typeId = array_values(array_filter($files[3]['declarations'], static fn($item) => $item['layout']['element'] === 'magelens_page_type_fixture'
+    && $item['layout']['kind'] === 'page-type-id'))[0];
+if (!isset($events[$typeLabel['id']]['layout-page-type-applied'], $events[$typeLabel['id']]['layout-page-type-read'],
+    $events[$typeId['id']]['layout-page-type-applied'], $events[$typeId['id']]['layout-page-type-read'])) {
     throw new RuntimeException('Cold page type ownership missing');
 }
 $events = [];
+$untracked->getId();
+$untracked->getLabel();
 $types['magelens_page_type_fixture']->setData('label', 'Page type overlay');
 $types['magelens_page_type_fixture']->getData('label');
 if ($events) throw new RuntimeException('Equal-valued page type setter retained XML read ownership');
