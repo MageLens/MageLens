@@ -42,13 +42,13 @@ function renderBadge(type, value, color) {
     // PhpStorm's SVG preview does not reliably resolve CSS font fallback lists.
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="28" viewBox="0 0 ${width} 28" role="img" aria-label="${label}"><title>${label}</title><defs><clipPath id="bounds"><rect width="${width}" height="28" rx="4"/></clipPath></defs><g clip-path="url(#bounds)"><rect width="${left}" height="28" fill="#555"/><rect x="${left}" width="${right}" height="28" fill="${color}"/></g><g transform="translate(10 4) scale(0.8333333333)" fill="${icon.color}" aria-hidden="true">${drawing}</g><text x="${left + right / 2}" y="19" fill="white" text-anchor="middle" font-family="sans-serif" font-size="14">${escape(value)}</text></svg>\n`;
 }
-function formatPercent(percent) {
-    if (percent === null) return 'N/A';
+function formatPercent(percent, status) {
+    if (percent === null) return status === 'inventory_only' ? 'N/A (inventory only)' : 'N/A';
     if (!Number.isFinite(percent) || percent < 0 || percent > 100) throw new Error('Invalid coverage percentage');
     return `${percent.toFixed(2)}%`;
 }
-function badge(type, percent) {
-    const value = formatPercent(percent);
+function badge(type, percent, status) {
+    const value = formatPercent(percent, status);
     if (percent === null) return renderBadge(type, value, '#555');
     const color = percent >= 80 ? '#4c1' : percent >= 50 ? '#a4a61d' : '#e05d44';
     return renderBadge(type, value, color);

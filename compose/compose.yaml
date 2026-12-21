@@ -133,9 +133,10 @@ services:
     init: true
     build:
       context: .
-      dockerfile: docker/runner/Dockerfile
+      dockerfile: .runtime/core/browser-runner/Dockerfile
       target: ${MAGELENS_RUNNER:-cypress}
       args:
+        RUNNER_BRAND: MageLens
         RUNNER_IMAGE: ${RUNNER_IMAGE:?Missing dependencies.yaml configuration}
         PLAYWRIGHT_RUNNER_IMAGE: ${PLAYWRIGHT_RUNNER_IMAGE:?Missing dependencies.yaml configuration}
         CHROME_VERSION: ${CHROME_VERSION:?Missing dependencies.yaml configuration}

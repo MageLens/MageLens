@@ -249,8 +249,7 @@ function writeDatabase({directory = 'coverage', root = '.', measured = false, ru
             [], ['php/line-coverage.json', 'php/clover.xml']);
         manifest('js', 'collected', 'Whole .js files executed in the browser. Metrics: statements, functions, branches.',
             [], ['js/coverage-final.json', 'js/coverage-summary.json', 'javascript-summary.json', 'javascript-scope.json']);
-        // Without observation records the template export is the inventory baseline, not a measurement.
-        manifest('template', templates.records > 0 ? 'collected' : 'inventory_only', 'HTML/PHTML bindings, template expressions and inline scripts. Metrics: executable-lines, statements, functions, branches, and dom-presence for templates that entered a tested document.', [
+        manifest('template', templates.status, 'HTML/PHTML bindings, template expressions and inline scripts. Metrics: executable-lines, statements, functions, branches, and dom-presence for templates that entered a tested document.', [
             {id: 'unsupported-directives', count: templateLimitations.directives.length, description: 'Template directives that cannot be measured; they have no records.'},
             {id: 'unsupported-scripts', count: templateLimitations.scripts.length, description: 'Inline scripts that cannot be instrumented; they have no records.'},
             {id: 'unmapped-generated-scripts', count: templateLimitations.generated.length, description: 'PHP-generated script fragments without a static source mapping; they have no records.'},
@@ -265,6 +264,9 @@ function writeDatabase({directory = 'coverage', root = '.', measured = false, ru
 
         // The database must agree with the reports people read for the same run.
         const totals = database.prepare('SELECT source_type, metric, total, covered, percent FROM metric_totals').all();
+        const inventory = templates.status === 'inventory_only' ? database.prepare(`
+            SELECT metric, COUNT(*) AS units, COUNT(h.record_id) AS hits
+            FROM records r LEFT JOIN hits h USING (record_id) WHERE source_type = 'template' GROUP BY metric`).all() : null;
         const expected = [
             ['php', 'lines', php], ['js', 'statements', js.total.statements], ['js', 'functions', js.total.functions], ['js', 'branches', js.total.branches],
             ['template', 'executable-lines', templates.lines], ['template', 'dom-presence', {total: templates.summary.eligible, covered: templates.summary.covered, percent: templates.summary.percent}],
@@ -273,11 +275,17 @@ function writeDatabase({directory = 'coverage', root = '.', measured = false, ru
             ['xml', 'virtual-types', xml.virtualTypes], ['xml', 'arguments', xml.arguments], ['xml', 'lifecycles', xml.lifecycles], ['xml', 'layout', xml.layout ?? {total: 0, covered: 0}]
         ];
         for (const [source, metric, summary] of expected) {
-            const stored = totals.find(row => row.source_type === source && row.metric === metric) || {total: 0, covered: 0};
-            assert.deepEqual([stored.total, stored.covered], [summary.total, summary.covered], `Coverage database differs from the ${source} ${metric} report`);
+            const stored = totals.find(row => row.source_type === source && row.metric === metric);
+            if (source === 'template' && inventory) {
+                const raw = inventory.find(row => row.metric === metric);
+                assert.deepEqual([raw?.units ?? 0, raw?.hits ?? 0], [templates.inventory[metric], 0], `Coverage database differs from the template ${metric} inventory`);
+                assert.equal(Boolean(stored), Boolean(raw), `Missing totals for the template ${metric} inventory`);
+            }
+            assert.deepEqual([stored?.total ?? 0, stored?.covered ?? 0], [summary.total, summary.covered], `Coverage database differs from the ${source} ${metric} report`);
+            if (!stored) continue;
             // The XML report formats unrounded percentages; the other exports store them.
             const reported = source === 'xml' ? Number((summary.covered / summary.total * 100).toFixed(2)) : summary.pct ?? summary.percent;
-            if (stored.total) assert.equal(stored.percent, reported, `Coverage database percentage differs from the ${source} ${metric} report`);
+            assert.equal(stored.percent, reported, `Coverage database percentage differs from the ${source} ${metric} report`);
         }
         database.close();
         const target = path.join(directory, 'report.sqlite');

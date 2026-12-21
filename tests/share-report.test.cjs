@@ -103,6 +103,23 @@ test('the default export contains only file paths and projected results, includi
     assert.equal(fs.existsSync(path.join(report.root, 'coverage/share-with-source.html')), false);
 });
 
+test('both exports separate template inventory from measured zero hits', t => {
+    const report = fixture(t, {templateSource: '<span data-bind="text: title"></span>\n<script>window.cart = true;</script>'});
+    for (const collected of [false, true]) {
+        const records = collected ? [{schemaVersion: 2, recordId: 'empty', ids: [], hits: {}}] : [];
+        report.artifact('templates/coverage-summary.json', merge(report.manifest, records));
+        for (const [args, file] of exportModes) {
+            const result = report.run(...args);
+            assert.equal(result.status, 0, result.stderr);
+            const html = report.read(file);
+            const cells = collected ? '<td>0</td><td>2</td><td>0.00%</td>' : '<td>0</td><td>0</td><td>N/A</td>';
+            assert.ok(html.includes('Template executable lines</th>' + cells));
+            assert.ok(html.includes(template + (args.length ? '</a>' : '') + '</th>' + cells));
+            assert.equal(/inventory only/i.test(html), !collected);
+        }
+    }
+});
+
 test('the export counts layout declarations and withholds their runtime evidence', t => {
     const report = fixture(t);
     const config = JSON.parse(report.read('xml/coverage.json'));

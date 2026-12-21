@@ -24,7 +24,7 @@ BLACKFIRE_ARM64_SHA256: "abd1c5f956491bb588932e01bc66d82a44a1787e56886473b8dbcce
 PIE_VERSION: "1.5.9"
 MAGERUN_VERSION: "10.1.0"
 MAGERUN_SHA256: "76c931312f3ab6a5a5e1dbd40544cf43f9ecab176bca6a3597ebf4a3413fe270"
-CYPRESS_VERSION: "16.6.0"
+# The Cypress CLI and source build are pinned together by CORE_VERSION.
 # Match the Globby release locked by the pinned Cypress source.
 CYPRESS_GLOBBY_VERSION: "11.1.0"
 PLAYWRIGHT_VERSION: "1.66.0"
@@ -45,8 +45,8 @@ NYC_VERSION: "18.0.0"
 HTML_VALIDATE_VERSION: "11.30.0"
 # Renders self-contained offline coverage exports.
 MUSTACHE_VERSION: "4.2.0"
-CORE_VERSION: "0.3.0"
-CORE_SHA512: "20d7db01440297675480033bd0f630e980acff804332ede1200c4846bc14edc4d0ef4b41d60d2453b90d3225c9b3a6b2d54a3135d070ed76496a09c69ac17081"
+CORE_VERSION: "0.4.0"
+CORE_SHA512: "0c64071e266bee0542f0913dc36c197face74684725b364ba226639391897e08eb31f436f745ae467f8e03806e2b178738c88f6c474fb4188b3852ceb8b0785f"
 
 # Node and browser system dependencies for the Cypress runner.
 RUNNER_IMAGE: "node:24.24.0-bookworm-slim"

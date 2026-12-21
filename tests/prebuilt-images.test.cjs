@@ -8,12 +8,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {execFileSync, spawnSync} = require('node:child_process');
+const {spawnSync} = require('node:child_process');
 const {
     inputs, packages: kinds, select, resolve, validateManifest, confirmExpiration,
     repositoryUrl, imageRegistry, platforms, manifestFilename, expirationProtocol
 } = require(projectFile('bin/image-inputs.cjs'));
-const {synchronize} = require(projectFile('docker/runner/sync-node-modules.cjs'));
 const {retentionFixture} = require('./release/image-fixtures.cjs');
 const root = projectFile();
 const immutableImagePattern = /^ghcr\.io\/magelens\/[a-z-]+@sha256:[a-f0-9]{64}$/;
@@ -67,59 +66,17 @@ test('rejects tags and malformed manifests', () => {
     }
 
 });
-test('patch and PHP source changes invalidate their images; custom package dependencies do not', t => {
+test('Core runner and PHP source changes invalidate their images; custom package dependencies do not', t => {
     const directory = temporary(t);
     for (const file of ['dependencies.yaml', '.dockerignore', 'package.json', 'bin', 'docker']) fs.cpSync(path.join(root, file), path.join(directory, file), {recursive: true});
     const before = Object.fromEntries(kinds.map(kind => [kind, inputs(directory, kind)]));
     fs.appendFileSync(path.join(directory, 'package.json'), '\n');
     assert.equal(inputs(directory, 'runner-cypress'), before['runner-cypress']);
-    fs.appendFileSync(path.join(directory, 'docker/runner/cypress-source/runner-fixes.patch'), '\n');
+    fs.appendFileSync(path.join(directory, 'bin/sync-runner-dependencies'), '\n');
     assert.notEqual(inputs(directory, 'runner-cypress'), before['runner-cypress']);
     assert.equal(inputs(directory, 'php'), before.php);
     fs.appendFileSync(path.join(directory, 'docker/php/collect.php'), '\n');
     assert.notEqual(inputs(directory, 'php'), before.php);
-});
-function dependencyFixture(t) {
-    const directory = temporary(t);
-    for (const name of ['project', 'bundled']) {
-        const target = path.join(directory, name);
-        fs.mkdirSync(target);
-        fs.writeFileSync(path.join(target, 'package.json'), '{"name":"fixture"}');
-        fs.writeFileSync(path.join(target, 'package-lock.json'), '{"lockfileVersion":3}');
-        fs.mkdirSync(path.join(target, 'node_modules'));
-        fs.writeFileSync(path.join(target, 'node_modules/module'), name);
-    }
-    const project = path.join(directory, 'project'), bundled = path.join(directory, 'bundled');
-    fs.symlinkSync('module', path.join(bundled, 'node_modules/link'));
-    execFileSync('tar', ['czf', path.join(bundled, 'node_modules.tar.gz'), '-C', bundled, 'node_modules']);
-    return {project, bundled};
-}
-test('bundled dependencies replace stale volume entries and are reused on reinstall', t => {
-    const {project, bundled} = dependencyFixture(t);
-    const execute = (command, args, options) => {
-        assert.equal(command, 'tar', 'Matching locks must not run npm ci');
-        return execFileSync(command, args, options);
-    };
-    assert.equal(synchronize(project, bundled, execute), 'bundled');
-    assert.equal(fs.readFileSync(path.join(project, 'node_modules/module'), 'utf8'), 'bundled');
-    assert.equal(fs.readlinkSync(path.join(project, 'node_modules/link')), 'module');
-    assert.equal(synchronize(project, bundled, () => assert.fail('No reinstall needed')), 'unchanged');
-});
-test('custom locks install once; failures never mark an incomplete dependency volume as current', t => {
-    const {project, bundled} = dependencyFixture(t);
-    fs.appendFileSync(path.join(project, 'package-lock.json'), '\n');
-    let calls = 0;
-    const execute = (command, args, options) => {
-        assert.equal(command, 'npm'); assert.equal(args[0], 'ci'); assert.ok(args.includes('--ignore-scripts'));
-        assert.equal(options.cwd, project); calls++;
-        if (calls === 1) throw new Error('Registry unavailable');
-        fs.writeFileSync(path.join(project, 'node_modules/custom'), 'installed');
-    };
-    assert.throws(() => synchronize(project, bundled, execute), /Registry unavailable/);
-    assert.equal(fs.existsSync(path.join(project, 'node_modules/.magelens-dependencies')), false);
-    assert.equal(synchronize(project, bundled, execute), 'installed');
-    assert.equal(synchronize(project, bundled, execute), 'unchanged');
-    assert.equal(calls, 2);
 });
 test('both installer entry points advertise the explicit source mode', () => {
     for (const entry of ['install.sh', 'bin/install']) {
@@ -281,7 +238,7 @@ test('intentional expiration selects source builds through the installer on both
 
 function installationRetirementFixture(t) {
     const {directory, run} = prepareFixture(t);
-    for (const file of ['.dockerignore', 'docker', 'bin/image-inputs.cjs']) {
+    for (const file of ['.dockerignore', 'docker', 'bin/sync-dependencies.cjs', 'bin/sync-runner-dependencies', 'bin/image-inputs.cjs']) {
         fs.cpSync(path.join(root, file), path.join(directory, file), {recursive: true});
     }
     fs.writeFileSync(path.join(directory, 'package.json'), JSON.stringify({version: '2.0.1'}));
@@ -450,7 +407,7 @@ test('multi-platform releases select native digests for both runners and retain 
 });
 test('installer pulls the saved PHP variant on Apple Silicon', t => {
     const {directory, run} = prepareFixture(t);
-    for (const file of ['.dockerignore', 'docker', 'bin/image-inputs.cjs', 'package.json']) {
+    for (const file of ['.dockerignore', 'docker', 'bin/sync-dependencies.cjs', 'bin/sync-runner-dependencies', 'bin/image-inputs.cjs', 'package.json']) {
         fs.cpSync(path.join(root, file), path.join(directory, file), {recursive: true});
     }
     const manifest = withPhp85(candidate());

@@ -12,6 +12,8 @@ const vm = require('node:vm');
 const {execFileSync} = require('node:child_process');
 const {createInstrumenter} = require('istanbul-lib-instrument');
 const {prepare} = require(projectFile('bin/prepare.cjs'));
+const {writeAttribution} = require(projectFile('bin/report-attribution.cjs'));
+const {newAttemptId, startAttempt, finishAttempt} = require(projectFile('bin/test-attempts.cjs'));
 const projectRoot = projectFile();
 
 function fixture(t) {
@@ -90,6 +92,89 @@ test('reporting still rejects application coverage outside the discovered scope'
         error => error.status !== 0 && error.stderr.toString().includes(`Browser coverage outside the discovered scope: ${file}`));
 });
 
+test('native reports distinguish inventory from an eligible template with zero hits', t => {
+    const {write} = fixture(t);
+    const read = file => fs.readFileSync('coverage/templates/' + file, 'utf8');
+    for (const collected of [false, true]) {
+        if (collected) write('coverage/raw/templates/empty.mtc', JSON.stringify({schemaVersion: 2, recordId: 'empty', ids: [], hits: {}}));
+        const output = execFileSync(process.execPath, [projectFile('bin/report-browser.cjs')], {encoding: 'utf8'});
+        const report = JSON.parse(read('coverage-summary.json'));
+        const [entry] = report.templates;
+        const expected = {total: Number(collected), covered: 0, uncovered: Number(collected), percent: collected ? 0 : null};
+        assert.equal(report.status, collected ? 'collected' : 'inventory_only');
+        assert.equal(entry.statements.length, 1);
+        assert.deepEqual(report.lines, expected);
+        assert.deepEqual(report.statements, expected);
+        assert.deepEqual(entry.lineSummary, expected);
+        assert.deepEqual(entry.statementSummary, expected);
+        assert.equal(report.summary.percent, expected.percent);
+        assert.equal(report.summary.uncovered, expected.uncovered);
+        assert.equal(report.summary.unsupported, 0);
+        for (const directory of report.directories) {
+            assert.deepEqual(directory.lines, expected);
+            assert.deepEqual(directory.statements, expected);
+            assert.equal(directory.dom.total, expected.total);
+            assert.equal(directory.dom.percent, expected.percent);
+            assert.equal(directory.unsupported, 0);
+        }
+        const detail = 'files/' + entry.id + '.html';
+        for (const page of ['all.html', detail, ...report.directories.map(directory => directory.report)]) {
+            const html = read(page);
+            if (collected) {
+                assert.match(html, />0\.00%<\/td>/);
+                assert.doesNotMatch(html, /inventory only/);
+            } else {
+                assert.match(html, /inventory only/i);
+                assert.match(html, />N\/A<\/td>/);
+                assert.doesNotMatch(html, /0\.00%|0 \/ 1|class="line uncovered"/);
+            }
+        }
+        if (collected) {
+            assert.match(read(detail), /class="line uncovered"/);
+            assert.match(output, /Template execution: 0\/1 lines/);
+        } else {
+            assert.match(output, /Template execution: N\/A/);
+            assert.match(output, /Template DOM coverage: N\/A/);
+            assert.match(output, /inventory only/i);
+        }
+    }
+});
+
+for (const hits of [0, 2]) test(`browser and per-test reports agree on nested template records with ${hits} hits`, t => {
+    const {write} = fixture(t);
+    const json = (file, value) => write('coverage/' + file, JSON.stringify(value));
+    const read = file => JSON.parse(fs.readFileSync('coverage/' + file));
+    const id = newAttemptId();
+    const identity = {spec: 'cypress/e2e/cart.cy.js', test: ['Cart', 'opens'], retry: 0};
+    startAttempt({id, runner: 'cypress', ...identity});
+    finishAttempt({id, outcome: 'passed'});
+    json('php/line-coverage.json', {});
+    json('php/attribution.json', {tests: {}, lines: {}});
+    json('php/coverage-summary.json', {requests: [], commands: []});
+    json('xml/coverage.json', {files: [], requests: []});
+    const [entry] = read('template-manifest.json').templates;
+    const [statement] = entry.statements;
+    const record = {schemaVersion: 2, recordId: 'nested', ids: [], hits: {}};
+    if (hits) Object.assign(record, {attempt: id, ...identity, hits: {[entry.id]: {[statement.id]: hits}}});
+    json('raw/templates/shard/worker/cart.mtc', record);
+    json('raw/templates/shard/worker/ignored.json', {...record, recordId: 'ignored'});
+    if (hits) {
+        json('raw/templates/cart.mtc', {...record, recordId: 'root', hits: {}});
+        json('raw/templates/other/copy.mtc', record);
+    }
+
+    execFileSync(process.execPath, [projectFile('bin/report-browser.cjs')]);
+    const report = read('templates/coverage-summary.json');
+    assert.equal(report.status, 'collected');
+    assert.equal(report.records, hits ? 2 : 1);
+    assert.equal(report.templates[0].statements[0].hits, hits);
+    writeAttribution();
+    const {templates} = read('attribution/index.json').collectors;
+    assert.deepEqual([templates.status, templates.records], [report.status, report.records]);
+    assert.equal(templates.unattributedRecords, hits ? 0 : 1);
+    assert.deepEqual(read('attribution/templates.json').files, hits ? {[entry.path]: {[statement.id]: {0: hits}}} : {});
+});
+
 test('template scripts appear only in template coverage and unvisited JS files retain zeros', t => {
     const {base, write} = fixture(t);
     const file = `${base}/view/frontend/templates/example.phtml`;
@@ -104,7 +189,10 @@ test('template scripts appear only in template coverage and unvisited JS files r
     execFileSync(process.execPath, [`${projectRoot}/bin/report-browser.cjs`], {encoding: 'utf8'});
     const summary = JSON.parse(fs.readFileSync('coverage/js/coverage-summary.json'));
     assert.ok(Object.keys(summary).every(key => key === 'total' || key.endsWith('.js')));
-    const template = JSON.parse(fs.readFileSync('coverage/templates/coverage-summary.json')).templates.find(entry => entry.path === file);
+    const templates = JSON.parse(fs.readFileSync('coverage/templates/coverage-summary.json'));
+    assert.equal(templates.status, 'collected');
+    assert.equal(templates.summary.percent, 0, 'Executing an inline statement does not imply DOM presence');
+    const template = templates.templates.find(entry => entry.path === file);
     assert.equal(template.statementSummary.total, 2);
     assert.equal(template.statementSummary.covered, 1);
     assert.equal(template.functionSummary.total, 1);

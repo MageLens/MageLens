@@ -321,7 +321,7 @@ fi
     done
     if [[ "$runner" == cypress ]]; then
         ./bin/runner env MAGELENS_CYPRESS_RUNNER_UI="$cypress_ui" node tests/cypress-runtime.cjs
-        ./bin/runner env MAGELENS_CYPRESS_RUNNER_UI="$cypress_ui" node tests/cypress-regressions.cjs
+        ./bin/runner env MAGELENS_CYPRESS_RUNNER_UI="$cypress_ui" node /opt/magelens/regressions/run.cjs
     fi
     cp .runtime/e2e-installation.json coverage/installation.json
     mkdir -p "$artifacts/$runner"

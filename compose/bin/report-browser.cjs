@@ -4,6 +4,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const {inventoryNote} = require('./template-report.cjs');
 const {merge, readRecords} = require('@magelens/magento-template-coverage');
 const {writeJavascript, writeTemplates} = require('./report-views/collectors.cjs');
 const {createSourceReader} = require('./share-report-source.cjs');
@@ -63,8 +64,10 @@ for (const [group, coverageMap] of Object.entries(maps)) {
 fs.writeFileSync('coverage/javascript-summary.json', JSON.stringify({run: run.id, metric: 'statements', groups,
     excluded: scope.excluded}, null, 2));
 const manifest = JSON.parse(fs.readFileSync('coverage/template-manifest.json'));
-const templates = merge(manifest, readRecords('coverage/raw/templates'));
-const directories = writeTemplates('coverage/templates', templates);
-fs.writeFileSync('coverage/templates/coverage-summary.json', `${JSON.stringify({...templates, directories}, null, 2)}\n`);
-console.log(`Template execution: ${templates.lines.covered}/${templates.lines.total} lines; ${templates.statements.covered}/${templates.statements.total} statements.`);
-console.log(`Template DOM coverage: ${templates.summary.covered}/${templates.summary.eligible}; ${templates.summary.unsupported} unsupported. Report: coverage/templates/index.html`);
+const templates = writeTemplates('coverage/templates', merge(manifest, readRecords('coverage/raw/templates')));
+fs.writeFileSync('coverage/templates/coverage-summary.json', `${JSON.stringify(templates, null, 2)}\n`);
+const count = (covered, total) => total ? `${covered}/${total}` : 'N/A';
+if (templates.status === 'inventory_only') console.log(inventoryNote);
+const {lines, statements, summary} = templates;
+console.log(`Template execution: ${count(lines.covered, lines.total)} lines; ${count(statements.covered, statements.total)} statements.`);
+console.log(`Template DOM coverage: ${count(summary.covered, summary.eligible)}; ${summary.unsupported} unsupported. Report: coverage/templates/index.html`);

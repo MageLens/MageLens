@@ -9,9 +9,11 @@ const {readXmlJson} = require('./xml-report/json.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
+const {readRecords} = require('@magelens/magento-template-coverage');
 const {isCoverageExcluded} = require('./project.cjs');
 const {mergeCounters} = require('./javascript-attempts.cjs');
 const {projectPath} = require('./test-attempts.cjs');
+const {templateStatus} = require('./template-report.cjs');
 const {countsAsFamilyCoverage} = require('./xml-family-report.cjs');
 const {countsAsLayoutCoverage} = require('./xml-report/layout/index.cjs');
 
@@ -102,6 +104,20 @@ function javascript(index) {
     return {result, stats: {unit: 'statement (s), function (f) and branch path (b) counters'}};
 }
 
+// Use the browser report's recursive reader and count each record ID once, as merge() does.
+function templateRecords() {
+    const records = new Map();
+    for (const record of readRecords('coverage/raw/templates')) {
+        const {recordId} = record;
+        assert.equal(typeof recordId, 'string', 'Invalid template record ID');
+        if (records.has(recordId) && JSON.stringify(records.get(recordId)) !== JSON.stringify(record)) {
+            throw new Error('Conflicting template hit records');
+        }
+        records.set(recordId, record);
+    }
+    return records;
+}
+
 function templates(attempts, index) {
     const summary = read('coverage/templates/coverage-summary.json');
     const entries = new Map(summary.templates.map(entry => [entry.id, entry]));
@@ -110,18 +126,18 @@ function templates(attempts, index) {
     const owners = new Map();
     attempts.forEach((attempt, index) => owners.set(key(attempt), [...owners.get(key(attempt)) || [], index]));
     const result = units();
-    const stats = {unit: 'template statement, function and branch counters', records: 0, unattributedRecords: 0, ambiguousRecords: 0};
-    for (const file of files('coverage/raw/templates', '.mtc')) {
-        const record = read(`coverage/raw/templates/${file}`);
-        // Playwright stores the absolute spec path and starts the title path with the spec file.
-        let spec = projectPath(record.spec);
-        // Its title path starts with the file relative to the Playwright testDir, not to the project.
-        const first = String(record.test[0]).split('\\').join('/');
-        let test = spec === first || spec.endsWith(`/${first}`) ? record.test.slice(1) : record.test;
+    const records = templateRecords();
+    const stats = {unit: 'template statement, function and branch counters', records: records.size, unattributedRecords: 0, ambiguousRecords: 0};
+    for (const [recordId, record] of records) {
+        // Playwright stores the absolute spec and starts the title path with the file relative to testDir.
+        let spec = record.spec == null ? null : projectPath(record.spec);
+        const first = String(record.test?.[0] ?? '').split('\\').join('/');
+        let test = first && (spec === first || spec?.endsWith(`/${first}`)) ? record.test.slice(1) : record.test;
         let identity = owners.get(key({spec, test, retry: record.retry, project: record.project})) || [];
         // Records that carry their attempt ID need no matching by test identity, but must not contradict it.
         if (record.attempt) {
-            assert.ok(index.has(record.attempt), `Template record of an unknown attempt: ${file}`);
+            assert.ok(index.has(record.attempt), `Template record of an unknown attempt: ${recordId}`);
+            assert.ok(spec && Array.isArray(record.test), `Missing test identity for template record: ${recordId}`);
             const ownerIndex = index.get(record.attempt);
             if (!identity.includes(ownerIndex)) {
                 const owner = attempts[ownerIndex];
@@ -129,24 +145,26 @@ function templates(attempts, index) {
                 const specMatches = owner.spec === first || owner.spec.endsWith(`/${first}`);
                 const testMatches = JSON.stringify(owner.test) === JSON.stringify(titlePath);
                 assert.ok(specMatches && testMatches && owner.retry === record.retry && owner.project === record.project,
-                    `Template record of another test's attempt: ${file}`);
+                    `Template record of another test's attempt: ${recordId}`);
                 // Wrapped Playwright callbacks can make Playwright report the wrapper file as record.spec;
                 // the attempt ID and title path still identify the real spec and test unambiguously.
                 spec = owner.spec;
                 test = titlePath;
                 identity = owners.get(key({spec, test, retry: record.retry, project: record.project})) || [];
             }
-            assert.ok(identity.includes(ownerIndex), `Template record of another test's attempt: ${file}`);
+            assert.ok(identity.includes(ownerIndex), `Template record of another test's attempt: ${recordId}`);
         }
         const matches = record.attempt ? [index.get(record.attempt)] : identity;
         const owner = matches.length === 1 ? matches[0] : unattributed;
-        stats.records++;
         if (owner === unattributed) stats.unattributedRecords++;
         if (matches.length > 1) stats.ambiguousRecords++;
         for (const [id, counters] of Object.entries(record.hits)) {
             for (const [unit, hits] of Object.entries(counters)) result.add(entries.get(id).path, unit, owner, hits);
         }
     }
+    const status = templateStatus(summary);
+    assert.equal(templateStatus(stats), status, 'Template attribution observation status differs from the report');
+    assert.equal(stats.records, summary.records, 'Template attribution record count differs from the report');
     const json = result.toJSON();
     for (const entry of summary.templates) {
         for (const item of [...entry.statements, ...entry.functions, ...entry.branches]) {
@@ -154,7 +172,7 @@ function templates(attempts, index) {
             assert.equal(total, item.hits, `Template attribution differs from the report: ${entry.path} ${item.id}`);
         }
     }
-    return {result, stats};
+    return {result, stats, status};
 }
 
 function xml(index, run) {
@@ -201,9 +219,9 @@ function writeAttribution() {
     fs.rmSync('coverage/attribution', {recursive: true, force: true});
     fs.mkdirSync('coverage/attribution');
     const summary = {schemaVersion: 1, run, attempts, collectors: {}};
-    for (const [name, {result, stats}] of Object.entries(collectors)) {
+    for (const [name, {result, stats, status = 'collected'}] of Object.entries(collectors)) {
         fs.writeFileSync(`coverage/attribution/${name}.json`, JSON.stringify({schemaVersion: 1, run, files: result}));
-        summary.collectors[name] = {status: 'collected', ...stats, attributedUnits: result.count(byAnAttempt), unattributedOnlyUnits: result.count(unattributedOnly)};
+        summary.collectors[name] = {status, ...stats, attributedUnits: result.count(byAnAttempt), unattributedOnlyUnits: result.count(unattributedOnly)};
     }
     fs.writeFileSync('coverage/attribution/index.json', JSON.stringify(summary, null, 2) + '\n');
     return summary;
@@ -213,7 +231,8 @@ if (require.main === module) {
     const summary = writeAttribution();
     if (summary) {
         const {php, javascript, templates, xml} = summary.collectors;
-        console.log(`Attributed ${summary.attempts.length} test attempts: ${php.attributedUnits} PHP lines, ${javascript.attributedUnits} JavaScript counters, ${templates.attributedUnits} template counters, ${xml.attributedUnits} XML declarations.`);
+        const templateCounts = templates.status === 'inventory_only' ? 'template counters N/A (inventory only)' : `${templates.attributedUnits} template counters`;
+        console.log(`Attributed ${summary.attempts.length} test attempts: ${php.attributedUnits} PHP lines, ${javascript.attributedUnits} JavaScript counters, ${templateCounts}, ${xml.attributedUnits} XML declarations.`);
     }
 }
 
