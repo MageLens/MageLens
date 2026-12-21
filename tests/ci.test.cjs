@@ -14,7 +14,7 @@ const {cases} = require('./ci/cases.cjs');
 const {verifyCase} = require('./ci/gate.cjs');
 const {sanitizedCoverage} = require('./ci/evidence.cjs');
 const {writeCoverage} = require('./ci-coverage-fixture.cjs');
-const {provenance} = require(projectFile('docker/runner/cypress-source/provenance.cjs'));
+const {provenance, source} = require('@magelens/core/browser-runner');
 const {snapshot, validateSnapshot, compareThemes} = require('./ci/report-equivalence.cjs');
 const {snapshotFile, xmlFile, readProjection, writeProjection} = require('./ci/report-artifact.cjs');
 const pins = Object.fromEntries([...fs.readFileSync(projectFile('dependencies.yaml'), 'utf8').matchAll(/^(\w+): "([^"]+)"$/gm)].map(m => [m[1], m[2]]));
@@ -28,8 +28,8 @@ function fixture(t) {
     const entry = cases[0];
     write('run.json', {id: 'fresh', runner: entry.runner, mode: {magelens: 'fast', magento: 'production'}, sources: {private: 'SECRET'}});
     write('installation.json', {...entry, version: pins.MAGENTO_VERSION, phpVersion: expectedPhp(entry), credential: 'SECRET', runnerBuild: provenance('x64')});
-    write('cypress-runner-results.json', {browserName: 'chrome-for-testing', browserVersion: pins.CHROME_VERSION,
-        cypressVersion: pins.CYPRESS_VERSION, totalTests: 11, totalPassed: 11, totalFailed: 0, totalSkipped: 0, totalPending: 0,
+    write('cypress-runner-results.json', {schema: 1, browserName: 'chrome-for-testing', browserVersion: pins.CHROME_VERSION,
+        cypressVersion: source.version, totalTests: 11, totalPassed: 11, totalFailed: 0, totalSkipped: 0, totalPending: 0,
         build: provenance('x64')});
     const browser = {name: 'chrome-for-testing', version: pins.CHROME_VERSION};
     write(`${entry.runner}-results.json`, {run: 'fresh', browser, ...counts, tests: browserTitles.map(title => ({title, status: 'passed', error: 'SECRET'}))});
@@ -360,7 +360,7 @@ test('case gate rejects missing or incomplete runner regressions and stale sourc
     const {directory, entry, evidence, context} = fixture(t);
     const file = path.join(directory, 'cypress-runner-results.json');
     const complete = JSON.parse(fs.readFileSync(file));
-    for (const patch of [{totalTests: 0}, {totalPassed: 8}, {totalFailed: 1}, {totalPending: 1}, {totalSkipped: 1},
+    for (const patch of [{schema: 2}, {totalTests: 0}, {totalPassed: 8}, {totalFailed: 1}, {totalPending: 1}, {totalSkipped: 1},
         {cypressVersion: '16.2.0'}, {browserName: 'electron'}, {build: {...complete.build, patchSha256: 'stale'}}]) {
         fs.writeFileSync(file, JSON.stringify({...complete, ...patch}));
         assert.throws(() => verifyCase(entry, evidence, directory, context), /runner regressions|source build/);

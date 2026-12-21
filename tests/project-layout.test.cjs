@@ -54,6 +54,10 @@ test('source archives install a standalone project without maintainer files', t 
     for (const kind of kinds) assert.equal(inputs(installed, kind), inputs(relocated, kind), `Portable image inputs: ${kind}`);
     assert.deepEqual(fs.readdirSync(installed).filter(file => ['tests', '.github', 'bootstrap.sh', 'compose'].includes(file)), []);
 
+    // The dependency checks run after the runner installs the locked Core package.
+    // Supply that package alone so the fixture cannot use unrelated checkout dependencies.
+    const core = 'node_modules/@magelens/core';
+    fs.cpSync(path.join(repository, core), path.join(relocated, core), {recursive: true});
     const installedTests = path.join(relocated, 'tests');
     fs.mkdirSync(installedTests);
     for (const file of ['dependencies.test.cjs', 'project-path.cjs', 'verify-e2e.cjs']) {

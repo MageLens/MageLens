@@ -19,7 +19,7 @@ const buildKeys = ['version', 'commit', 'buildNode', 'distribution', 'repository
 const testResults = results => ({...pick(results, ['run', ...countKeys]),
     browser: results.browser ? pick(results.browser, ['name', 'version']) : null,
     tests: (results.tests || []).map(test => pick(test, ['title', 'status']))});
-const runnerResults = results => ({...pick(results, ['browserName', 'browserVersion', 'cypressVersion', ...countKeys]),
+const runnerResults = results => ({...pick(results, ['schema', 'browserName', 'browserVersion', 'cypressVersion', ...countKeys]),
     build: pick(results.build || {}, buildKeys)});
 function sanitizedCoverage(source) {
     const run = read(path.join(source, 'run.json'));

@@ -261,7 +261,7 @@ This is the single place to choose the main dependency versions:
 | Composer in the PHP image | `COMPOSER_VERSION` |
 | [PCOV fork](https://github.com/MageLens/PCOV) / PIE installer | `PCOV_VERSION` / `PIE_VERSION` |
 | OpenTelemetry PHP extension for XML runtime hooks | `OPENTELEMETRY_VERSION` / `OPENTELEMETRY_SHA256` |
-| Cypress | `CYPRESS_VERSION` |
+| Cypress | `CORE_VERSION` (includes the compatible source build) |
 | Playwright | `PLAYWRIGHT_VERSION` |
 | n98-magerun2 for CLI tests | `MAGERUN_VERSION` / `MAGERUN_SHA256` |
 | Hyvä CSP theme | `HYVA_VERSION` |

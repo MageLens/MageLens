@@ -29,17 +29,8 @@ function inputs(root, kind) {
     if (!kinds.includes(kind)) throw new Error('Unknown image kind');
     const files = ['dependencies.yaml', '.dockerignore', 'bin/image-inputs.cjs'];
     if (packageFor(kind) === 'php') files.push('bin/dependencies', 'bin/build-php-image', ...['Dockerfile', 'composer.json', 'composer.lock', 'coverage.ini', 'collect.php', 'php-layout-compatibility.php', 'collection.php', 'configure-user.sh'].map(file => `docker/php/${file}`));
-    else {
-        const visit = directory => {
-            for (const entry of fs.readdirSync(path.join(root, directory), {withFileTypes: true})) {
-                const file = `${directory}/${entry.name}`;
-                if (entry.isDirectory()) visit(file);
-                else if (entry.isFile()) files.push(file);
-                else throw new Error(`Unsupported image input: ${file}`);
-            }
-        };
-        visit('docker/runner');
-    }
+    // dependencies.yaml hashes the entire Core archive, including the Dockerfile and patch.
+    else files.push('bin/sync-dependencies.cjs', 'bin/sync-runner-dependencies');
     const hash = createHash('sha256').update(kind + '\0');
     // Git may check text out with CRLF on Windows; Docker recipes are text inputs.
     for (const file of files.sort()) {

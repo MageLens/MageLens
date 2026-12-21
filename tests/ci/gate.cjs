@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
-const {projectFile, projectRoot} = require('../project-path.cjs');
+const {projectRoot} = require('../project-path.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -11,7 +11,7 @@ const {browserTitles, cliTitles, verifyScenarios} = require('../verify-scenarios
 const {cases} = require('./cases.cjs');
 const {validateSnapshot, compareThemes} = require('./report-equivalence.cjs');
 const {snapshotFile, xmlFile, readProjection} = require('./report-artifact.cjs');
-const {provenance} = require(projectFile('docker/runner/cypress-source/provenance.cjs'));
+const {provenance, verifyRegressions} = require('@magelens/core/browser-runner');
 const {configuration: previewConfiguration, verifyEvidence: verifyPreviewEvidence} = require('./dependency-previews.cjs');
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 function verifyCase(entry, evidence, directory, context) {
@@ -46,10 +46,9 @@ function verifyCase(entry, evidence, directory, context) {
     assert.deepEqual(evidence.browser, results.browser, 'Browser evidence differs');
     if (entry.runner === 'cypress') {
         assert.deepEqual(installation.runnerBuild, provenance(evidence.architecture), 'Wrong or missing Cypress source build');
-        const cookies = read(path.join(directory, 'cypress-runner-results.json'));
-        assert.deepEqual(cookies, {browserName: 'chrome-for-testing', browserVersion: pins.CHROME_VERSION,
-            cypressVersion: pins.CYPRESS_VERSION, totalTests: 11, totalPassed: 11, totalFailed: 0, totalSkipped: 0, totalPending: 0,
-            build: installation.runnerBuild}, 'Incomplete runner regressions or stale source build');
+        verifyRegressions(read(path.join(directory, 'cypress-runner-results.json')), {
+            chromeVersion: pins.CHROME_VERSION, architecture: evidence.architecture
+        });
     }
     const phpImage = pins[entry.php === '8.4' ? 'PHP_IMAGE_84' : 'PHP_IMAGE'];
     assert.equal(installation.phpVersion, phpImage.match(/^php:([^-]+)-fpm-bookworm/)[1], 'Wrong PHP runtime');
