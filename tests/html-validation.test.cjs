@@ -54,6 +54,21 @@ test('HTML audits accept foreign and custom elements while flagging invalid HTML
     assert.match(elementFindings[0].selector, /unknownhtml/);
 });
 
+test('HTML audits decode and case-fold enumerated attribute values without hiding invalid values', t => {
+    const run = workspace(t);
+    const markup = valid.replace('<p>Fine</p>',
+        '<input aria-label="Encoded" type="t&#101;xt">' +
+        '<input aria-label="Mixed case" type="TeXt">' +
+        '<input aria-label="Invalid" type="not-an-input-type">');
+    captureHtml({...page, url: 'https://magelens.test/attribute-values', html: markup});
+    writeReport(run);
+    const [audit] = results().audits;
+    assert.equal(audit.notValidated, null);
+    const findings = audit.messages.filter(message => message.rule === 'attribute-allowed-values');
+    assert.equal(findings.length, 1);
+    assert.match(findings[0].message, /not-an-input-type/);
+});
+
 test('invalid markup is captured without an error and reported with severity, rule, message and location', t => {
     const run = workspace(t);
     assert.equal(captureHtml({...page, url: 'https://magelens.test/invalid', html: invalid}), null);
