@@ -35,7 +35,7 @@ function cypress(t, tests, args = []) {
         'cypress/e2e/shop.cy.js': '',
         'cypress.config.cjs': 'module.exports = {e2e: {specPattern: "cypress/e2e/**/*.cy.js"}};',
         'node_modules/cypress/index.js': `module.exports = {run: async () => (${JSON.stringify(results)})};`,
-        'docker/runner/cypress-source/provenance.cjs': 'module.exports = {verifyInstalled: () => null};'
+        'node_modules/@magelens/core/browser-runner.js': 'module.exports = {verifyInstalled: () => null};'
     }, args, {NODE_PATH: path.resolve(require.resolve('@magelens/cypress-globby/package.json'), '../../..')});
 }
 
@@ -73,7 +73,7 @@ test('Cypress launches a large suite from its config and verifies the reported s
                         runs: specs.map(relative => ({spec: {relative}, tests: [{title: ['passes'], state: 'passed'}]}))};
                 };
             `,
-            'docker/runner/cypress-source/provenance.cjs': 'module.exports = {verifyInstalled: () => null};'
+            'node_modules/@magelens/core/browser-runner.js': 'module.exports = {verifyInstalled: () => null};'
         }, ['--selection', '.runtime/browser-spec-selection.json']);
     }
     const matched = run([...specs].reverse());
@@ -161,7 +161,7 @@ for (const [mode, runnerUi] of [['fast', false], ['debug', true], [null, true]])
                     return {browserName: 'chrome-for-testing', browserVersion: '1', status: 'finished', totalTests: 1, totalPassed: 1,
                         totalFailed: 0, totalPending: 0, totalSkipped: 0, runs: [{spec: {relative: ${JSON.stringify(spec)}}, tests: [{title: ['passes'], state: 'passed'}]}]};
                 }};`,
-                'docker/runner/cypress-source/provenance.cjs': 'module.exports = {verifyInstalled: () => null};'
+                'node_modules/@magelens/core/browser-runner.js': 'module.exports = {verifyInstalled: () => null};'
             }, args, {NODE_PATH: path.resolve(require.resolve('@magelens/cypress-globby/package.json'), '../../..')});
             assert.equal(result.status, 0, result.stderr);
         });

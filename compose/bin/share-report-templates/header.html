@@ -30,8 +30,9 @@ License: see LICENSE in the repository root.
   <p>
     {{#includeSource}}Includes original source for the measured files.{{/includeSource}}
     {{^includeSource}}Includes coverage metrics and project-relative file paths.{{/includeSource}}
-    N/A means there are no measurable items.
+    N/A means there are no measured items.
   </p>
+  {{#notes}}<p>{{.}}</p>{{/notes}}
   <table>
     <caption>Coverage overview</caption>
     <thead>

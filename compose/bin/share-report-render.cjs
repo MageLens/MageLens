@@ -36,6 +36,7 @@ function writeReport(write, sections, readSource) {
     const render = (name, view) => write(mustache.render(templates[name], view, templates, {escape: escapeHtml}));
     const sourceLinks = readSource ? new Map() : null;
     render('header', {includeSource: Boolean(readSource),
+        notes: sections.map(section => section.note).filter(Boolean),
         metrics: sections.map(section => ({label: section.label, ...coverageCells(section)}))});
     for (const section of sections) render('section', sectionView(section, sourceLinks));
     if (sourceLinks) {

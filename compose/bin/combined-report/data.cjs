@@ -47,6 +47,8 @@ function templateLines(statements, baseline = {}) {
 
 function templateDimension(entry, records) {
     const report = adapters.template(entry, records);
+    // An attempt can narrow observations, but cannot supply a missing baseline.
+    if (!records) return {...report, inventoryOnly: true};
     const select = hits => {
         const counters = Object.fromEntries(['statements', 'functions', 'branches'].map(type => [type, (entry[type] || [])
             .map(item => ({...item, hits: hits[item.id] || 0}))]));

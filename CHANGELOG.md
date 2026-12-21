@@ -9,7 +9,8 @@ License: see LICENSE in the repository root.
 ## 1.12.0 - Unreleased
 
 - Update Mage-OS to 4.2.0 and Mark Shust Docker Magento to 54.1.0 so fresh installs resolve supported predis dependencies without bypassing Composer security checks. The upstream stack also updates Mailcatcher for its dependency security fixes.
-
+- Update HTML-validate to 11.30.0 to decode character references and compare enumerated attribute values case-insensitively, avoiding false findings on valid server-rendered form controls.
+- Show N/A for template execution and DOM presence when no observation records arrive. SQLite schema version 2 keeps the inventory queryable and excludes unmeasured units from coverage totals and missed code. ([#220](https://github.com/MageLens/MageLens/issues/220))
 - Update Cypress to 16.6.0 for per-command timeout resets, cross-origin parent-domain cookie visibility and native-network page-loading fixes. Retain the complete source patch, all eleven runner regressions and verified Electron packaging.
 - Update Composer to 2.11.4 and PIE to 1.5.9 for project-autoloader execution, VCS and archive path security fixes.
 - Update the PHP 8.5 and 8.4 FPM bases to 8.5.14 and 8.4.29 with verified multiarch digests for the December OPcache, MySQLnd, SOAP and request-cleanup security fixes.

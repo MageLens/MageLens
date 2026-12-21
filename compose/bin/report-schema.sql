@@ -2,10 +2,10 @@
 -- SPDX-License-Identifier: Elastic-2.0
 -- License: see LICENSE in the repository root.
 
--- Schema of coverage/report.sqlite, version 1 (docs/coverage.md#coverage-database).
+-- Schema of coverage/report.sqlite, version 2 (docs/coverage.md#coverage-database).
 -- The version increases when a table, column, view or documented value is removed,
 -- renamed or changes meaning. Additions keep the version.
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;
 
 -- One row per collector. Check `status` before reading its records:
 --   collected      records and hits of this collector are complete for the run
@@ -28,7 +28,7 @@ CREATE TABLE manifest (
     export_paths   TEXT NOT NULL       -- JSON array of detailed exports, relative to the database
 ) STRICT;
 
--- One eligible unit per row, covered or not. Rows without a hit are uncovered code.
+-- One eligible unit per row, covered or not. Only collected units without a hit are uncovered.
 CREATE TABLE records (
     record_id   INTEGER PRIMARY KEY,
     record_type TEXT NOT NULL,     -- line, statement, function, branch, template, declaration
@@ -81,45 +81,50 @@ CREATE TABLE unattributed_hits (
     hit_count INTEGER CHECK (hit_count IS NULL OR hit_count > 0)
 ) STRICT;
 
+-- A missing hit means uncovered (0) only for a collected metric. NULL keeps
+-- inventory available for lookups while excluding it from COUNT(covered).
+CREATE VIEW record_coverage AS
+SELECT r.*, CASE WHEN m.status = 'collected' THEN h.record_id IS NOT NULL END AS covered
+FROM records r JOIN manifest m ON m.collector = r.source_type LEFT JOIN hits h USING (record_id);
+
 -- Totals per file and metric. A file or metric without eligible units has no row.
 -- percent has two decimals, computed as each source's report shows it: JavaScript truncates
 -- as Istanbul does, PHP and template exports round, the XML report formats with toFixed(2).
 CREATE VIEW file_totals AS
-SELECT r.source_type, r.metric, r.module_name, r.file_path,
-       COUNT(*) AS total, COUNT(h.record_id) AS covered,
-       CASE r.source_type
-           WHEN 'js' THEN 10000 * COUNT(h.record_id) / COUNT(*) / 100.0
-           WHEN 'xml' THEN CAST(printf('%.2f', 1.0 * COUNT(h.record_id) / COUNT(*) * 100) AS REAL)
-           ELSE ROUND(100.0 * COUNT(h.record_id) / COUNT(*), 2) END AS percent
-FROM records r LEFT JOIN hits h USING (record_id)
-GROUP BY r.source_type, r.metric, r.file_path;
+SELECT source_type, metric, module_name, file_path,
+       COUNT(covered) AS total, COALESCE(SUM(covered), 0) AS covered,
+       CASE WHEN COUNT(covered) = 0 THEN NULL
+            WHEN source_type = 'js' THEN 10000 * SUM(covered) / COUNT(covered) / 100.0
+            WHEN source_type = 'xml' THEN CAST(printf('%.2f', 1.0 * SUM(covered) / COUNT(covered) * 100) AS REAL)
+            ELSE ROUND(100.0 * SUM(covered) / COUNT(covered), 2) END AS percent
+FROM record_coverage
+GROUP BY source_type, metric, file_path;
 
 -- Totals per module and metric, summed from counts (never averaged percentages).
 CREATE VIEW module_totals AS
-SELECT r.source_type, r.metric, r.module_name,
-       COUNT(DISTINCT r.file_path) AS files, COUNT(*) AS total, COUNT(h.record_id) AS covered,
-       CASE r.source_type
-           WHEN 'js' THEN 10000 * COUNT(h.record_id) / COUNT(*) / 100.0
-           WHEN 'xml' THEN CAST(printf('%.2f', 1.0 * COUNT(h.record_id) / COUNT(*) * 100) AS REAL)
-           ELSE ROUND(100.0 * COUNT(h.record_id) / COUNT(*), 2) END AS percent
-FROM records r LEFT JOIN hits h USING (record_id)
-GROUP BY r.source_type, r.metric, r.module_name;
+SELECT source_type, metric, module_name, COUNT(DISTINCT file_path) FILTER (WHERE covered IS NOT NULL) AS files,
+       COUNT(covered) AS total, COALESCE(SUM(covered), 0) AS covered,
+       CASE WHEN COUNT(covered) = 0 THEN NULL
+            WHEN source_type = 'js' THEN 10000 * SUM(covered) / COUNT(covered) / 100.0
+            WHEN source_type = 'xml' THEN CAST(printf('%.2f', 1.0 * SUM(covered) / COUNT(covered) * 100) AS REAL)
+            ELSE ROUND(100.0 * SUM(covered) / COUNT(covered), 2) END AS percent
+FROM record_coverage
+GROUP BY source_type, metric, module_name;
 
 -- Totals per metric for the whole run; these match the headline numbers of the HTML reports.
 CREATE VIEW metric_totals AS
-SELECT r.source_type, r.metric, COUNT(*) AS total, COUNT(h.record_id) AS covered,
-       CASE r.source_type
-           WHEN 'js' THEN 10000 * COUNT(h.record_id) / COUNT(*) / 100.0
-           WHEN 'xml' THEN CAST(printf('%.2f', 1.0 * COUNT(h.record_id) / COUNT(*) * 100) AS REAL)
-           ELSE ROUND(100.0 * COUNT(h.record_id) / COUNT(*), 2) END AS percent
-FROM records r LEFT JOIN hits h USING (record_id)
-GROUP BY r.source_type, r.metric;
+SELECT source_type, metric, COUNT(covered) AS total, COALESCE(SUM(covered), 0) AS covered,
+       CASE WHEN COUNT(covered) = 0 THEN NULL
+            WHEN source_type = 'js' THEN 10000 * SUM(covered) / COUNT(covered) / 100.0
+            WHEN source_type = 'xml' THEN CAST(printf('%.2f', 1.0 * SUM(covered) / COUNT(covered) * 100) AS REAL)
+            ELSE ROUND(100.0 * SUM(covered) / COUNT(covered), 2) END AS percent
+FROM record_coverage
+GROUP BY source_type, metric;
 
--- Eligible units that no test reached.
+-- Measured units that no test reached.
 CREATE VIEW uncovered_records AS
-SELECT r.source_type, r.metric, r.module_name, r.file_path, r.start_line, r.end_line, r.record_type, r.record_key
-FROM records r LEFT JOIN hits h USING (record_id)
-WHERE h.record_id IS NULL;
+SELECT source_type, metric, module_name, file_path, start_line, end_line, record_type, record_key
+FROM record_coverage WHERE covered = 0;
 
 -- The attempts that reached each unit, for lookups such as "which tests ran this file".
 CREATE VIEW record_attempts AS
