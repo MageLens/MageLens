@@ -13,8 +13,11 @@ use Magento\Framework\Interception\PluginList\PluginList;
 
 final class Plugins
 {
-    // Both pinned platforms have the same trait bytes and executable call sites.
-    private const TRAIT_HASH = '2139b5d396906f0eebba878c428afd74777235c835fb3680cfd608a5f610f1a4';
+    // Mage-OS 4.2 adds three SensitiveParameter attributes without moving the dispatch sites.
+    private const TRAIT_HASHES = [
+        '2139b5d396906f0eebba878c428afd74777235c835fb3680cfd608a5f610f1a4', // Magento 2.4.9 and Mage-OS 4.0
+        'dc0b03aa6269852a837aa3b1ad73db34fd5b190984a836bdb80ef6a1d1b212af', // Mage-OS 4.2
+    ];
     private const LOOKUP = [119 => 'before', 133 => 'around', 144 => 'after'];
     private const CALL = ['before' => 121, 'around' => 135, 'after' => 146];
     private const PROBE = __NAMESPACE__ . '\\PluginHookProbe';
@@ -185,7 +188,8 @@ final class Plugins
     {
         if (self::$trait === null) {
             $file = (new \ReflectionMethod(Interceptor::class, '___callPlugins'))->getFileName();
-            if (hash('sha256', str_replace("\r\n", "\n", file_get_contents($file))) !== self::TRAIT_HASH) {
+            $hash = hash('sha256', str_replace("\r\n", "\n", file_get_contents($file)));
+            if (!in_array($hash, self::TRAIT_HASHES, true)) {
                 throw new \RuntimeException('Unsupported Magento interceptor trait for plugin coverage');
             }
             self::$trait = $file;
@@ -407,6 +411,8 @@ final class Plugins
     public static function finish(): array
     {
         if (!self::$targets) return [false, []];
+        // Report an unsupported trait before the hook failures it causes, even for the self-check alone.
+        self::traitFile();
         if (self::$dispatches || self::$bodies) self::$errors['Unbalanced native plugin callback context'] = true;
         if (self::$errors) throw new \RuntimeException(implode('. ', array_keys(self::$errors)));
         require_once __DIR__ . '/xml-plugin-probe.php';
