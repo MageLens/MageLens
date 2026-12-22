@@ -346,34 +346,37 @@ test('Pages assembly rejects a receipt with invalid coverage counts', t => {
     assert.equal(fs.existsSync(path.join(directory, 'site')), false);
 });
 
-test('demo reinstall restores a removed spec and preserves existing user files', t => {
+// A project directory where bin/install-demo downloads prepared archives instead of GitHub ones.
+function demoProject(t) {
     const directory = workspace(t);
-    const module = path.join(directory, 'src/app/code/Magefan/Blog');
-    const helper = projectFile('bin/install-demo');
-    const {samples, blog} = pins;
+    const {samples, blog, blogHyva} = pins;
     function write(file, contents, options) {
-        fs.mkdirSync(path.dirname(file), {recursive: true});
-        fs.writeFileSync(file, contents, options);
+        const target = path.resolve(directory, file);
+        fs.mkdirSync(path.dirname(target), {recursive: true});
+        fs.writeFileSync(target, contents, options);
     }
-    write(path.join(module, '.magelens-demo'), blog.commit + '\n');
+    const archives = path.join(directory, 'archives');
+    fs.mkdirSync(archives);
     fs.mkdirSync(path.join(directory, '.runtime'));
-    write(path.join(module, 'Test/Playwright/support.js'), 'user helper');
-    write(path.join(module, 'Test/Playwright/custom.spec.js'), 'user spec');
-    const imports = `// SampleTests
+    function pack(name, files) {
+        for (const [file, contents] of files) write(path.join(name, file), contents);
+        execFileSync('tar', ['-czf', path.join(archives, `${name}.tar.gz`), '-C', directory, name]);
+    }
+    const imports = `// Copyright (c)  MageLens
 
 const { test } = require('@playwright/test');
 const { prepare: blog } = require('./fixtures.cjs');`;
-    for (const [file, contents] of [
-        ['Playwright/blog-admin.spec.js', imports + `
+    pack('SampleTests', [
+        ['Test/Playwright/blog-admin.spec.js', imports + `
 const { signInToAdmin } = require('./helpers/admin/sign-in');
 
-test.describe('Magefan Blog Admin', () => {
+test.describe('Mage-OS Blog Admin', () => {
     test.describe.configure({ timeout: 180000 });
 
 });
 `],
-        ['Playwright/blog.spec.js', imports + `
-const { openBlog, seeBlog } = require('./helpers/blog/home');
+        ['Test/Playwright/blog.spec.js', imports + `
+const { openBlog, seePageNotFound } = require('./helpers/blog/home');
 
     test('opens a published article with a duplicate HTML attribute', async ({ page }) => {
         const { path, invalidMarkup } = await blog('htmlAudit');
@@ -381,42 +384,68 @@ const { openBlog, seeBlog } = require('./helpers/blog/home');
         await seeArticle(page, invalidMarkup);
     });
 `],
-        ['Playwright/runner.cjs', 'sample helper'],
-        ['Playwright/playwright.config.cjs', 'sample config'],
-        ['Playwright/package.json', '{}'],
-        ['Playwright/package-lock.json', '{}'],
-        ['Playwright/fixtures.cjs', 'Playwright sample fixtures\n\nmodule.exports = { prepare, configureStore };\n'],
-        ['Playwright/fixtures/journeys.js', 'journey definitions\n\nmodule.exports = { prepareJourney };\n']
-    ]) write(path.join(directory, 'sample/Test', file), contents);
-
-    const archive = path.join(directory, 'sample.tar.gz');
-    execFileSync('tar', ['-czf', archive, '-C', directory, 'sample']);
-    write(path.join(directory, 'commands/wget'), '#!/bin/sh\ncp "$SAMPLE_ARCHIVE" "$2"\n', {mode: 0o755});
-    const install = () => spawnSync('bash', ['-euc', `
+        ['Test/Playwright/playwright.config.cjs', 'sample config'],
+        ['Test/Playwright/package.json', '{}'],
+        ['Test/Playwright/package-lock.json', '{}'],
+        ['Test/Playwright/fixtures.cjs', 'Playwright sample fixtures\n\nmodule.exports = { prepare, configureStore };\n'],
+        ['Test/Playwright/fixtures/journeys.js', 'journey definitions\n\nmodule.exports = { prepareJourney };\n']
+    ]);
+    pack('module-blog', [['registration.php', 'blog registration'], ['composer.json', '{}']]);
+    pack('module-blog-hyva', [['registration.php', 'hyva registration'], ['composer.json', '{}']]);
+    write('commands/wget', `#!/bin/sh
+url=$3
+echo "$url" >> "$ARCHIVES/downloads"
+name=\${url%/tar.gz/*}
+cp "$ARCHIVES/\${name##*/}.tar.gz" "$2"
+`, {mode: 0o755});
+    const install = (theme = 'luma') => spawnSync('bash', ['-euc', `
         ROOT=$(dirname "$(dirname "$1")")
         source "$1"
-        dc() { printf '%s %s %s\\n' "$SAMPLE_SHA" "$BLOG_SHA" "$BLOG_VERSION"; }
+        dc() { printf '%s\\n' "$PINS"; }
         say() { :; }
-        apply_demo_blog_patch() { :; }
         download_with_retry() { "$@"; }
         fail() { echo "$*" >&2; exit 1; }
         install_demo
-    `, 'bash', helper], {
+    `, 'bash', projectFile('bin/install-demo')], {
         cwd: directory, encoding: 'utf8',
-        env: {...process.env, MAGELENS_RUNNER: 'playwright', SAMPLE_ARCHIVE: archive,
-            SAMPLE_SHA: samples.commit, BLOG_SHA: blog.commit, BLOG_VERSION: blog.version, PATH: `${directory}/commands:${process.env.PATH}`}
+        env: {...process.env, MAGELENS_RUNNER: 'playwright', MAGELENS_THEME: theme, ARCHIVES: archives,
+            PINS: [samples.commit, blog.commit, blog.version, blogHyva.commit, blogHyva.version].join(' '),
+            PATH: `${directory}/commands:${process.env.PATH}`}
     });
+    const downloads = () => {
+        const log = path.join(archives, 'downloads');
+        return fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [];
+    };
+    return {directory, write, install, downloads,
+        module: path.join(directory, 'src/app/code/MageOS/Blog'),
+        hyva: path.join(directory, 'src/app/code/MageOS/BlogHyva')};
+}
+
+function contents(directory) {
+    return Object.fromEntries(fs.readdirSync(directory, {recursive: true}).sort()
+        .filter(file => fs.statSync(path.join(directory, file)).isFile())
+        .map(file => [file, fs.readFileSync(path.join(directory, file), 'utf8')]));
+}
+
+test('demo reinstall restores a removed spec and preserves existing user files', t => {
+    const {directory, module, write, install} = demoProject(t);
+    write(path.join(module, '.magelens-demo'), pins.blog.commit + '\n');
+    write(path.join(module, 'Test/Playwright/support.js'), 'user helper');
+    write(path.join(module, 'Test/Playwright/custom.spec.js'), 'user spec');
     const result = install();
     assert.equal(result.status, 0, result.stderr);
-    const installed = fs.readFileSync(path.join(module, 'Test/Playwright/blog.spec.js'), 'utf8');
+    const spec = path.join(module, 'Test/Playwright/blog.spec.js');
+    const installed = fs.readFileSync(spec, 'utf8');
     assert.match(installed, /playwright\/support\.cjs/);
     assert.match(installed, /await mageLensValidateHtml\(page\)/);
     assert.match(fs.readFileSync(path.join(module, 'Test/Playwright/blog-admin.spec.js'), 'utf8'), /demo\/runner\.cjs/);
+    fs.rmSync(spec);
     const reinstall = install();
     assert.equal(reinstall.status, 0, reinstall.stderr);
+    assert.equal(fs.readFileSync(spec, 'utf8'), installed);
     for (const file of ['fixtures.cjs', 'fixtures/journeys.js']) {
         assert.deepEqual(fs.readFileSync(path.join(module, 'Test/Playwright', file)),
-            fs.readFileSync(path.join(directory, 'sample/Test/Playwright', file)));
+            fs.readFileSync(path.join(directory, 'SampleTests/Test/Playwright', file)));
     }
     assert.equal(fs.readFileSync(path.join(module, 'Test/Playwright/support.js'), 'utf8'), 'user helper');
     assert.equal(fs.readFileSync(path.join(module, 'Test/Playwright/custom.spec.js'), 'utf8'), 'user spec');
@@ -428,6 +457,90 @@ const { openBlog, seeBlog } = require('./helpers/blog/home');
     assert.match(changed.stderr, /differs from SampleTests/);
     assert.equal(fs.readFileSync(fixture, 'utf8'), 'custom fixtures');
     assert.equal(fs.readdirSync(path.join(directory, '.runtime')).length, 0);
+});
+
+test('a Luma demo reinstalled with Hyva adds the Hyva blog module and leaves the blog unchanged', t => {
+    const {module, hyva, install, downloads} = demoProject(t);
+    const luma = install('luma');
+    assert.equal(luma.status, 0, luma.stderr);
+    assert.equal(fs.existsSync(hyva), false);
+    assert.equal(fs.readFileSync(path.join(module, '.magelens-demo'), 'utf8'), pins.blog.commit + '\n');
+    assert.equal(fs.readFileSync(path.join(module, 'registration.php'), 'utf8'), 'blog registration');
+    const before = contents(module);
+    const reinstall = install('hyva');
+    assert.equal(reinstall.status, 0, reinstall.stderr);
+    assert.equal(fs.readFileSync(path.join(hyva, '.magelens-demo'), 'utf8'), pins.blogHyva.commit + '\n');
+    assert.equal(fs.readFileSync(path.join(hyva, 'registration.php'), 'utf8'), 'hyva registration');
+    assert.deepEqual(contents(module), before);
+    const url = (repository, {commit}) => `https://codeload.github.com/${repository}/tar.gz/${commit}`;
+    assert.deepEqual(downloads(), [
+        url('MageLens/SampleTests', pins.samples), url('mage-os-lab/module-blog', pins.blog),
+        url('MageLens/SampleTests', pins.samples), url('mage-os-lab/module-blog-hyva', pins.blogHyva)
+    ]);
+});
+
+for (const [link, marker] of [['MageOS'], ['MageOS/Blog', 'blog'], ['MageOS/BlogHyva', 'blogHyva']]) {
+    test(`demo installation refuses a symlink at src/app/code/${link}`, t => {
+        const {directory, write, install, downloads} = demoProject(t);
+        const target = path.join(directory, 'elsewhere');
+        fs.mkdirSync(target);
+        // A matching marker leaves the symlink check as the only reason to refuse.
+        if (marker) write(path.join(target, '.magelens-demo'), pins[marker].commit + '\n');
+        const before = contents(target);
+        const file = path.join(directory, 'src/app/code', link);
+        fs.mkdirSync(path.dirname(file), {recursive: true});
+        fs.symlinkSync(target, file);
+        const result = install('hyva');
+        assert.notEqual(result.status, 0);
+        assert.match(result.stderr, /Use a separate MageLens project/);
+        assert.deepEqual(downloads(), []);
+        assert.deepEqual(contents(target), before);
+    });
+}
+
+for (const occupied of ['src/app/code/MageOS/Blog', 'src/app/code/MageOS/BlogHyva',
+    'src/vendor/mage-os/module-blog', 'src/vendor/mage-os/module-blog-hyva']) {
+    test(`demo installation refuses an existing ${occupied}`, t => {
+        const {directory, write, install, downloads} = demoProject(t);
+        write(path.join(occupied, 'registration.php'), 'user module');
+        const result = install('hyva');
+        assert.notEqual(result.status, 0);
+        assert.match(result.stderr, /Use a separate MageLens project/);
+        assert.deepEqual(downloads(), []);
+        assert.deepEqual(contents(path.join(directory, 'src')),
+            {[path.join(path.relative('src', occupied), 'registration.php')]: 'user module'});
+    });
+}
+
+test('demo installation refuses a project with the previous Magefan Blog demo', t => {
+    const {directory, write, install, downloads} = demoProject(t);
+    write('src/app/code/Magefan/Blog/.magelens-demo', 'previous\n');
+    const result = install();
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /previous Magefan Blog demo.*separate MageLens project for --demo/);
+    assert.deepEqual(downloads(), []);
+    assert.equal(fs.existsSync(path.join(directory, 'src/app/code/MageOS')), false);
+});
+
+test('the installer records the pinned demo revisions', t => {
+    const directory = workspace(t);
+    fs.mkdirSync(path.join(directory, '.runtime'));
+    const {samples, blog, blogHyva} = pins;
+    const helper = projectFile('docker/php/demo-pins.php');
+    const printed = spawnSync('php', [helper, '--pins'], {encoding: 'utf8'});
+    assert.equal(printed.stdout,
+        `${samples.commit} ${blog.commit} ${blog.version} ${blogHyva.commit} ${blogHyva.version}\n`, printed.stderr);
+    const result = spawnSync('bash', ['-euc', `
+        ROOT=$(dirname "$(dirname "$1")")
+        source "$1"
+        dc() { shift 6; php "$ROOT\${1#/application}" "\${@:2}"; }
+        say() { echo "$*"; }
+        record_demo_revisions
+    `, 'bash', projectFile('bin/install-demo')], {cwd: directory, encoding: 'utf8'});
+    assert.equal(result.status, 0, result.stderr);
+    const receipt = fs.readFileSync(path.join(directory, '.runtime/demo-install.json'), 'utf8');
+    assert.deepEqual(JSON.parse(receipt), {magelens: {repository: 'MageLens/MageLens', commit: null}, pins});
+    assert.equal(result.stdout, `Demo revisions: ${receipt}`);
 });
 
 test('the demo runner relays each journey on demand, keeping returned data off the console', t => {

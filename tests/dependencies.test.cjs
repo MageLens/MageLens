@@ -426,7 +426,7 @@ if (args.at(-1) === '/application/docker/php/xml-compiled-provenance.php') conso
 `;
     for (const command of ['docker', 'git', 'sudo']) fs.writeFileSync(path.join(commands, command), script, {mode: 0o755});
     const project = containerOnly ? `client-${platform}-${theme}-${runner}` : 'magelens';
-    fs.writeFileSync(path.join(directory, 'bin/install-demo'), 'install_demo() { :; }\nresolve_demo_dependencies() { :; }\n');
+    fs.writeFileSync(path.join(directory, 'bin/install-demo'), 'install_demo() { :; }\nrecord_demo_revisions() { :; }\n');
     fs.writeFileSync(path.join(directory, 'bin/run-coverage'), `#!/bin/bash
 set -eu
 test -f .runtime/installed
@@ -442,6 +442,8 @@ exit "$REPORT_EXIT"
     const coverageCalls = path.join(directory, 'coverage-calls');
     if (demo) {
         assert.equal(fs.readFileSync(coverageCalls, 'utf8'), runner + '\n');
+        assert.match(result.stdout, /Installing Mage-OS Blog and sample tests/);
+        assert.match(fs.readFileSync(log, 'utf8'), /"config:set","mageos_blog\/general\/enabled","1"/);
         assert.doesNotMatch(result.stdout, /Prepare sample data|Run \.\/bin\/run-coverage/);
     } else assert.equal(fs.existsSync(coverageCalls), false);
     assert.equal(fs.existsSync(path.join(directory, '.runtime/workflow.lock')), false);

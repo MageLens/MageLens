@@ -44,7 +44,7 @@ dc() {
                 echo "No ${runner === "playwright" ? "Playwright" : "Cypress"} tests available"; return 3
             fi
             if [[ "$1" == run ]]; then shift 5; else shift 3; fi
-            if [[ "$4" == --write-selection && ! -f src/app/code/Magefan/Blog/.magelens-demo ]]; then
+            if [[ "$4" == --write-selection && ! -f src/app/code/MageOS/Blog/.magelens-demo ]]; then
                 if [[ "$TEST_FAILURE" == invalid-selection ]]; then
                     printf '{"runner":"%s","specs":[]}' "$3" > "$5"
                 else
@@ -125,12 +125,12 @@ dc() {
 }
 
 function demoInstallation(directory, runner, sample = true) {
-    const module = path.join(directory, 'src/app/code/Magefan/Blog');
+    const module = path.join(directory, 'src/app/code/MageOS/Blog');
     const variant = runner === 'playwright' ? 'Playwright' : 'Cypress';
     const sampleSpec = runner === 'playwright' ? 'blog.spec.js' : 'blog.cy.js';
     fs.mkdirSync(path.join(module, 'Test', variant), {recursive: true});
     fs.mkdirSync(path.join(module, 'etc'), {recursive: true});
-    fs.writeFileSync(path.join(module, 'etc/module.xml'), '<config><module name="Magefan_Blog"/></config>');
+    fs.writeFileSync(path.join(module, 'etc/module.xml'), '<config><module name="MageOS_Blog"/></config>');
     fs.writeFileSync(path.join(module, '.magelens-demo'), '');
     const relay = path.join(directory, 'docker/demo');
     fs.mkdirSync(relay, {recursive: true});
@@ -171,7 +171,7 @@ test('Playwright keeps project fixtures and ignores obsolete sample data despite
 });
 
 test('Playwright discovers project and installed module specs without their maintainer fixture copies', t => {
-    const specs = ['playwright/e2e/project.spec.ts', 'src/app/code/Magefan/Blog/Test/Playwright/custom.spec.js'];
+    const specs = ['playwright/e2e/project.spec.ts', 'src/app/code/MageOS/Blog/Test/Playwright/custom.spec.js'];
     const result = workflow(t, [], '', false, 'playwright', '7', directory => {
         demoInstallation(directory, 'playwright', false);
         for (const spec of specs) {
@@ -218,7 +218,7 @@ test('Cypress negated specPattern skips the installed sample and needs no demo f
         fs.mkdirSync(path.join(directory, 'cypress/e2e'), {recursive: true});
         fs.writeFileSync(path.join(directory, 'cypress/e2e/custom.cy.js'), '');
         fs.appendFileSync(path.join(directory, 'cypress.config.cjs'),
-            "module.exports.e2e.specPattern = ['**/*.cy.js', '!**/Magefan/Blog/Test/Cypress/blog.cy.js'];\n");
+            "module.exports.e2e.specPattern = ['**/*.cy.js', '!**/MageOS/Blog/Test/Cypress/blog.cy.js'];\n");
     });
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, '.runtime/browser-spec-selection.json'))), {
