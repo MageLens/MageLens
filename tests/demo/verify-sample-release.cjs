@@ -9,7 +9,7 @@ const {samples} = require(projectFile('docker/demo.lock.json'));
 
 function verifySampleRelease({repository, tag, commit}, run = execFileSync) {
     assert.equal(repository, 'MageLens/SampleTests');
-    assert.match(tag, /^v\d+\.\d+\.\d+$/);
+    assert.match(tag, /^v?\d+\.\d+\.\d+$/);
     assert.match(commit, /^[a-f0-9]{40}$/);
 
     const release = JSON.parse(run('gh', ['release', 'view', tag, '--repo', repository,

@@ -123,6 +123,11 @@ test('verification reads an existing release and resolves both lightweight and a
     assert.throws(() => verify(`${'b'.repeat(40)}\t${ref}\n`), /resolves to .* expected/);
     assert.throws(() => verify(`${commit}\t${ref}\n`, {...release, isDraft: true}), /Publish .* before qualifying/);
     assert.throws(() => verifySampleRelease(pins.samples, () => { throw new Error('release not found'); }), /release not found/);
+    // SampleTests published v2.1.0 and then 3.0.0; both are exact release tags.
+    for (const accepted of ['v2.1.0', '3.0.0']) {
+        assert.throws(() => verifySampleRelease({repository, commit, tag: accepted}, () => { throw new Error('looked up'); }), /looked up/);
+    }
+    assert.throws(() => verifySampleRelease({repository, commit, tag: '3.0'}, () => { throw new Error('looked up'); }), /must match|did not match/);
 });
 
 test('a qualification retry records the same pinned release using only the new attempt reports', t => {
