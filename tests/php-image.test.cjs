@@ -22,7 +22,7 @@ const upstreamProbe = [
     '    && rm -rf /tmp/blackfire /tmp/blackfire-probe.tar.gz',
 ].join(' \\\n');
 
-function workspace(t, buildExit = 0) {
+function workspace(t, {buildExit = 0, php, probe = upstreamProbe} = {}) {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-php-image-'));
     t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
     for (const file of ['dependencies.yaml', 'bin/common', 'bin/dependencies', 'bin/build-php-image']) {
@@ -30,10 +30,10 @@ function workspace(t, buildExit = 0) {
         fs.copyFileSync(path.join(root, file), path.join(directory, file));
     }
     const pins = fs.readFileSync(path.join(directory, 'dependencies.yaml'), 'utf8');
-    const series = pins.match(/^PHP_IMAGE: "php:(\d+\.\d+)\./m)[1];
+    const series = php || pins.match(/^PHP_IMAGE: "php:(\d+\.\d+)\./m)[1];
     const recipe = path.join(directory, '.runtime/docker-magento/images/php', series, 'Dockerfile');
     fs.mkdirSync(path.dirname(recipe), {recursive: true});
-    fs.writeFileSync(recipe, `FROM php:${series}-fpm-bookworm AS base\n\nRUN pecl channel-update pecl.php.net && pecl install \\\n${packages.map(name => `    ${name} \\`).join('\n')}\n  && pecl clear-cache\n\n${upstreamProbe}\n\n${composerInstall}\n\nCOPY conf/php.ini $PHP_INI_DIR\nCOPY conf/php-fpm.conf /usr/local/etc/\nCOPY conf/blackfire.ini $PHP_INI_DIR/conf.d/blackfire.ini\nCOPY conf/www.conf /usr/local/etc/php-fpm.d/\nCOPY conf/msmtprc /etc/msmtprc\n\nFROM base AS xdebug\n`);
+    fs.writeFileSync(recipe, `FROM php:${series}-fpm-bookworm AS base\n\nRUN pecl channel-update pecl.php.net && pecl install \\\n${packages.map(name => `    ${name} \\`).join('\n')}\n  && pecl clear-cache\n\n${probe}\n\n${composerInstall}\n\nCOPY conf/php.ini $PHP_INI_DIR\nCOPY conf/php-fpm.conf /usr/local/etc/\nCOPY conf/blackfire.ini $PHP_INI_DIR/conf.d/blackfire.ini\nCOPY conf/spx.ini $PHP_INI_DIR/conf.d/spx.ini\nCOPY conf/www.conf /usr/local/etc/php-fpm.d/\nCOPY conf/msmtprc /etc/msmtprc\n\nFROM base AS xdebug\n`);
     const commands = path.join(directory, 'commands');
     fs.mkdirSync(commands);
     fs.mkdirSync(path.join(directory, 'extensions'));
@@ -65,7 +65,7 @@ if (command === 'pecl' && args[0] === 'install') {
     for (const name of ['docker', 'pecl', 'php-config', 'sleep']) fs.writeFileSync(path.join(commands, name), mock, {mode: 0o755});
     const env = {...process.env, TMPDIR: directory, PATH: `${commands}:${process.env.PATH}`, MOCK_LOG: path.join(directory, 'commands.jsonl'),
         MOCK_EXTENSIONS: path.join(directory, 'extensions')};
-    const build = spawnSync('bash', ['bin/build-php-image'], {cwd: directory, env, encoding: 'utf8'});
+    const build = spawnSync('bash', ['bin/build-php-image', ...(php ? [php] : [])], {cwd: directory, env, encoding: 'utf8'});
     const calls = () => fs.readFileSync(env.MOCK_LOG, 'utf8').trim().split('\n').map(JSON.parse);
     const generated = fs.readFileSync(path.join(directory, '.runtime/php-base.Dockerfile'), 'utf8');
     for (const pin of packages) fs.writeFileSync(path.join(directory, pin + '.tgz'), pin);
@@ -75,49 +75,28 @@ if (command === 'pecl' && args[0] === 'install') {
     return {directory, env, build, calls, script, generated, archives};
 }
 
-test('PHP base replaces the Blackfire release endpoint with verified native Debian packages', t => {
-    const {build, generated} = workspace(t);
-    assert.equal(build.status, 0, build.stderr);
-    assert.doesNotMatch(generated, /blackfire\.io\/api\/v1/);
-    for (const arch of ['amd64', 'arm64']) assert.match(generated, new RegExp(arch + '\\) sha=[a-f0-9]{64}'));
-    assert.match(generated, /sha256sum -c -/);
-    assert.match(generated, /php -d extension=blackfire.so --ri blackfire/);
-});
-
-test('Blackfire download recovers from four consecutive resets but rejects missing and corrupt packages', async t => {
-    const {directory, generated} = workspace(t);
-    const {promisify} = require('node:util');
-    const run = promisify(require('node:child_process').execFile);
-    const body = 'probe package';
-    const sha = require('node:crypto').createHash('sha256').update(body).digest('hex');
-    let calls = 0, status = 200;
-    const server = require('node:http').createServer((request, response) => {
-        if (++calls <= 4) return request.socket.destroy();
-        response.writeHead(status);
-        response.end(body);
+for (const php of ['8.4', '8.5']) {
+    test(`PHP ${php} omits the Blackfire probe and INI without removing adjacent steps`, t => {
+        const {build, generated} = workspace(t, {php});
+        assert.equal(build.status, 0, build.stderr);
+        assert.doesNotMatch(generated, /blackfire|PHP_MAJOR_VERSION|uname -m/i);
+        assert.match(generated, /pecl clear-cache/);
+        assert.match(generated, /getcomposer\.org\/installer/);
+        assert.match(generated, /COPY --chmod=0644 conf\/spx\.ini /);
     });
-    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    t.after(() => server.close());
-    const script = generated.split('\n\n').find(block => block.includes('packages.blackfire.io'))
-        .split('dpkg-deb')[0].replace(/^RUN /, '').replace('$(dpkg --print-architecture)', 'amd64')
-        .replace(/https:\/\/packages\.blackfire\.io\/[^"]+/, `http://127.0.0.1:${server.address().port}/probe`)
-        .replaceAll('/tmp/blackfire.deb', 'probe.deb')
-        .replace(/sha=[a-f0-9]{64}/g, 'sha=' + sha);
-    const download = (command = script) => run('sh', ['-c', command], {cwd: directory});
-    await download();
-    assert.equal(calls, 5);
-    status = 404;
-    await assert.rejects(download());
-    assert.equal(calls, 6);
-    status = 200;
-    await assert.rejects(download(script.replaceAll(sha, '0'.repeat(64))));
-    assert.equal(calls, 7);
+}
+
+test('PHP base rejects an unrecognized probe block before Docker runs', t => {
+    const probe = upstreamProbe.replace('blackfire.io', 'unrelated.example');
+    const {build, directory} = workspace(t, {probe});
+    assert.notEqual(build.status, 0);
+    assert.equal(fs.existsSync(path.join(directory, 'commands.jsonl')), false);
 });
 
 test('PHP base makes pinned PHP and FPM configuration readable under restrictive checkout modes', t => {
     const {build, generated} = workspace(t);
     assert.equal(build.status, 0, build.stderr);
-    for (const name of ['php.ini', 'php-fpm.conf', 'blackfire.ini', 'www.conf']) {
+    for (const name of ['php.ini', 'php-fpm.conf', 'spx.ini', 'www.conf']) {
         assert.ok(generated.includes('COPY --chmod=0644 conf/' + name + ' '), name);
     }
     assert.ok(generated.includes('COPY conf/msmtprc /etc/msmtprc'));
@@ -147,7 +126,7 @@ for (const failure of ['missing', 'failed']) {
 }
 
 test('PHP image build failures are returned without rerunning the build', t => {
-    const {build, calls} = workspace(t, 7);
+    const {build, calls} = workspace(t, {buildExit: 7});
     assert.equal(build.status, 7, build.stderr);
     assert.equal(calls().filter(call => call.command === 'docker').length, 1);
     assert.ok(calls().every(call => call.command !== 'sleep'));

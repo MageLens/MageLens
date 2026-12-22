@@ -162,6 +162,32 @@ test('installed and legacy projects reject renames and preserve state; matching 
     }
 });
 
+test('exposing upstream tools omits Blackfire and retires only an unchanged helper', t => {
+    const f = workspace(t);
+    const upstream = '.runtime/docker-magento/compose';
+    for (const child of ['bin', 'lib', 'env']) fs.mkdirSync(path.join(f.root, upstream, child), {recursive: true});
+    const helper = '#!/bin/sh\necho blackfire\n';
+    f.write(upstream + '/bin/blackfire', helper);
+    f.write(upstream + '/env/blackfire.env', 'fixture');
+    f.write(upstream + '/bin/status', '#!/bin/sh\n');
+    const expose = () => {
+        const result = f.run('bin/expose-tools');
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(f.read('bin/status'), '#!/bin/sh\n');
+    };
+    expose();
+    assert.ok(!fs.existsSync(path.join(f.root, 'bin/blackfire')));
+    assert.ok(!fs.existsSync(path.join(f.root, 'env/blackfire.env')));
+    f.write('bin/blackfire', helper);
+    f.write('env/blackfire.env', 'local');
+    expose();
+    assert.ok(!fs.existsSync(path.join(f.root, 'bin/blackfire')));
+    assert.equal(f.read('env/blackfire.env'), 'local');
+    f.write('bin/blackfire', 'custom');
+    expose();
+    assert.equal(f.read('bin/blackfire'), 'custom');
+});
+
 test('service, runner and coverage entry points reuse the saved project and reject conflicting overrides', t => {
     const f = workspace(t, 'COMPOSE_PROJECT_NAME=client-shop\n');
     for (const child of ['bin', 'lib', 'env']) fs.mkdirSync(path.join(f.root, '.runtime/docker-magento/compose', child), {recursive: true});
