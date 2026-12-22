@@ -29,7 +29,7 @@ RUN set -eu; \
         arm64) sha=@BLACKFIRE_ARM64_SHA256@ ;; \
         *) exit 1 ;; \
     esac; \
-    status=$(curl -sSL --retry 3 --retry-all-errors --retry-max-time 180 --connect-timeout 20 --max-time 180 \
+    status=$(curl -sSL --retry 6 --retry-all-errors --retry-max-time 180 --connect-timeout 20 --max-time 180 \
         "https://packages.blackfire.io/debian/pool/any/main/b/blackfire-php/blackfire-php_@BLACKFIRE_VERSION@_${arch}.deb" \
         -o /tmp/blackfire.deb -w '%{http_code}'); \
     [ "$status" = 200 ] || { echo "Blackfire download returned HTTP $status" >&2; exit 1; }; \

@@ -75,7 +75,7 @@ test('PHP base replaces the Blackfire release endpoint with verified native Debi
     assert.match(generated, /php -d extension=blackfire.so --ri blackfire/);
 });
 
-test('Blackfire download recovers from a reset but rejects missing and corrupt packages', async t => {
+test('Blackfire download recovers from four consecutive resets but rejects missing and corrupt packages', async t => {
     const {directory, generated} = workspace(t);
     const {promisify} = require('node:util');
     const run = promisify(require('node:child_process').execFile);
@@ -83,7 +83,7 @@ test('Blackfire download recovers from a reset but rejects missing and corrupt p
     const sha = require('node:crypto').createHash('sha256').update(body).digest('hex');
     let calls = 0, status = 200;
     const server = require('node:http').createServer((request, response) => {
-        if (++calls === 1) return request.socket.destroy();
+        if (++calls <= 4) return request.socket.destroy();
         response.writeHead(status);
         response.end(body);
     });
@@ -96,13 +96,13 @@ test('Blackfire download recovers from a reset but rejects missing and corrupt p
         .replace(/sha=[a-f0-9]{64}/g, 'sha=' + sha);
     const download = (command = script) => run('sh', ['-c', command], {cwd: directory});
     await download();
-    assert.equal(calls, 2);
+    assert.equal(calls, 5);
     status = 404;
     await assert.rejects(download());
-    assert.equal(calls, 3);
+    assert.equal(calls, 6);
     status = 200;
     await assert.rejects(download(script.replaceAll(sha, '0'.repeat(64))));
-    assert.equal(calls, 4);
+    assert.equal(calls, 7);
 });
 
 test('PHP base makes pinned PHP and FPM configuration readable under restrictive checkout modes', t => {
