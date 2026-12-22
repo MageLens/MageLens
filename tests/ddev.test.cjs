@@ -97,7 +97,7 @@ function launcherFixture(t) {
         'bin/ddev-coverage', 'bin/run-coverage', 'docker/warden/runner-image', 'docker/ddev/adapter.sh',
         'docker/ddev/Dockerfile', 'docker/php/storefront-ready.sh', 'docker/php/store-preflight.php',
         ...['composer.json', 'composer.lock', 'coverage.ini', 'collect.php', 'php-layout-compatibility.php',
-            'collection.php'].map(file => 'docker/php/' + file)]) {
+            'collection.php', 'opentelemetry-receiver-filter.patch'].map(file => 'docker/php/' + file)]) {
         const target = path.join(workspace, file);
         fs.mkdirSync(path.dirname(target), {recursive: true});
         fs.copyFileSync(path.resolve(__dirname, '../compose', file), target);
