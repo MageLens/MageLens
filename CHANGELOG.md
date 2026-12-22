@@ -8,6 +8,7 @@ License: see LICENSE in the repository root.
 
 ## 1.12.0 - Unreleased
 
+- Move the `--demo` installation to Mage-OS Blog 2.0.0 and SampleTests 3.0.0 on Luma and Hyvä CSP, and add Hyvä CSP to the published [demo reports](https://magelens.github.io/MageLens/). An installation with the previous Magefan Blog demo cannot be converted; use a separate MageLens project. ([#183](https://github.com/MageLens/MageLens/issues/183))
 - Update HTML-validate to 11.30.0 to decode character references and compare enumerated attribute values case-insensitively, avoiding false findings on valid server-rendered form controls.
 - Show N/A for template execution and DOM presence when no observation records arrive. SQLite schema version 2 keeps the inventory queryable and excludes unmeasured units from coverage totals and missed code. ([#220](https://github.com/MageLens/MageLens/issues/220))
 - Update Cypress to 16.6.0 for per-command timeout resets, cross-origin parent-domain cookie visibility and native-network page-loading fixes. Retain the complete source patch, all eleven runner regressions and verified Electron packaging.

@@ -256,7 +256,7 @@ Keep fixture requests and commands separate from measured browser and CLI traffi
 
 For the Blog demo, `./install.sh --demo` runs the tests and generates the report. Use `./bin/run-coverage` to repeat the suite. SampleTests prepares each journey in the PHP container without browser coverage cookies or CLI collection flags. The HTML example creates its own article with a duplicate attribute. If the local Admin username differs from `application`, set `MAGENTO_ADMIN_USER` when running either command.
 
-The demo installer reads the exact SampleTests, Blog and Magefan companion revisions from [`docker/demo.lock.json`](../docker/demo.lock.json) and prints them during installation and coverage. The [MageLens demo qualification instructions](https://github.com/MageLens/MageLens/blob/HEAD/tests/README.md#qualify-a-demo-combination) describe how to qualify pin updates and reproduce a run.
+The demo installer reads the exact SampleTests, Mage-OS Blog and Blog Hyvä module revisions from [`docker/demo.lock.json`](../docker/demo.lock.json) and prints them during installation and coverage. The [MageLens demo qualification instructions](https://github.com/MageLens/MageLens/blob/HEAD/tests/README.md#qualify-a-demo-combination) describe how to qualify pin updates and reproduce a run.
 
 ### Optional legacy PHP fixture hooks
 
@@ -388,7 +388,7 @@ Query it read-only with any client based on SQLite 3.37 or newer, or with `node:
 
 ```bash
 sqlite3 -readonly coverage/report.sqlite "SELECT file_path, covered, total, percent FROM file_totals WHERE module_name = 'Application_Blog' AND source_type = 'php' ORDER BY percent LIMIT 5"
-sqlite3 -readonly coverage/report.sqlite "SELECT start_line FROM uncovered_records WHERE file_path = 'app/code/Magefan/Blog/Controller/Post/View.php' AND metric = 'lines'"
+sqlite3 -readonly coverage/report.sqlite "SELECT start_line FROM uncovered_records WHERE file_path = 'app/code/MageOS/Blog/Controller/Post/View.php' AND metric = 'lines'"
 ```
 
 The [coverage-database skill](../.agents/skills/coverage-database/SKILL.md) gives coding agents the access rules and more example queries.

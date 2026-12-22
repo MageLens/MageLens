@@ -38,7 +38,7 @@ Run commands from the installed project root. Docker with Compose 2.24.4+, Git, 
 | Playwright | `--playwright` |
 | Fast mode (Magento production) | Default |
 | Debug mode (Magento developer) | `--debug` |
-| Magefan Blog and the selected browser sample suite | `--demo` |
+| Mage-OS Blog and the selected browser sample suite | `--demo` |
 | Automated setup without host DNS or certificate changes | `--container-only [domain]` |
 
 Combine options as needed. For Mage-OS with Playwright:

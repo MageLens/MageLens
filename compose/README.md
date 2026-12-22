@@ -14,11 +14,11 @@ License: see LICENSE in the repository root.
 
 **[Website](https://magelens.dev/)** · [Real-world Magento E2E coverage guide](https://magelens.dev/guides/parallel-magento-e2e-coverage/)
 
-> **[View the live demo reports](https://magelens.github.io/MageLens/)** to explore covered, uncovered and unmeasured lines on Luma with Cypress and Playwright.
+> **[View the live demo reports](https://magelens.github.io/MageLens/)** to explore covered, uncovered and unmeasured lines on Luma and Hyvä CSP with Cypress and Playwright.
 
 Run the installer, run the tests, and open one report to see which parts of your application executed. PHP, Composer, Node, the selected browser runner, and reporting tools run in containers.
 
-To try Magefan Blog and SampleTests locally, [install the demo](#docker-compose) with `./install.sh --demo`. The command runs the tests and prints the coverage report URL. See the [MageLens demo qualification instructions](https://github.com/MageLens/MageLens/blob/HEAD/tests/README.md#qualify-a-demo-combination) to reproduce an exact combination.
+To try Mage-OS Blog and SampleTests locally, [install the demo](#docker-compose) with `./install.sh --demo`. The command runs the tests and prints the coverage report URL. See the [MageLens demo qualification instructions](https://github.com/MageLens/MageLens/blob/HEAD/tests/README.md#qualify-a-demo-combination) to reproduce an exact combination.
 
 <!-- coverage-badges:start -->
 <!-- coverage-badges:end -->
@@ -56,7 +56,7 @@ To **install the demo from this checkout**, run the following command from `comp
 ./install.sh --demo
 ```
 
-The installer adds the pinned Magefan Blog and SampleTests, runs your selected browser suite and generates `coverage/index.html`. Each test prepares its own data. Use a disposable local shop. It uses Mage-OS and needs no Magento Marketplace keys. For Playwright, use `./install.sh --playwright --demo`. For Magento Open Source, add `--magento`.
+The installer adds the pinned Mage-OS Blog and SampleTests, runs your selected browser suite and generates `coverage/index.html`. Each test prepares its own data. Use a disposable local shop. It uses Mage-OS and needs no Magento Marketplace keys. For Playwright, use `./install.sh --playwright --demo`. For Hyvä CSP, add `--hyva`; this also installs the Blog's Hyvä module and needs no Hyvä keys. For Magento Open Source, add `--magento`.
 
 To run the demo on the [latest stable release](https://github.com/MageLens/MageLens/releases/latest), add `--demo` to the bootstrap command in an empty directory.
 
