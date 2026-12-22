@@ -36,7 +36,8 @@ function applicationIdentity(): array
         'identity' => pcov_manifest_environment_identity([
             'application_revision' => hash_file('sha256', "$root/composer.json"),
             'dependency_lock' => hash_file('sha256', "$root/composer.lock"),
-            'modules_config' => $digest(["$root/app/etc/config.php", "$root/app/etc/env.php"]),
+            'modules_config' => $digest(["$root/app/etc/config.php"]),
+            'environment_config' => $digest(["$root/app/etc/env.php"]),
             // Developer mode creates factories/interceptors on first use. They are
             // outside coverage scope; only compiled DI metadata is a deployment input.
             'generated_code' => $digest(applicationFiles("$root/generated/metadata")),

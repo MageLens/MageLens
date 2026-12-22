@@ -178,6 +178,14 @@ Keep each downloaded artifact in its own directory. Multiple shards commonly pro
 
 Use a fresh artifact directory for every run. Dependency caches and reusable zero-hit manifests can save preparation time; old execution hits must never become inputs to a new coverage report. Start collection after readiness checks and warm-up, and keep those activities out of the measured test execution.
 
+For shards running `./bin/run-coverage`, stage each private `coverage/run.json` even on failure. Include `summary.json` and `php/coverage-summary.json` from the same directory when available. Before reading exports, pass the staged directories for **all expected shards** to the input check in the reporting environment.
+
+```bash
+node bin/check-coverage-inputs.cjs coverage-input/coverage-raw-guest coverage-input/coverage-raw-catalog
+```
+
+The check reports each shard's recorded configuration, collection or browser reporting failures before looking for missing reports. It rejects missing or repeated runs, mismatched report IDs and differences in source inventories or PHP deployment identities. Stop the merge on failure and retain each shard's records for diagnosis. Your CI wrapper still checks the commit, workflow attempt, suite results and raw records. Keep [different configuration phases](coverage.md#tests-that-change-configuration) separate.
+
 ## Merge execution records before calculating percentages
 
 Coverage describes which source locations executed across the selected suite. The combined result is the union of those locations over one common source inventory.

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {checkValidation} = require('./check-coverage-inputs.cjs');
 const {readXmlJson} = require('./xml-report/json.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -46,6 +47,7 @@ function shareReportData(coverageDir) {
     }
 
     const run = read('run.json');
+    checkValidation(run);
     const summary = read('summary.json');
     const php = read('php/coverage-summary.json');
     const javascript = read('js/coverage-summary.json');
