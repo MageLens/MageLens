@@ -196,7 +196,7 @@ checkXml($collector['modularOrigins'] === $shared['modularOrigins'] && $collecto
 $start = ['id' => 'start', 'run' => 'test', 'scopes' => ['default' => ['' => ''], 'stores' => ['1' => 'default'], 'websites' => ['1' => 'base']],
     'storeWebsites' => ['1' => '1'], 'scopeCodes' => ['stores' => ['default' => true]], 'origins' => ["default/$path" => 'default-id', "stores/default/$path" => 'default-id'],
     'valueHashes' => ["default/$path" => 'default-hash', "stores/default/$path" => 'default-hash'],
-    'files' => [['declarations' => [['family' => 'config', 'id' => 'config-id', 'effective' => false],
+    'files' => [['declarations' => [['family' => 'config', 'id' => 'config-id', 'effective' => false, 'supported' => true, 'path' => $path],
         ['family' => 'system', 'id' => 'system-id', 'effective' => true]]]],
     'configuration' => ['deployment' => 'deployment', 'theme' => ['default/0' => 'default-theme', 'stores/1' => 'store-theme'], 'themes' => ['1', '2'],
         'scopes' => ['store' => ['1' => 'store-row'], 'store_website' => ['1' => 'website-row']],
@@ -241,6 +241,43 @@ $recognizedAlias['scopeCodes']['stores'][2] = true;
 $recognizedAlias['origins']["stores/2/$path"] = 'old-origin';
 checkXml(!xmlManifestUnchanged($recognizedAlias, $added),
     'A new numeric ID must not hide a changed XML origin if its alias was readable before collection');
+
+// Existing scopes: row presence and value determine ownership, even when the value equals XML.
+$start['files'] = [['declarations' => $items]];
+$row = ['scope' => 'default', 'scope_id' => 0, 'path' => $path, 'value' => 'Journal', 'config_id' => 1, 'updated_at' => 'before'];
+$other = ['scope' => 'stores', 'scope_id' => 1, 'value' => 'private-value'] + $row;
+$configured = static function (array $rows) use ($start): array {
+    $result = $start;
+    $result['configuration'] = xmlConfigurationRows($rows, $start['files']) + $start['configuration'];
+    checkXml(!str_contains(json_encode($result['configuration']), 'private-'), 'No private database data in fingerprints');
+    return $result;
+};
+$overrides = $configured([$row, $other]);
+checkXml(xmlManifestUnchanged($overrides, $configured([$other, ['config_id' => 99, 'updated_at' => 'later'] + $row])),
+    'Recreating an override with a different ID, timestamp and row order restores the same provenance');
+foreach ([
+    [[], [$row], "added default/0 $path"],
+    [[$row], [], "removed default/0 $path"],
+    [[$other], [['value' => 'Journal'] + $other], "changed stores/1 $path"],
+    [[$row], [['value' => null] + $row], "changed default/0 $path"],
+    [[['value' => null] + $row], [['value' => ''] + $row], "changed default/0 $path"],
+    [[], [['path' => "$path/private-identifier"] + $row], 'added default/0 [redacted]'],
+    [[], [['path' => 'design/theme/theme_id'] + $row], 'added default/0 design/theme/theme_id'],
+] as [$beforeRows, $afterRows, $reason]) {
+    $difference = xmlManifestDifference($configured($beforeRows), $configured($afterRows));
+    checkXml(str_contains($difference ?? '', $reason) && !str_contains($difference, 'private-')
+        && !str_contains($difference, 'Journal'), "Identify the changed override without values: $reason");
+}
+$changedScope = $start;
+$changedScope['configuration']['scopes']['store'][1] = 'private-store';
+checkXml(xmlManifestDifference($start, $changedScope) === 'scope changed stores/1', 'Identify the affected scope by ID');
+$changedScope = $start;
+unset($changedScope['origins']["stores/default/$path"]);
+checkXml(xmlManifestDifference($start, $changedScope) === "XML origin changed stores/1 $path", 'Resolve scope codes to IDs for origin drift');
+$deployment = ['modules_config' => 'one', 'environment_config' => 'two', 'environment' => 'three'];
+foreach (['modules_config' => 'app/etc/config.php', 'environment_config' => 'app/etc/env.php', 'environment' => 'environment overrides'] as $key => $label) {
+    checkXml(coverageDeploymentDifference($deployment, [$key => 'private-value'] + $deployment) === $label, "Identify $label separately");
+}
 $layoutDirectory = __DIR__ . '/fixtures/compatibility/module/view/frontend/layout/';
 $originFile = 'app/code/MageLens/Compatibility/view/frontend/layout/coverageprobe_layout_base.xml';
 $layoutSource = file_get_contents($layoutDirectory . basename($originFile));

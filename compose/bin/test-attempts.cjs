@@ -30,6 +30,33 @@ function attemptFile(id) {
     return path.join(directory, `${id}.json`);
 }
 
+function playwrightSnapshot(id) {
+    return `.nyc_output/playwright-${id}.json`;
+}
+
+// Runtime skips can leave context teardown records even though the runner
+// excludes those tests from the result. Attribution must use the same rule.
+function skippedBrowserAttempt(attempt) {
+    return attempt.runner !== 'cli' && ['skipped', 'pending'].includes(attempt.outcome);
+}
+
+// Cypress starts its attempt in the browser. For Playwright the context writes
+// a snapshot even when no scoped script ran. Only read this run's snapshots.
+function browserEvidence(run, runner) {
+    const attempts = new Set(), skipped = new Set(), snapshots = [];
+    for (const file of fs.existsSync(directory) ? fs.readdirSync(directory) : []) {
+        const id = path.basename(file, '.json');
+        if (!isAttemptId(id) || file !== `${id}.json`) continue;
+        const attempt = JSON.parse(fs.readFileSync(attemptFile(id), 'utf8'));
+        if (attempt.id !== id || attempt.run !== run || attempt.runner !== runner || !attempt.finishedAt) continue;
+        if (skippedBrowserAttempt(attempt)) skipped.add(id);
+        if (!['passed', 'failed', 'timedOut', 'interrupted'].includes(attempt.outcome)) continue;
+        attempts.add(id);
+        if (runner === 'playwright' && fs.existsSync(playwrightSnapshot(id))) snapshots.push(playwrightSnapshot(id));
+    }
+    return {attempts, skipped, snapshots};
+}
+
 // `test` is the title path below the spec, so retries of one test share it.
 function startAttempt({id, runner, spec, test, retry = 0, project = null, worker = null}) {
     if (!runners.includes(runner)) throw new Error(`Unknown runner: ${runner}`);
@@ -68,4 +95,5 @@ function recordJavascript({id, counters}) {
     return null;
 }
 
-module.exports = {newAttemptId, isAttemptId, projectPath, startAttempt, finishAttempt, recordJavascript};
+module.exports = {newAttemptId, isAttemptId, projectPath, startAttempt, finishAttempt, recordJavascript,
+    playwrightSnapshot, skippedBrowserAttempt, browserEvidence};

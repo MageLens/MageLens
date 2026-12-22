@@ -13,7 +13,7 @@ const {captureHtml} = require('../bin/html-validation.cjs');
 const {recordXmlBrowserEvidence} = require('../bin/xml-browser-evidence.cjs');
 const {installUiBrowserObserver} = require('../bin/xml-ui-browser.cjs');
 const {loadUiBrowserScope} = require('../bin/xml-ui-browser-scope.cjs');
-const {newAttemptId, projectPath, startAttempt, finishAttempt, recordJavascript} = require('../bin/test-attempts.cjs');
+const {newAttemptId, projectPath, startAttempt, finishAttempt, recordJavascript, playwrightSnapshot} = require('../bin/test-attempts.cjs');
 const {sparseCounters} = require('../bin/javascript-attempts.cjs');
 const {failureHtmlFilename, failureSnapshotDocument, failureSnapshotUnavailable} = require('../cypress/support/failure-html.cjs');
 const {observeTestFailures} = require('./failure-snapshot-hooks.cjs');
@@ -238,7 +238,7 @@ function withCoverage(base = playwright.test) {
                     const coverage = createCoverageMap({});
                     for (const snapshot of snapshots.values()) coverage.merge(snapshot.coverage);
                     fs.mkdirSync('.nyc_output', {recursive: true});
-                    fs.writeFileSync(`.nyc_output/playwright-${randomUUID()}.json`, JSON.stringify(coverage));
+                    fs.writeFileSync(playwrightSnapshot(coverageAttempt), JSON.stringify(coverage));
                     checkAdminDependencies();
                     recordJavascript({id: coverageAttempt, counters: sparseCounters(coverage.toJSON())});
                 } catch (error) {

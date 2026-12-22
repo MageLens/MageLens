@@ -8,6 +8,7 @@
 declare(strict_types=1);
 require '/opt/report/vendor/autoload.php';
 require __DIR__ . '/manifest.php';
+require_once __DIR__ . '/coverage-validation.php';
 require __DIR__ . '/collection.php';
 require __DIR__ . '/report-data.php';
 stopCoverageCollection();
@@ -18,20 +19,14 @@ use SebastianBergmann\CodeCoverage\Report\Clover;
 $runData = json_decode(file_get_contents('/coverage/run.json'), true, flags: JSON_THROW_ON_ERROR);
 $run = $runData['id'];
 $state = json_decode(file_get_contents('/coverage/collector.json'), true, flags: JSON_THROW_ON_ERROR);
-$errors = glob("/coverage/raw/php/$run/*.error");
-// A failed request leaves its .error beside the raw record; name that cause before checking the record kind.
-$records = $errors ? [] : coverageRecords("/coverage/raw/php/$run", $state['records'] ?? null);
-if (!$records || $errors) {
-    throw new RuntimeException('Missing or failed PHP collection. ' . coverageCollectionFailureSummary($errors)
-        . '. Inspect coverage/raw/php and PHP-FPM logs.');
-}
-$xmlErrors = glob("/coverage/raw/php/$run/*.xml-error");
-if ($xmlErrors) {
-    fwrite(STDERR, 'XML collection failed: ' . coverageCollectionFailureSummary($xmlErrors)
-        . ". Their PHP coverage is kept; the XML report will refuse this run.\n");
-}
-if (applicationIdentity()['identity']['id'] !== $state['identity']['id']) {
-    throw new RuntimeException('Deployment changed during the suite. Rerun coverage against stable sources and configuration.');
+$records = coverageReportRecords($runData, $state['records'] ?? null);
+$identity = applicationIdentity()['identity'];
+if ($identity['id'] !== $state['identity']['id']) {
+    $previous = $state['identity']['document'];
+    $current = $identity['document'];
+    $cause = $previous['runtime'] !== $current['runtime'] ? 'PHP/PCOV runtime'
+        : coverageDeploymentDifference($previous['deployment'], $current['deployment']);
+    coverageValidation($runData, 'php', "Deployment changed during the suite: $cause. Rerun coverage against stable sources and configuration.");
 }
 $merged = [];
 // Hits per test attempt (docs/coverage.md#test-attempts); 'unattributed' collects records without an attempt.
@@ -139,4 +134,8 @@ foreach ($coverage->getData()->lineCoverage() as $file => $hits) {
     $lines[substr($file, strlen('/source/'))] = (object) array_map(static fn(?array $tests): int => $tests ? 1 : 0, $hits);
 }
 file_put_contents('/coverage/php/line-coverage.json', json_encode($lines, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR) . "\n");
+coverageValidation($runData, 'php', null);
+if (isset($runData['incomplete']['xmlCollection'])) {
+    fwrite(STDERR, "PHP coverage is kept. The XML report will refuse this run.\n");
+}
 printf("PHP: %d/%d lines (%.2f%%), %d HTTP and %d CLI records\n", $covered, $total, $total ? 100 * $covered / $total : 0, count($requests), count($commands));
