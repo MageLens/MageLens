@@ -8,7 +8,12 @@ ARG PCOV_VERSION
 ARG OPENTELEMETRY_VERSION
 ARG OPENTELEMETRY_SHA256
 WORKDIR /tmp
-RUN dnf install -y gcc make autoconf diffutils patch tar gzip && dnf clean all
+# Asking DNF for an installed gcc also upgrades the rest of the toolchain.
+RUN set -e; set --; \
+    for package in gcc make autoconf diffutils patch tar gzip; do \
+        rpm -q --quiet "$package" || set -- "$@" "$package"; \
+    done; \
+    if [ "$#" -gt 0 ]; then dnf install -y "$@"; dnf clean all; fi
 # Remi rotates old php-devel RPMs out of the repository. PCOV needs headers
 # matching the store's exact PHP patch, so install only the release's build tools.
 ENV PATH="/opt/php-build/bin:${PATH}"

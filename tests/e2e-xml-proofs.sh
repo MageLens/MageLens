@@ -77,6 +77,7 @@ prove_stock_admin_layout() (
         node --test --test-name-pattern='Blog Admin route' tests/verify-routing-native.cjs
     ./bin/application-compose exec -T phpfpm php /application/docker/php/collection.php stop
     ./bin/application-compose exec -T phpfpm php /application/docker/php/xml-manifest.php check
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/report.php
     ./bin/runner node bin/report-xml.cjs
     cp coverage/xml/coverage.json "$artifacts/stock-admin-xml.json"
     ./bin/runner node tests/verify-layout-admin.cjs coverage/xml/coverage.json adminhtml/MageOS/m137-admin-theme
@@ -303,6 +304,7 @@ run_xml_proofs() {
     done
     xml_proof xml-observers.test.php
     xml_proof xml-plugins.test.php
+    xml_proof xml-plugins.test.php stale-trait
     for di_usage_case in proof collector collector-stale collector-gaps; do
         xml_proof xml-di-usage-hook-proof.php /var/www/html/vendor "$di_usage_case"
     done
