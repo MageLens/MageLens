@@ -67,6 +67,8 @@ dc() {
         # Like docker exec, cat forwards the FIFO through a pipe: on macOS Node misses the end of a FIFO read directly.
         *measure.cjs) [[ "$TEST_FAILURE" != writer ]] || return 1; cat | node "$MEASURE_SCRIPT" ;;
         *report-browser.cjs*) [[ "$TEST_FAILURE" != browser-report && "$TEST_FAILURE" != xml-report && "$TEST_FAILURE" != finalize && "$TEST_FAILURE" != tests+finalize ]] || return 1
+            [[ "$TEST_FAILURE" != xml-drift+browser-report ]] || return 1
+            if [[ "$TEST_FAILURE" == *-drift ]]; then touch coverage/browser-report; return; fi
             printf '<html>current</html>' > coverage/index.html; echo '{}' > coverage/summary.json ;;
         *theme-scope.php) echo '[]' ;;
         *application-mode.php) [[ "$TEST_FAILURE" != mode-read ]] || return 1
@@ -81,8 +83,10 @@ dc() {
         *project-hooks.php\\ prepare) echo '{}' ;;
         *collection.php\\ start) touch coverage/.active-run ;;
         *collection.php\\ stop) rm -f coverage/.active-run ;;
-        *report.php) [[ "$TEST_FAILURE" != php-report ]] || return 1 ;;
-        *xml-manifest.php\\ check) [[ "$TEST_FAILURE" != xml-provenance ]] || return 1 ;;
+        *report.php) [[ "$TEST_FAILURE" != php-report ]] || return 1
+            [[ "$TEST_FAILURE" != deployment-drift ]] || return 65 ;;
+        *xml-manifest.php\\ check) [[ "$TEST_FAILURE" != xml-provenance ]] || return 1
+            [[ "$TEST_FAILURE" != xml-drift && "$TEST_FAILURE" != xml-drift+browser-report ]] || return 65 ;;
         *app\\ test*) [[ "$TEST_FAILURE" != publish && "$TEST_FAILURE" != tests+publish ]] || return 1 ;;
         *app\\ sh*) [[ "$TEST_FAILURE" != mount ]] || return 1 ;;
         *run-browser.cjs\\ --warmup|*run-playwright.cjs\\ --warmup) [[ "$TEST_FAILURE" != warmup ]] || return 124 ;;
@@ -352,7 +356,7 @@ test(`${runner}: --measure requires the coverage database and changes nothing wi
     const plain = workflow(t, ['--include-machine-report'], '', false, runner);
     assert.equal(plain.status, 0, plain.stderr);
     assert.doesNotMatch(plain.calls, /measure/);
-    assert.match(plain.calls, /sh -c node bin\/report-browser\.cjs && node bin\/report-xml\.cjs && node bin\/report-attribution\.cjs && node bin\/finalize\.cjs/);
+    assert.match(plain.calls, /sh -c node bin\/report-browser\.cjs "\$@" && node bin\/report-xml\.cjs && node bin\/report-attribution\.cjs && node bin\/finalize\.cjs/);
     assert.equal(fs.existsSync(path.join(plain.directory, 'coverage/report.sqlite')), false);
 });
 
@@ -394,7 +398,39 @@ for (const [failure, status] of [['interrupt', 130], ['signal', 130], ['term-sig
     });
 }
 
-// A failed report step stops the run there; a failed cleanup fails the run after every stage passed.
+for (const [failure, gate] of [['deployment-drift', 'php-report'], ['xml-drift', 'xml-check']]) {
+    test(`${runner}: ${failure} retains only independent reports and fails before publication`, t => {
+        for (const options of [[], ['--include-machine-report', '--measure']]) {
+            const result = workflow(t, options, failure, false, runner);
+            assert.equal(result.status, 65, result.stderr);
+            assert.match(result.stderr, /Coverage is incomplete/);
+            assert.ok(fs.existsSync(path.join(result.directory, 'coverage/browser-report')));
+            assert.ok(result.calls.includes(['node bin/report-browser.cjs', ...options].join(' ') + '\n'));
+            assert.match(result.calls, /report-browser\.cjs[\s\S]*project-hooks\.php cleanup/);
+            assert.doesNotMatch(result.calls, /report-xml|report-attribution|finalize\.cjs|public-report|report-url/);
+            assert.equal(fs.existsSync(path.join(result.directory, 'src/pub/media/coverage')), false);
+            if (options.length) {
+                assert.doesNotMatch(result.stderr, /Measurements are/);
+                const expected = [...stages.slice(0, stages.indexOf(gate) + 1), 'browser-report'];
+                assert.deepEqual(measurements(result).stages, expected.map(stage => ({stage,
+                    outcome: stage === 'run' || stage === gate ? 'failed' : 'passed', timed: 1})));
+            }
+        }
+    });
+}
+
+test(`${runner}: browser reporting errors retain the original XML failure and fail both stages`, t => {
+    const result = workflow(t, ['--include-machine-report', '--measure'], 'xml-drift+browser-report', false, runner);
+    assert.equal(result.status, 65, result.stderr);
+    assert.match(result.stderr, /browser coverage could not be verified/);
+    assert.match(result.stderr, /Coverage is incomplete/);
+    assert.deepEqual(measurements(result).stages.filter(stage => stage.outcome === 'failed').map(stage => stage.stage),
+        ['run', 'xml-check', 'browser-report']);
+    assert.doesNotMatch(result.calls, /report-xml|report-attribution|finalize\.cjs|public-report|report-url/);
+    assert.match(result.calls, /project-hooks\.php cleanup/);
+});
+
+// Other failed report steps stop the run there. Cleanup can fail after every stage passed.
 for (const [failure, last] of [['php-report', 'php-report'], ['cleanup', 'finalize']]) {
     test(`${runner}: --measure fails the run stage when ${failure} fails`, t => {
         const result = workflow(t, ['--include-machine-report', '--measure'], failure, false, runner);
@@ -753,7 +789,7 @@ test('coverage refuses an uninstalled runner before touching services or collect
     }
 });
 
-test('Cypress keeps JavaScript counters without writing competing HTML pages', t => {
+test('Cypress keeps raw counters and leaves all JavaScript exports to the verified report', t => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-cypress-report-'));
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
     fs.copyFileSync(projectFile('package.json'), path.join(root, 'package.json'));
@@ -776,7 +812,9 @@ test('Cypress keeps JavaScript counters without writing competing HTML pages', t
     assert.equal(result.status, 0, result.stderr);
     const counters = JSON.parse(fs.readFileSync(path.join(root, '.nyc_output/out.json'), 'utf8'));
     assert.equal(counters[source].s[0], 1);
-    assert.deepEqual(fs.readdirSync(path.join(root, 'coverage/js')).sort(), ['coverage-final.json', 'coverage-summary.json']);
+    const exports = path.join(root, 'coverage/js');
+    assert.deepEqual(fs.existsSync(exports) ? fs.readdirSync(exports) : [], []);
+    assert.doesNotMatch(result.stdout, /Statements\s*:/);
 });
 
 test('local web report stages only presentation files and never follows input symlinks', t => {

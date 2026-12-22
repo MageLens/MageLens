@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {checkValidation} = require('./check-coverage-inputs.cjs');
 const {writeXmlJson} = require('./xml-report/json.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -356,7 +357,9 @@ function writeReport(result, sources, directory = 'coverage/xml') {
 function report() {
     const read = file => JSON.parse(fs.readFileSync(file));
     assert.equal(fs.existsSync('coverage/.active-run'), false, 'Stop and drain collection before XML reporting');
-    const run = read('coverage/run.json'), manifest = read('coverage/xml-manifest.json');
+    const run = read('coverage/run.json');
+    checkValidation(run);
+    const manifest = read('coverage/xml-manifest.json');
     assert.equal(run.id, manifest.run);
     const raw = `coverage/raw/php/${run.id}`;
     assert.ok(!fs.readdirSync(raw).some(file => file.endsWith('.error')), 'Failed PHP collection');

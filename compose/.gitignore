@@ -27,6 +27,7 @@
 !/bin/application-domain
 !/bin/badges.cjs
 !/bin/browser-navigation.cjs
+!/bin/check-coverage-inputs.cjs
 !/bin/cli-relay
 !/bin/combined-report/
 !/bin/common

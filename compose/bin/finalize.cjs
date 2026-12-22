@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {checkValidation, checkSources, suiteOutcome} = require('./check-coverage-inputs.cjs');
 const {readXmlJson} = require('./xml-report/json.cjs');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const {versionReportData} = require('@magelens/core/shared-coverage/v1');
-const {sourceHashes} = require('./prepare.cjs');
-const {badge, cypressBadge, testOutcome, setBadgeSection, formatPercent} = require('./badges.cjs');
+const {badge, cypressBadge, setBadgeSection, formatPercent} = require('./badges.cjs');
 const {writeIndex, templateLimitations} = require('./report-index.cjs');
 const {writeReport: writeHtmlValidationReport} = require('./html-validation.cjs');
 const {buildCoverage} = require('./combined-report/data.cjs');
@@ -16,6 +16,7 @@ const {templateReport} = require('./template-report.cjs');
 const {writeDatabase} = require('./report-database.cjs');
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const run = read('coverage/run.json');
+checkValidation(run);
 const php = read('coverage/php/coverage-summary.json');
 const js = read('coverage/js/coverage-summary.json');
 const templates = templateReport(read('coverage/templates/coverage-summary.json'));
@@ -33,18 +34,8 @@ assert.ok(['cypress', 'playwright'].includes(runner));
 const label = runner === 'playwright' ? 'Playwright' : 'Cypress';
 const tests = read(`coverage/${runner}-results.json`);
 const cli = read('coverage/cli-results.json');
-for (const results of [tests, cli]) assert.equal(results.run, run.id);
-// Test outcomes are reported separately from coverage; failed tests do not block publication.
-const outcomes = {[runner]: testOutcome(tests), cli: testOutcome(cli)};
 const exits = read('coverage/suite-status.json');
-assert.equal(exits.run, run.id);
-for (const [suite, results] of [[runner, tests], ['cli', cli]]) {
-    const name = suite === 'cli' ? 'CLI' : label;
-    // Without a failed test, a failed suite status means a runner error, which publishes nothing.
-    assert.ok((exits[suite] !== 0) === (results.totalFailed > 0) && (outcomes[suite].status === 'failed') === (results.totalFailed > 0),
-        `The ${name} suite ended with exit status ${exits[suite]} and run status ${results.status ?? 'none'} but reported ${results.totalFailed} failed tests`);
-}
-assert.ok(outcomes[runner].passed + outcomes[runner].failed > 0, `No ${label} test was executed`);
+const outcomes = {[runner]: suiteOutcome(run, runner, tests, exits), cli: suiteOutcome(run, 'cli', cli, exits)};
 assert.equal(php.run, run.id);
 assert.ok(php.requests.length > 0, 'No current-run PHP requests were collected');
 assert.equal(php.commands.length, cli.commands, 'Missing or extra current-run CLI PHP coverage');
@@ -56,7 +47,7 @@ assert.ok(templates.templates.every(template => template.path.endsWith('.html') 
 for (const [covered, total] of [[php.covered, php.total], [js.total.statements.covered, js.total.statements.total], [templates.lines.covered, templates.lines.total], [xml.covered, xml.total]]) {
     assert.ok(Number.isFinite(covered) && Number.isFinite(total) && covered >= 0 && covered <= total, 'Invalid coverage totals');
 }
-assert.deepEqual(sourceHashes(run.roots), run.sources, 'Original sources changed during instrumentation');
+checkSources(run);
 for (const type of ['php', 'js', 'templates', 'xml']) {
     const html = fs.readFileSync(`coverage/${type}/index.html`, 'utf8');
     assert.ok(/<html/i.test(html), `Missing HTML entry point: ${type}`);
