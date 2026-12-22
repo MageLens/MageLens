@@ -321,6 +321,14 @@ run_id=$(runner_exec node -p "require('./coverage/run.json').id") || run_id=''
 [[ "$run_id" =~ ^[0-9a-f]{32}$ ]] || fail 'Cannot read the current run ID from coverage/run.json.'
 printf '{"run":"%s","%s":%d,"cli":%d}\n' "$run_id" "$runner" "$browser_status" "$cli_status" > coverage/suite-status.json
 say 'Generating coverage reports'
+browser_report() {
+    local status=0
+    measure_event start browser-report
+    runner_exec node bin/report-browser.cjs ${report_options[@]+"${report_options[@]}"} || status=$?
+    measure_event end browser-report "$status"
+    (( status != 130 && status != 143 )) || exit "$status"
+    return "$status"
+}
 validate_report() {
     local stage=$1 status=0
     shift
@@ -332,10 +340,8 @@ validate_report() {
     # and the failed gate is recorded. Keep independent reports private.
     if (( status == 65 )); then
         stop_coverage_collection
-        measure_event start browser-report
-        runner_exec node bin/report-browser.cjs
-        measure_event end browser-report
-        printf 'Coverage is incomplete. Independent reports and raw records remain in coverage/. No combined report was published.\n' >&2
+        browser_report || printf 'Some browser coverage could not be verified.\n' >&2
+        printf 'Coverage is incomplete. Verified reports and raw records remain in coverage/. No combined report was published.\n' >&2
     fi
     exit "$status"
 }
@@ -343,7 +349,8 @@ validate_report php-report /application/docker/php/report.php
 validate_report xml-check /application/docker/php/xml-manifest.php check
 if (( measure )); then
     # Separate runner commands give each report step its own stage.
-    for step in browser-report:report-browser xml-report:report-xml attribution-report:report-attribution; do
+    browser_report
+    for step in xml-report:report-xml attribution-report:report-attribution; do
         measure_event start "${step%%:*}"
         runner_exec node "bin/${step#*:}.cjs"
         measure_event end "${step%%:*}"
@@ -352,6 +359,6 @@ if (( measure )); then
     runner_exec node bin/finalize.cjs ${readme_options[@]+"${readme_options[@]}"} "${report_options[@]}"
     measure_event end finalize
 else
-    runner_exec sh -c 'node bin/report-browser.cjs && node bin/report-xml.cjs && node bin/report-attribution.cjs && node bin/finalize.cjs "$@"' sh ${readme_options[@]+"${readme_options[@]}"} ${report_options[@]+"${report_options[@]}"}
+    runner_exec sh -c 'node bin/report-browser.cjs "$@" && node bin/report-xml.cjs && node bin/report-attribution.cjs && node bin/finalize.cjs "$@"' sh ${readme_options[@]+"${readme_options[@]}"} ${report_options[@]+"${report_options[@]}"}
 fi
 report_ready=1

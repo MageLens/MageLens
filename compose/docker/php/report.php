@@ -19,18 +19,7 @@ use SebastianBergmann\CodeCoverage\Report\Clover;
 $runData = json_decode(file_get_contents('/coverage/run.json'), true, flags: JSON_THROW_ON_ERROR);
 $run = $runData['id'];
 $state = json_decode(file_get_contents('/coverage/collector.json'), true, flags: JSON_THROW_ON_ERROR);
-$errors = glob("/coverage/raw/php/$run/*.error");
-// A failed request leaves its .error beside the raw record; name that cause before checking the record kind.
-$records = $errors ? [] : coverageRecords("/coverage/raw/php/$run", $state['records'] ?? null);
-if (!$records || $errors) {
-    throw new RuntimeException('Missing or failed PHP collection. ' . coverageCollectionFailureSummary($errors)
-        . '. Inspect coverage/raw/php and PHP-FPM logs.');
-}
-$xmlErrors = glob("/coverage/raw/php/$run/*.xml-error");
-if ($xmlErrors) {
-    fwrite(STDERR, 'XML collection failed: ' . coverageCollectionFailureSummary($xmlErrors)
-        . ". Their PHP coverage is kept; the XML report will refuse this run.\n");
-}
+$records = coverageReportRecords($runData, $state['records'] ?? null);
 $identity = applicationIdentity()['identity'];
 if ($identity['id'] !== $state['identity']['id']) {
     $previous = $state['identity']['document'];
@@ -146,4 +135,7 @@ foreach ($coverage->getData()->lineCoverage() as $file => $hits) {
 }
 file_put_contents('/coverage/php/line-coverage.json', json_encode($lines, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR) . "\n");
 coverageValidation($runData, 'php', null);
+if (isset($runData['incomplete']['xmlCollection'])) {
+    fwrite(STDERR, "PHP coverage is kept. The XML report will refuse this run.\n");
+}
 printf("PHP: %d/%d lines (%.2f%%), %d HTTP and %d CLI records\n", $covered, $total, $total ? 100 * $covered / $total : 0, count($requests), count($commands));

@@ -135,7 +135,7 @@ function writeAttribution(database, directory, run, xml) {
     const file = name => path.join(directory, 'attribution', name);
     const addManifest = database.prepare('INSERT INTO manifest SELECT ?, schema_version, run_id, generated_at, commit_sha, ?, ?, ?, ? FROM manifest LIMIT 1');
     const scope = 'Which test attempt reached which record (tables attempts, attempt_hits and unattributed_hits).';
-    if (!fs.existsSync(file('index.json'))) {
+    if (!xml || !fs.existsSync(file('index.json'))) {
         addManifest.run('test-attribution', 'not_collected', scope, '[]', '[]');
         return;
     }
@@ -221,8 +221,32 @@ function publishDatabase(directory, source, target) {
     }
 }
 
-function writeDatabase({directory = 'coverage', root = '.', measured = false, run, generatedAt, php, js, templates, templateLimitations, xml}) {
+// Compare each collector with its own export before accepting its rows.
+function checkTotals(database, source, expected, inventory) {
+    const totals = database.prepare('SELECT metric, total, covered, percent FROM metric_totals WHERE source_type = ?').all(source);
+    const raw = inventory && database.prepare(`
+        SELECT metric, COUNT(*) AS units, COUNT(h.record_id) AS hits
+        FROM records r LEFT JOIN hits h USING (record_id) WHERE source_type = 'template' GROUP BY metric`).all();
+    for (const [metric, summary] of Object.entries(expected)) {
+        const stored = totals.find(row => row.metric === metric);
+        if (inventory) {
+            const entry = raw.find(row => row.metric === metric);
+            assert.deepEqual([entry?.units ?? 0, entry?.hits ?? 0], [inventory[metric], 0], `Coverage database differs from the template ${metric} inventory`);
+            assert.equal(Boolean(stored), Boolean(entry), `Missing totals for the template ${metric} inventory`);
+        }
+        assert.deepEqual([stored?.total ?? 0, stored?.covered ?? 0], [summary.total, summary.covered], `Coverage database differs from the ${source} ${metric} report`);
+        if (!stored) continue;
+        // The XML report formats unrounded percentages; the other exports store them.
+        const reported = source === 'xml' ? Number((summary.covered / summary.total * 100).toFixed(2)) : summary.pct ?? summary.percent;
+        assert.equal(stored.percent, reported, `Coverage database percentage differs from the ${source} ${metric} report`);
+    }
+}
+
+function writeDatabase({directory = 'coverage', root = '.', measured = false, partial = false, run, generatedAt, php, js, templates, templateLimitations, xml}) {
     const read = file => JSON.parse(fs.readFileSync(path.join(directory, file), 'utf8'));
+    // Only the private fallback can omit collectors. Finalization still requires all four.
+    if (!partial) assert.ok(!run.incomplete && php && js && templates && xml, 'Incomplete coverage reports');
+    const failures = [];
     // Built on local disk and copied once: the coverage directory can be a slow bind mount.
     const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-report-'));
     const temporary = path.join(workspace, 'report.sqlite');
@@ -236,57 +260,72 @@ function writeDatabase({directory = 'coverage', root = '.', measured = false, ru
         const registered = new Map(discover(path.join(root, 'src')).modules.map(module => [module.root, module.name]));
         const manifest = (collector, status, scope, limitations, exports) => addManifest.run(collector, schemaVersion, run.id, generatedAt, sha, status, scope,
             JSON.stringify(limitations.filter(limitation => limitation.count > 0)), JSON.stringify(exports));
-        // One transaction: the prepared inserts are batched into a single write.
-        database.exec('BEGIN');
-        for (const units of [phpUnits(read('php/line-coverage.json')), javascriptUnits(read('js/coverage-final.json'), read('javascript-scope.json')),
-            templateUnits(templates), xmlUnits(xml)]) {
+        const insert = units => {
             for (const unit of units) {
                 const {lastInsertRowid} = addRecord.run(unit.type, unit.source, unit.metric, unit.key, unit.file, moduleName(unit.file, registered), unit.start, unit.end);
                 if (unit.hits) addHit.run(lastInsertRowid, unit.hits === true ? null : unit.hits);
             }
-        }
-        manifest('php', 'collected', 'Executable PHP lines in .php and .phtml files, from HTTP requests and Magento CLI commands. Metric: lines.',
-            [], ['php/line-coverage.json', 'php/clover.xml']);
-        manifest('js', 'collected', 'Whole .js files executed in the browser. Metrics: statements, functions, branches.',
-            [], ['js/coverage-final.json', 'js/coverage-summary.json', 'javascript-summary.json', 'javascript-scope.json']);
-        manifest('template', templates.status, 'HTML/PHTML bindings, template expressions and inline scripts. Metrics: executable-lines, statements, functions, branches, and dom-presence for templates that entered a tested document.', [
-            {id: 'unsupported-directives', count: templateLimitations.directives.length, description: 'Template directives that cannot be measured; they have no records.'},
-            {id: 'unsupported-scripts', count: templateLimitations.scripts.length, description: 'Inline scripts that cannot be instrumented; they have no records.'},
-            {id: 'unmapped-generated-scripts', count: templateLimitations.generated.length, description: 'PHP-generated script fragments without a static source mapping; they have no records.'},
-            {id: 'alpine-late-markers', count: templates.templates.filter(entry => entry.measurementLimitations?.length).length,
-                description: 'Templates with Alpine x-model, x-if, x-for, x-html or x-html-safe: coverage can miss evaluations when markers are added after Alpine first binds the directive; see measurementLimitations in templates/coverage-summary.json.'}
-        ], ['templates/coverage-summary.json']);
-        manifest('xml', 'collected', 'XML lines whose declarations took effect: config reads, Admin field renders and the effects of ACL, menu, route, cron, Web API and UI component declarations (metric lines); observer registrations and DI declarations per configuration area (metrics observers, plugins, preferences, virtual-types, arguments, lifecycles); layout declarations with observed effects (metric layout).', [
-            {id: 'measurement-warnings', count: xml.warnings.length, description: 'Unsupported or ambiguous XML is unmeasured and has no records; see warnings in xml/coverage.json.'}
-        ], ['xml/coverage.json']);
+        };
+        // One transaction. In a private, incomplete run, roll back only the
+        // collector that failed verification and surface its error after saving.
+        const collect = (name, report, load) => {
+            const unavailable = () => manifest(name, 'not_collected', 'The run is incomplete. This collector could not be verified.', [], []);
+            if (!report) return unavailable();
+            if (!partial) return load();
+            database.exec('SAVEPOINT collector');
+            try {
+                load();
+            } catch (error) {
+                database.exec('ROLLBACK TO collector');
+                unavailable();
+                failures.push(error);
+            }
+            database.exec('RELEASE collector');
+        };
+        database.exec('BEGIN');
+        collect('php', php, () => {
+            assert.ok(php.run === run.id, 'PHP report belongs to another run');
+            insert(phpUnits(read('php/line-coverage.json')));
+            manifest('php', 'collected', 'Executable PHP lines in .php and .phtml files, from HTTP requests and Magento CLI commands. Metric: lines.',
+                [], ['php/line-coverage.json', 'php/clover.xml']);
+            checkTotals(database, 'php', {lines: php});
+        });
+        collect('js', js, () => {
+            const scope = read('javascript-scope.json');
+            assert.ok(scope.run === run.id, 'JavaScript scope belongs to another run');
+            insert(javascriptUnits(read('js/coverage-final.json'), scope));
+            manifest('js', 'collected', 'Whole .js files executed in the browser. Metrics: statements, functions, branches.',
+                [], ['js/coverage-final.json', 'js/coverage-summary.json', 'javascript-summary.json', 'javascript-scope.json']);
+            const {statements, functions, branches} = js.total;
+            checkTotals(database, 'js', {statements, functions, branches});
+        });
+        collect('template', templates, () => {
+            insert(templateUnits(templates));
+            manifest('template', templates.status, 'HTML/PHTML bindings, template expressions and inline scripts. Metrics: executable-lines, statements, functions, branches, and dom-presence for templates that entered a tested document.', [
+                {id: 'unsupported-directives', count: templateLimitations.directives.length, description: 'Template directives that cannot be measured; they have no records.'},
+                {id: 'unsupported-scripts', count: templateLimitations.scripts.length, description: 'Inline scripts that cannot be instrumented; they have no records.'},
+                {id: 'unmapped-generated-scripts', count: templateLimitations.generated.length, description: 'PHP-generated script fragments without a static source mapping; they have no records.'},
+                {id: 'alpine-late-markers', count: templates.templates.filter(entry => entry.measurementLimitations?.length).length,
+                    description: 'Templates with Alpine x-model, x-if, x-for, x-html or x-html-safe: coverage can miss evaluations when markers are added after Alpine first binds the directive; see measurementLimitations in templates/coverage-summary.json.'}
+            ], ['templates/coverage-summary.json']);
+            checkTotals(database, 'template', {
+                'executable-lines': templates.lines,
+                'dom-presence': {total: templates.summary.eligible, covered: templates.summary.covered, percent: templates.summary.percent},
+                statements: templates.statements, functions: templates.functions, branches: templates.branches
+            }, templates.status === 'inventory_only' ? templates.inventory : null);
+        });
+        collect('xml', xml, () => {
+            insert(xmlUnits(xml));
+            manifest('xml', 'collected', 'XML lines whose declarations took effect: config reads, Admin field renders and the effects of ACL, menu, route, cron, Web API and UI component declarations (metric lines); observer registrations and DI declarations per configuration area (metrics observers, plugins, preferences, virtual-types, arguments, lifecycles); layout declarations with observed effects (metric layout).', [
+                {id: 'measurement-warnings', count: xml.warnings.length, description: 'Unsupported or ambiguous XML is unmeasured and has no records; see warnings in xml/coverage.json.'}
+            ], ['xml/coverage.json']);
+            checkTotals(database, 'xml', {
+                lines: xml, observers: xml.observers, plugins: xml.plugins, preferences: xml.preferences,
+                'virtual-types': xml.virtualTypes, arguments: xml.arguments, lifecycles: xml.lifecycles, layout: xml.layout ?? {total: 0, covered: 0}
+            });
+        });
         writeAttribution(database, directory, run, xml);
         database.exec('COMMIT');
-
-        // The database must agree with the reports people read for the same run.
-        const totals = database.prepare('SELECT source_type, metric, total, covered, percent FROM metric_totals').all();
-        const inventory = templates.status === 'inventory_only' ? database.prepare(`
-            SELECT metric, COUNT(*) AS units, COUNT(h.record_id) AS hits
-            FROM records r LEFT JOIN hits h USING (record_id) WHERE source_type = 'template' GROUP BY metric`).all() : null;
-        const expected = [
-            ['php', 'lines', php], ['js', 'statements', js.total.statements], ['js', 'functions', js.total.functions], ['js', 'branches', js.total.branches],
-            ['template', 'executable-lines', templates.lines], ['template', 'dom-presence', {total: templates.summary.eligible, covered: templates.summary.covered, percent: templates.summary.percent}],
-            ['template', 'statements', templates.statements], ['template', 'functions', templates.functions], ['template', 'branches', templates.branches],
-            ['xml', 'lines', xml], ['xml', 'observers', xml.observers], ['xml', 'plugins', xml.plugins], ['xml', 'preferences', xml.preferences],
-            ['xml', 'virtual-types', xml.virtualTypes], ['xml', 'arguments', xml.arguments], ['xml', 'lifecycles', xml.lifecycles], ['xml', 'layout', xml.layout ?? {total: 0, covered: 0}]
-        ];
-        for (const [source, metric, summary] of expected) {
-            const stored = totals.find(row => row.source_type === source && row.metric === metric);
-            if (source === 'template' && inventory) {
-                const raw = inventory.find(row => row.metric === metric);
-                assert.deepEqual([raw?.units ?? 0, raw?.hits ?? 0], [templates.inventory[metric], 0], `Coverage database differs from the template ${metric} inventory`);
-                assert.equal(Boolean(stored), Boolean(raw), `Missing totals for the template ${metric} inventory`);
-            }
-            assert.deepEqual([stored?.total ?? 0, stored?.covered ?? 0], [summary.total, summary.covered], `Coverage database differs from the ${source} ${metric} report`);
-            if (!stored) continue;
-            // The XML report formats unrounded percentages; the other exports store them.
-            const reported = source === 'xml' ? Number((summary.covered / summary.total * 100).toFixed(2)) : summary.pct ?? summary.percent;
-            assert.equal(stored.percent, reported, `Coverage database percentage differs from the ${source} ${metric} report`);
-        }
         database.close();
         const target = path.join(directory, 'report.sqlite');
         const hasMeasurementFile = measured && fs.existsSync(target);
@@ -299,6 +338,7 @@ function writeDatabase({directory = 'coverage', root = '.', measured = false, ru
         fs.rmSync(workspace, {recursive: true, force: true});
     }
     fs.copyFileSync(path.join(__dirname, 'report-schema.sql'), path.join(directory, 'schema.sql'));
+    if (failures.length) throw new AggregateError(failures, 'Some coverage exports failed database verification');
 }
 
 module.exports = {writeDatabase, moduleName, commitSha, schemaVersion, collectors};

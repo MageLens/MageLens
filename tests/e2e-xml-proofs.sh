@@ -140,6 +140,16 @@ prove_xml_failure_keeps_php_coverage() (
     report=$(./bin/application-compose exec -T phpfpm php /application/docker/php/report.php 2>&1) || { printf '%s\n' "$report" >&2; return 1; }
     grep -qF 'XML collection failed: 1 failed request records: Configuration changed during collection' <<< "$report" \
         || { printf 'Unexpected PHP report output:\n%s\n' "$report" >&2; return 1; }
+    # A stable manifest cannot repair the request that failed XML collection.
+    sql "DELETE FROM core_config_data WHERE $row"
+    ./bin/application-compose exec -T phpfpm php bin/magento cache:clean config
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/xml-manifest.php check
+    if report=$(./bin/runner node bin/check-coverage-inputs.cjs coverage 2>&1); then
+        printf 'The shard check accepted a run with failed XML collection.\n' >&2
+        return 1
+    fi
+    grep -qF 'Configuration changed during collection' <<< "$report"
+    [[ "$report" != *summary.json* ]]
     if report=$(./bin/runner node bin/report-xml.cjs 2>&1); then
         printf 'The XML report accepted a run with failed XML collection.\n' >&2
         return 1

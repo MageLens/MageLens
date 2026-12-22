@@ -8,6 +8,7 @@
 // Run in a disposable container with writable /coverage and /pcov-state.
 declare(strict_types=1);
 require (require __DIR__ . '/project-root.php') . '/docker/php/collection.php';
+require (require __DIR__ . '/project-root.php') . '/docker/php/coverage-validation.php';
 function check(bool $condition, string $message): void
 {
     if (!$condition) throw new RuntimeException($message);
@@ -62,6 +63,36 @@ $failure = coverageCollectionFailureSummary(['/coverage/layout.xml-error', '/cov
 check(str_contains($failure, '2 failed request records') && str_contains($failure, 'Layout evidence exceeded 32768')
     && str_contains($failure, 'Cannot attribute native XML family effect') && !str_contains($failure, 'Other collector failures'),
     'XML collection failures must be diagnosable');
+// A verified restore can clear either gate, never a request's collection error.
+$descriptor = ['id' => $run];
+$reason = 'Failed XML collection. ' . coverageCollectionFailureSummary(['/coverage/family.xml-error', '/coverage/private.error']);
+recordCoverageValidation($descriptor, 'xmlCollection', $reason);
+recordCoverageValidation($descriptor, 'php', 'Deployment changed');
+recordCoverageValidation($descriptor, 'xml', 'Manifest changed');
+foreach (['php', 'xml'] as $gate) {
+    coverageValidation(json_decode(file_get_contents('/coverage/run.json'), true), $gate, null);
+}
+$descriptor = json_decode(file_get_contents('/coverage/run.json'), true);
+check($descriptor === ['id' => $run, 'incomplete' => ['xmlCollection' => $reason]]
+    && str_contains($reason, 'Configuration changed during collection') && !str_contains($reason, 'private'),
+    'Only the sanitized XML collector diagnosis must survive successful revalidation');
+// The PHP exception must not hide an independent XML failure on the same request.
+$descriptor = ['id' => $run];
+$raw = "/coverage/raw/php/$run";
+mkdir($raw, 0755, true);
+file_put_contents("$raw/request.error", 'Native PCOV export failed: private-password');
+file_put_contents("$raw/request.xml-error", 'Configuration changed during collection: private-token');
+try {
+    coverageReportRecords($descriptor, 'raw');
+    check(false, 'Failed PHP collection must stop the report');
+} catch (RuntimeException $error) {
+    check(str_contains($error->getMessage(), 'Native PCOV export failed') && !str_contains($error->getMessage(), 'private-'),
+        'The PHP exception must contain only the safe collection reason');
+}
+$descriptor = json_decode(file_get_contents('/coverage/run.json'), true);
+check(str_contains($descriptor['incomplete']['phpCollection'], 'Native PCOV export failed')
+    && str_contains($descriptor['incomplete']['xmlCollection'], 'Configuration changed during collection')
+    && !str_contains(json_encode($descriptor), 'private-'), 'Both sanitized failures must reach the shard checker');
 // Fast mode stores each PHP record compressed; a failed compression keeps the raw record and publishes nothing.
 mkdir('/coverage/compress');
 $bytes = random_bytes(65536);

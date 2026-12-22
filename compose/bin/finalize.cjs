@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
-const {checkValidation, checkSources} = require('./check-coverage-inputs.cjs');
+const {checkValidation, checkSources, suiteOutcome} = require('./check-coverage-inputs.cjs');
 const {readXmlJson} = require('./xml-report/json.cjs');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const {versionReportData} = require('@magelens/core/shared-coverage/v1');
-const {badge, cypressBadge, testOutcome, setBadgeSection, formatPercent} = require('./badges.cjs');
+const {badge, cypressBadge, setBadgeSection, formatPercent} = require('./badges.cjs');
 const {writeIndex, templateLimitations} = require('./report-index.cjs');
 const {writeReport: writeHtmlValidationReport} = require('./html-validation.cjs');
 const {buildCoverage} = require('./combined-report/data.cjs');
@@ -34,18 +34,8 @@ assert.ok(['cypress', 'playwright'].includes(runner));
 const label = runner === 'playwright' ? 'Playwright' : 'Cypress';
 const tests = read(`coverage/${runner}-results.json`);
 const cli = read('coverage/cli-results.json');
-for (const results of [tests, cli]) assert.equal(results.run, run.id);
-// Test outcomes are reported separately from coverage; failed tests do not block publication.
-const outcomes = {[runner]: testOutcome(tests), cli: testOutcome(cli)};
 const exits = read('coverage/suite-status.json');
-assert.equal(exits.run, run.id);
-for (const [suite, results] of [[runner, tests], ['cli', cli]]) {
-    const name = suite === 'cli' ? 'CLI' : label;
-    // Without a failed test, a failed suite status means a runner error, which publishes nothing.
-    assert.ok((exits[suite] !== 0) === (results.totalFailed > 0) && (outcomes[suite].status === 'failed') === (results.totalFailed > 0),
-        `The ${name} suite ended with exit status ${exits[suite]} and run status ${results.status ?? 'none'} but reported ${results.totalFailed} failed tests`);
-}
-assert.ok(outcomes[runner].passed + outcomes[runner].failed > 0, `No ${label} test was executed`);
+const outcomes = {[runner]: suiteOutcome(run, runner, tests, exits), cli: suiteOutcome(run, 'cli', cli, exits)};
 assert.equal(php.run, run.id);
 assert.ok(php.requests.length > 0, 'No current-run PHP requests were collected');
 assert.equal(php.commands.length, cli.commands, 'Missing or extra current-run CLI PHP coverage');

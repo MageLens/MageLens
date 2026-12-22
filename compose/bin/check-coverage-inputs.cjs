@@ -5,10 +5,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const {isDeepStrictEqual} = require('node:util');
+const {testOutcome} = require('./badges.cjs');
 
 function checkValidation(run) {
     if (!run.incomplete) return;
-    const reasons = ['php', 'xml'].map(gate => run.incomplete[gate]).filter(Boolean);
+    const reasons = ['php', 'xml', 'phpCollection', 'xmlCollection'].map(gate => run.incomplete[gate]).filter(Boolean);
     throw new Error('Incomplete coverage: ' + reasons.join(' '));
 }
 
@@ -17,6 +18,19 @@ function checkSources(run) {
     if (!isDeepStrictEqual(sourceHashes(run.roots), run.sources)) {
         throw new Error('Original sources changed during instrumentation');
     }
+}
+
+// A failed test provides coverage. A failed runner without an executed test cannot.
+function suiteOutcome(run, suite, results, exits) {
+    const name = {cypress: 'Cypress', playwright: 'Playwright', cli: 'CLI'}[suite];
+    if (!name || results.run !== run.id || exits.run !== run.id) throw new Error('Suite results belong to another run');
+    const outcome = testOutcome(results);
+    const failed = outcome.failed > 0;
+    if (!Number.isInteger(exits[suite]) || (exits[suite] !== 0) !== failed || (outcome.status === 'failed') !== failed) {
+        throw new Error(`The ${name} suite ended with exit status ${exits[suite]} and run status ${results.status ?? 'none'} but reported ${outcome.failed} failed tests`);
+    }
+    if (suite !== 'cli' && outcome.passed + outcome.failed === 0) throw new Error(`No ${name} test was executed`);
+    return outcome;
 }
 
 // Project CI can run this before staging any shard's raw records. Inspect every
@@ -63,4 +77,4 @@ if (require.main === module) {
     }
 }
 
-module.exports = {checkValidation, checkSources};
+module.exports = {checkValidation, checkSources, suiteOutcome};

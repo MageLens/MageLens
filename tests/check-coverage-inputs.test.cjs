@@ -30,11 +30,14 @@ test('shard checks report every original failure before opening absent exports a
     shard('cart', second);
     shard('settings', '3'.repeat(32), {xml: 'XML configuration, scope or provenance changed during collection: database override added default/0 blog/display/title.'});
     shard('admin', '4'.repeat(32), {php: 'Deployment changed during the suite: app/etc/env.php.'});
-    const result = check('guest', 'settings', 'admin', 'cart');
+    shard('theme', '5'.repeat(32), {phpCollection: 'Missing or failed PHP collection. 1 failed request records: Native PCOV export failed',
+        xmlCollection: 'Failed XML collection. 1 failed request records: Configuration changed during collection'});
+    const result = check('guest', 'settings', 'admin', 'cart', 'theme');
     assert.equal(result.status, 1);
     assert.match(result.stderr, /settings: Incomplete coverage: .*database override added default\/0 blog\/display\/title/);
     assert.match(result.stderr, /admin: Incomplete coverage: .*app\/etc\/env\.php/);
-    assert.doesNotMatch(result.stderr, /ENOENT|missing|guest:|cart:/);
+    assert.match(result.stderr, /theme: Incomplete coverage: .*Native PCOV export failed.*Configuration changed during collection/);
+    assert.doesNotMatch(result.stderr, /ENOENT|missing|summary\.json|guest:|cart:/);
     assert.equal(check('guest', 'cart').status, 0);
     assert.match(check('guest', 'guest').stderr, /duplicate/);
     assert.match(check('guest', 'absent').stderr, /missing or invalid run.json/);

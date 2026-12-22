@@ -25,11 +25,10 @@ function coverageDeploymentDifference(array $before, array $after): string
 
 // Keep a failed gate on the private run descriptor so a later report or shard
 // merge rejects it before opening missing exports. Only that gate can clear it.
-function coverageValidation(array $run, string $gate, ?string $failure): void
+function recordCoverageValidation(array &$run, string $gate, ?string $failure): void
 {
     if ($failure === null && !isset($run['incomplete'][$gate])) return;
     if ($failure !== null) {
-        fwrite(STDERR, "Incomplete coverage: $failure\n");
         $run['incomplete'][$gate] = $failure;
     } else {
         unset($run['incomplete'][$gate]);
@@ -42,6 +41,33 @@ function coverageValidation(array $run, string $gate, ?string $failure): void
         if ($temporary && is_file($temporary)) unlink($temporary);
         throw new RuntimeException('Cannot update the coverage validation status');
     }
+}
+
+function coverageValidation(array $run, string $gate, ?string $failure): void
+{
+    if ($failure !== null) fwrite(STDERR, "Incomplete coverage: $failure\n");
+    recordCoverageValidation($run, $gate, $failure);
     // run-coverage may still render independent browser results after a failed check.
     if ($failure !== null) exit(65);
+}
+
+// A later configuration restore cannot reconstruct failed request records.
+// Read both collectors before a fatal PHP failure can stop reporting.
+function coverageReportRecords(array &$run, ?string $storage): array
+{
+    $directory = '/coverage/raw/php/' . $run['id'];
+    $errors = glob("$directory/*.error");
+    $xmlErrors = glob("$directory/*.xml-error");
+    if ($xmlErrors) {
+        $summary = coverageCollectionFailureSummary($xmlErrors);
+        recordCoverageValidation($run, 'xmlCollection', "Failed XML collection. $summary");
+        fwrite(STDERR, "XML collection failed: $summary\n");
+    }
+    $records = $errors ? [] : coverageRecords($directory, $storage);
+    if (!$records) {
+        $failure = 'Missing or failed PHP collection. ' . coverageCollectionFailureSummary($errors);
+        recordCoverageValidation($run, 'phpCollection', $failure);
+        throw new RuntimeException("$failure. Inspect coverage/raw/php and PHP-FPM logs.");
+    }
+    return $records;
 }

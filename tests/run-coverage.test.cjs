@@ -67,6 +67,7 @@ dc() {
         # Like docker exec, cat forwards the FIFO through a pipe: on macOS Node misses the end of a FIFO read directly.
         *measure.cjs) [[ "$TEST_FAILURE" != writer ]] || return 1; cat | node "$MEASURE_SCRIPT" ;;
         *report-browser.cjs*) [[ "$TEST_FAILURE" != browser-report && "$TEST_FAILURE" != xml-report && "$TEST_FAILURE" != finalize && "$TEST_FAILURE" != tests+finalize ]] || return 1
+            [[ "$TEST_FAILURE" != xml-drift+browser-report ]] || return 1
             if [[ "$TEST_FAILURE" == *-drift ]]; then touch coverage/browser-report; return; fi
             printf '<html>current</html>' > coverage/index.html; echo '{}' > coverage/summary.json ;;
         *theme-scope.php) echo '[]' ;;
@@ -85,7 +86,7 @@ dc() {
         *report.php) [[ "$TEST_FAILURE" != php-report ]] || return 1
             [[ "$TEST_FAILURE" != deployment-drift ]] || return 65 ;;
         *xml-manifest.php\\ check) [[ "$TEST_FAILURE" != xml-provenance ]] || return 1
-            [[ "$TEST_FAILURE" != xml-drift ]] || return 65 ;;
+            [[ "$TEST_FAILURE" != xml-drift && "$TEST_FAILURE" != xml-drift+browser-report ]] || return 65 ;;
         *app\\ test*) [[ "$TEST_FAILURE" != publish && "$TEST_FAILURE" != tests+publish ]] || return 1 ;;
         *app\\ sh*) [[ "$TEST_FAILURE" != mount ]] || return 1 ;;
         *run-browser.cjs\\ --warmup|*run-playwright.cjs\\ --warmup) [[ "$TEST_FAILURE" != warmup ]] || return 124 ;;
@@ -355,7 +356,7 @@ test(`${runner}: --measure requires the coverage database and changes nothing wi
     const plain = workflow(t, ['--include-machine-report'], '', false, runner);
     assert.equal(plain.status, 0, plain.stderr);
     assert.doesNotMatch(plain.calls, /measure/);
-    assert.match(plain.calls, /sh -c node bin\/report-browser\.cjs && node bin\/report-xml\.cjs && node bin\/report-attribution\.cjs && node bin\/finalize\.cjs/);
+    assert.match(plain.calls, /sh -c node bin\/report-browser\.cjs "\$@" && node bin\/report-xml\.cjs && node bin\/report-attribution\.cjs && node bin\/finalize\.cjs/);
     assert.equal(fs.existsSync(path.join(plain.directory, 'coverage/report.sqlite')), false);
 });
 
@@ -404,7 +405,8 @@ for (const [failure, gate] of [['deployment-drift', 'php-report'], ['xml-drift',
             assert.equal(result.status, 65, result.stderr);
             assert.match(result.stderr, /Coverage is incomplete/);
             assert.ok(fs.existsSync(path.join(result.directory, 'coverage/browser-report')));
-            assert.match(result.calls, /report-browser\.cjs\n[\s\S]*project-hooks\.php cleanup/);
+            assert.ok(result.calls.includes(['node bin/report-browser.cjs', ...options].join(' ') + '\n'));
+            assert.match(result.calls, /report-browser\.cjs[\s\S]*project-hooks\.php cleanup/);
             assert.doesNotMatch(result.calls, /report-xml|report-attribution|finalize\.cjs|public-report|report-url/);
             assert.equal(fs.existsSync(path.join(result.directory, 'src/pub/media/coverage')), false);
             if (options.length) {
@@ -416,6 +418,17 @@ for (const [failure, gate] of [['deployment-drift', 'php-report'], ['xml-drift',
         }
     });
 }
+
+test(`${runner}: browser reporting errors retain the original XML failure and fail both stages`, t => {
+    const result = workflow(t, ['--include-machine-report', '--measure'], 'xml-drift+browser-report', false, runner);
+    assert.equal(result.status, 65, result.stderr);
+    assert.match(result.stderr, /browser coverage could not be verified/);
+    assert.match(result.stderr, /Coverage is incomplete/);
+    assert.deepEqual(measurements(result).stages.filter(stage => stage.outcome === 'failed').map(stage => stage.stage),
+        ['run', 'xml-check', 'browser-report']);
+    assert.doesNotMatch(result.calls, /report-xml|report-attribution|finalize\.cjs|public-report|report-url/);
+    assert.match(result.calls, /project-hooks\.php cleanup/);
+});
 
 // Other failed report steps stop the run there. Cleanup can fail after every stage passed.
 for (const [failure, last] of [['php-report', 'php-report'], ['cleanup', 'finalize']]) {

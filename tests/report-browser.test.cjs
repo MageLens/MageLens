@@ -9,9 +9,12 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
-const {execFileSync} = require('node:child_process');
+const {execFileSync, spawnSync} = require('node:child_process');
+const {createHash} = require('node:crypto');
+const {DatabaseSync} = require('node:sqlite');
 const {createInstrumenter} = require('istanbul-lib-instrument');
 const {prepare} = require(projectFile('bin/prepare.cjs'));
+const {createMeasurer} = require(projectFile('bin/measure.cjs'));
 const {writeAttribution} = require(projectFile('bin/report-attribution.cjs'));
 const {newAttemptId, startAttempt, finishAttempt} = require(projectFile('bin/test-attempts.cjs'));
 const projectRoot = projectFile();
@@ -27,6 +30,7 @@ function fixture(t) {
     const base = 'app/code/Acme/Blog';
     const write = (file, content) => { fs.mkdirSync(path.dirname(file), {recursive: true}); fs.writeFileSync(file, content); };
     write(`src/${base}/etc/module.xml`, '<config><module name="Acme_Blog"/></config>');
+    write(`src/${base}/Example.php`, '<?php echo 42;');
     for (const name of ['loaded', 'unvisited']) write(`src/${base}/view/frontend/web/js/${name}.js`, `window.${name} = true;`);
     write(`src/${base}/view/frontend/web/template/example.html`, '<span data-bind="text: title"></span>');
     prepare({themeRoots: []});
@@ -40,20 +44,228 @@ function coverage(file) {
     return instrumenter.lastFileCoverage();
 }
 
+function browserResults(run, overrides = {}, status = 0) {
+    fs.writeFileSync('coverage/suite-status.json', JSON.stringify({run: run.id, [run.runner]: status, cli: 0}));
+    fs.writeFileSync(`coverage/${run.runner}-results.json`, JSON.stringify({run: run.id, totalTests: 1,
+        totalPassed: 1, totalFailed: 0, totalPending: 0, totalSkipped: 0, ...overrides}));
+}
+
+function phpReport(run, base, write) {
+    write('coverage/php/coverage-summary.json', JSON.stringify({run: run.id, total: 1, covered: 1, percent: 100}));
+    write('coverage/php/line-coverage.json', JSON.stringify({[base + '/Example.php']: {1: 1}}));
+}
+
 test('XML drift keeps independent browser results only for the original sources', t => {
     const {base} = fixture(t);
     const run = JSON.parse(fs.readFileSync('coverage/run.json'));
     run.incomplete = {xml: 'XML configuration, scope or provenance changed during collection: database override added default/0 blog/display/title.'};
     fs.writeFileSync('coverage/run.json', JSON.stringify(run));
+    browserResults(run);
     const report = () => execFileSync(process.execPath, [projectFile('bin/report-browser.cjs')], {stdio: 'pipe'});
     report();
     assert.equal(JSON.parse(fs.readFileSync('coverage/javascript-summary.json')).run, run.id);
     assert.equal(JSON.parse(fs.readFileSync('coverage/templates/coverage-summary.json')).status, 'inventory_only');
+    assert.equal(fs.existsSync('coverage/report.sqlite'), false);
     assert.throws(writeAttribution, /Incomplete coverage: .*database override added default\/0 blog\/display\/title/);
     fs.appendFileSync(`src/${base}/view/frontend/web/js/loaded.js`, 'window.changed = true;');
     assert.throws(report, error => error.stderr.toString().includes('Original sources changed'));
     assert.equal(fs.existsSync('coverage/summary.json'), false);
 });
+
+for (const change of ['script', 'template', 'removed', 'added', 'symlink']) {
+    test(`incomplete runs refuse changed browser instrumentation before reporting: ${change}`, t => {
+        const {base} = fixture(t);
+        const run = JSON.parse(fs.readFileSync('coverage/run.json'));
+        run.incomplete = {php: 'Deployment changed during the suite: source tree.'};
+        fs.writeFileSync('coverage/run.json', JSON.stringify(run));
+        const web = `.runtime/${base}/view/frontend/web`;
+        const script = web + '/js/loaded.js';
+        const template = web + '/template/example.html';
+        if (change === 'script') {
+            const edited = fs.readFileSync(script, 'utf8').replace('window.loaded = true;', 'window.loaded = false;');
+            fs.writeFileSync(script, edited);
+            const context = {window: {}};
+            vm.runInNewContext(edited, context);
+            assert.equal(context.window.loaded, false);
+            fs.writeFileSync('.nyc_output/out.json', JSON.stringify(context.window.__coverage__));
+        }
+        if (change === 'template') fs.appendFileSync(template, '<span/>');
+        if (change === 'removed') fs.unlinkSync(template);
+        if (change === 'added') fs.writeFileSync(web + '/js/new.js', 'window.extra = true;');
+        if (change === 'symlink') {
+            fs.renameSync(template, 'copy.html');
+            fs.symlinkSync(path.resolve('copy.html'), template);
+        }
+        assert.throws(() => execFileSync(process.execPath, [projectFile('bin/report-browser.cjs'), '--include-machine-report'], {stdio: 'pipe'}),
+            error => /Browser instrumentation changed|Symlinked source/.test(error.stderr));
+        for (const file of ['js', 'templates', 'report.sqlite']) assert.equal(fs.existsSync('coverage/' + file), false);
+    });
+}
+
+for (const gate of ['php', 'xml', 'xmlCollection']) {
+    test(`private database keeps only verified reports after ${gate} failure`, t => {
+        const {base, write} = fixture(t);
+        const run = JSON.parse(fs.readFileSync('coverage/run.json'));
+        const measured = gate !== 'xmlCollection';
+        const writer = measured && createMeasurer();
+        if (measured) writer.handle('prepared');
+        run.incomplete = {[gate]: 'Failed validation.'};
+        write('coverage/run.json', JSON.stringify(run));
+        browserResults(run);
+        if (gate === 'php') fs.appendFileSync(`.runtime/${base}/Example.php`, '\n');
+        else {
+            phpReport(run, base, write);
+            write('coverage/raw/templates/empty.mtc', JSON.stringify({schemaVersion: 2, recordId: 'empty', ids: [], hits: {}}));
+        }
+        const context = {window: {}};
+        vm.runInNewContext(fs.readFileSync(`.runtime/${base}/view/frontend/web/js/loaded.js`, 'utf8'), context);
+        write('.nyc_output/out.json', JSON.stringify(context.window.__coverage__));
+        if (measured) writer.handle('start browser-report');
+        execFileSync(process.execPath, [projectFile('bin/report-browser.cjs'), '--include-machine-report', ...(measured ? ['--measure'] : [])]);
+        if (measured) {
+            writer.handle('end browser-report');
+            writer.handle('finish 65');
+        }
+        const db = new DatabaseSync('coverage/report.sqlite', {readOnly: true});
+        t.after(() => db.close());
+        const statuses = Object.fromEntries(db.prepare('SELECT collector, status FROM manifest WHERE run_id = ?')
+            .all(run.id).map(row => [row.collector, row.status]));
+        assert.deepEqual(statuses, {js: 'collected', template: gate === 'php' ? 'inventory_only' : 'collected',
+            php: gate === 'php' ? 'not_collected' : 'collected', xml: 'not_collected', 'test-attribution': 'not_collected',
+            ...(measured ? {measurements: 'collected'} : {})});
+        const totals = db.prepare('SELECT total, covered, percent FROM metric_totals WHERE source_type = ? AND metric = ?');
+        assert.deepEqual({...totals.get('js', 'statements')}, {total: 2, covered: 1, percent: 50});
+        assert.equal(totals.get('php', 'lines')?.covered, gate === 'php' ? undefined : 1);
+        assert.equal(totals.get('template', 'statements').percent, gate === 'php' ? null : 0);
+        assert.equal(totals.get('xml', 'lines'), undefined);
+        if (measured) assert.equal(db.prepare("SELECT outcome FROM measurement_stages WHERE stage = 'run'").get().outcome, 'failed');
+        for (const file of ['index.html', 'summary.json', 'badges', 'attribution']) assert.equal(fs.existsSync('coverage/' + file), false);
+    });
+}
+
+test('only the prepared, zero-hit JavaScript baseline can contribute to a report', t => {
+    const {base, write} = fixture(t);
+    const asset = base + '/view/frontend/web/js/loaded.js';
+    write('src/' + asset, 'window.run = value => value ? 1 : 0;');
+    write('coverage.config.json', JSON.stringify({javascript: {requiredExecuted: [asset]}}));
+    prepare({themeRoots: []});
+    const run = JSON.parse(fs.readFileSync('coverage/run.json'));
+    browserResults(run);
+    const original = fs.readFileSync('.runtime/js-baseline.json', 'utf8');
+    const reject = (change, matchingHash, pattern) => {
+        const baseline = JSON.parse(original);
+        change(baseline[path.resolve('src', asset)]);
+        const bytes = JSON.stringify(baseline);
+        write('.runtime/js-baseline.json', bytes);
+        const javascriptBaselineHash = matchingHash ? createHash('sha256').update(bytes).digest('hex') : run.javascriptBaselineHash;
+        write('coverage/run.json', JSON.stringify({...run, javascriptBaselineHash, incomplete: {xml: 'Configuration drift'}}));
+        const result = spawnSync(process.execPath, [projectFile('bin/report-browser.cjs')], {encoding: 'utf8'});
+        assert.notEqual(result.status, 0);
+        assert.match(result.stderr, pattern);
+        assert.equal(fs.existsSync('coverage/javascript-summary.json'), false);
+    };
+    reject(data => data.s[0]++, false, /JavaScript baseline/);
+    reject(data => data.statementMap[0].start.line++, false, /JavaScript baseline changed/);
+    // Even an internally consistent cache cannot supply execution evidence.
+    for (const change of [data => data.s[0]++, data => data.f[0]++, data => data.b[0][0]++]) {
+        reject(change, true, /JavaScript baseline.*non-zero/);
+    }
+    prepare({themeRoots: []});
+    assert.equal(fs.readFileSync('.runtime/js-baseline.json', 'utf8'), original);
+    const restored = JSON.parse(fs.readFileSync('coverage/run.json'));
+    browserResults(restored);
+    const context = {window: {}};
+    vm.runInNewContext(fs.readFileSync('.runtime/' + asset, 'utf8'), context);
+    write('.nyc_output/out.json', JSON.stringify(context.window.__coverage__));
+    execFileSync(process.execPath, [projectFile('bin/report-browser.cjs')]);
+    assert.equal(JSON.parse(fs.readFileSync('coverage/javascript-summary.json')).groups.all.statements.covered, 1);
+});
+
+for (const runner of ['cypress', 'playwright']) {
+    test(`${runner}: absent, stale or unexecuted tests cannot produce collected JavaScript`, t => {
+        const {base, write} = fixture(t);
+        const run = JSON.parse(fs.readFileSync('coverage/run.json'));
+        run.runner = runner;
+        run.incomplete = {xml: 'Configuration drift'};
+        write('coverage/run.json', JSON.stringify(run));
+        phpReport(run, base, write);
+        for (const failure of ['startup', 'stale results', 'stale status', 'pending', 'exit mismatch']) {
+            browserResults(run, failure === 'stale results' ? {run: 'previous'} :
+                failure === 'pending' ? {totalPassed: 0, totalPending: 1} : {}, ['startup', 'exit mismatch'].includes(failure) ? 1 : 0);
+            if (failure === 'startup') fs.unlinkSync(`coverage/${runner}-results.json`);
+            if (failure === 'stale status') write('coverage/suite-status.json', JSON.stringify({run: 'previous', [runner]: 0}));
+            const result = spawnSync(process.execPath, [projectFile('bin/report-browser.cjs'), '--include-machine-report'], {encoding: 'utf8'});
+            assert.notEqual(result.status, 0, failure);
+            assert.equal(fs.existsSync('coverage/js'), false);
+            const db = new DatabaseSync('coverage/report.sqlite', {readOnly: true});
+            try {
+                assert.equal(db.prepare("SELECT status FROM manifest WHERE collector = 'js'").get().status, 'not_collected');
+                assert.equal(db.prepare("SELECT 1 FROM metric_totals WHERE source_type = 'js'").get(), undefined);
+                assert.equal(db.prepare("SELECT covered FROM metric_totals WHERE source_type = 'php'").get().covered, 1);
+                assert.equal(db.prepare("SELECT status FROM manifest WHERE collector = 'template'").get().status, 'inventory_only');
+            } finally { db.close(); }
+        }
+    });
+}
+
+test('a rejected PHP import leaves valid browser data and no partial PHP rows', t => {
+    const {base, write} = fixture(t);
+    const run = JSON.parse(fs.readFileSync('coverage/run.json'));
+    write('coverage/run.json', JSON.stringify({...run, incomplete: {xml: 'Configuration drift'}}));
+    browserResults(run);
+    phpReport(run, base, write);
+    write('coverage/php/line-coverage.json', JSON.stringify({[base + '/Example.php']: {1: 0}}));
+    const result = spawnSync(process.execPath, [projectFile('bin/report-browser.cjs'), '--include-machine-report'], {encoding: 'utf8'});
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Coverage database differs from the php lines report/);
+    const db = new DatabaseSync('coverage/report.sqlite', {readOnly: true});
+    t.after(() => db.close());
+    assert.equal(db.prepare("SELECT status FROM manifest WHERE collector = 'php'").get().status, 'not_collected');
+    assert.equal(db.prepare("SELECT 1 FROM records WHERE source_type = 'php'").get(), undefined);
+    assert.equal(db.prepare("SELECT status FROM manifest WHERE collector = 'js'").get().status, 'collected');
+    assert.equal(db.prepare("SELECT status FROM manifest WHERE collector = 'template'").get().status, 'inventory_only');
+});
+
+for (const failure of ['template', 'js']) {
+    test(`a failed ${failure} report preserves every independently verified collector in SQLite`, t => {
+        const {base, write} = fixture(t);
+        const run = JSON.parse(fs.readFileSync('coverage/run.json'));
+        const context = {window: {}};
+        vm.runInNewContext(fs.readFileSync(`.runtime/${base}/view/frontend/web/js/loaded.js`, 'utf8'), context);
+        write('.nyc_output/out.json', JSON.stringify(context.window.__coverage__));
+        for (const drift of [false, true]) {
+            if (drift) run.incomplete = {xml: 'Configuration drift'};
+            write('coverage/run.json', JSON.stringify(run));
+            browserResults(run, {totalPassed: 0, totalFailed: 1}, 1);
+            phpReport(run, base, write);
+            write('coverage/raw/templates/record.mtc', JSON.stringify(failure === 'template' ? {} :
+                {schemaVersion: 2, recordId: 'empty', ids: [], hits: {}}));
+            if (failure === 'js') write('.runtime/js-baseline.json', '{}');
+            const writer = drift && createMeasurer();
+            if (writer) writer.handle('prepared');
+            const result = spawnSync(process.execPath, [projectFile('bin/report-browser.cjs'), '--include-machine-report',
+                ...(drift ? ['--measure'] : [])], {encoding: 'utf8'});
+            if (writer) writer.handle('finish 1');
+            assert.notEqual(result.status, 0);
+            assert.match(result.stderr, failure === 'template' ? /Invalid template hit record/ : /JavaScript baseline changed/);
+            const db = new DatabaseSync('coverage/report.sqlite', {readOnly: true});
+            try {
+                const status = name => db.prepare('SELECT status FROM manifest WHERE collector = ? AND run_id = ?').get(name, run.id).status;
+                assert.equal(status('php'), 'collected');
+                assert.equal(status(failure), 'not_collected');
+                assert.equal(status(failure === 'template' ? 'js' : 'template'), 'collected');
+                assert.equal(status('xml'), 'not_collected');
+                assert.equal(status('test-attribution'), 'not_collected');
+                assert.equal(db.prepare("SELECT covered FROM metric_totals WHERE source_type = 'php'").get().covered, 1);
+                assert.equal(db.prepare("SELECT covered FROM metric_totals WHERE source_type = 'js' AND metric = 'statements'").get()?.covered,
+                    failure === 'js' ? undefined : 1);
+                if (writer) assert.equal(db.prepare("SELECT outcome FROM measurement_stages WHERE stage = 'run'").get().outcome, 'failed');
+            } finally { db.close(); }
+            assert.equal(fs.existsSync('coverage/summary.json'), false);
+            fs.unlinkSync('coverage/report.sqlite');
+        }
+    });
+}
 
 test('real JavaScript reports omit stale Test, Setup, and Cypress records and retain unvisited application files', t => {
     const {base} = fixture(t);
@@ -77,6 +289,10 @@ test('real JavaScript reports omit stale Test, Setup, and Cypress records and re
         baseline[path.resolve(file)] = coverage(file);
     }
     fs.writeFileSync('.runtime/js-baseline.json', JSON.stringify(baseline));
+    // Simulate excluded entries already present at preparation time.
+    const run = JSON.parse(fs.readFileSync('coverage/run.json'));
+    run.javascriptBaselineHash = createHash('sha256').update(JSON.stringify(baseline)).digest('hex');
+    fs.writeFileSync('coverage/run.json', JSON.stringify(run));
     fs.writeFileSync('.nyc_output/out.json', JSON.stringify(raw));
     execFileSync(process.execPath, [`${projectRoot}/bin/report-browser.cjs`], {encoding: 'utf8'});
     const summary = JSON.parse(fs.readFileSync('coverage/js/coverage-summary.json'));

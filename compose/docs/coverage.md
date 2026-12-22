@@ -149,7 +149,7 @@ Paths are relative to `src/`. Vendor packages are opt-in; configured Composer th
 
 [examples/hyva.coverage.json](../examples/hyva.coverage.json) provides a configuration for Hyvä CSP 1.5.7, including Alpine CSP and its minified runtime build. Copy it to `coverage.config.json` before installation to opt into those vendor roots. Review the asset paths when changing Hyvä versions; exclusions are configuration choices, not automatic detection. Legacy non-CSP Hyvä is unsupported; see the [installation and migration guidance](../README.md#quick-start).
 
-Files that are never loaded retain zero-hit counters from instrumentation. The report combines these with execution observed during the current suite.
+Files that are never loaded retain zero-hit counters from instrumentation. The report checks that the baseline matches the prepared run and all its counters are zero. Only browser execution can satisfy `requiredExecuted`. If the browser fails to start or no tests execute, JavaScript coverage is unavailable.
 
 ## HTML template coverage
 
@@ -304,7 +304,9 @@ Restore tracked settings **before the suite ends**. Project cleanup runs after v
 - For `config:set --lock-env` followed by `bin/magento app:config:import --no-interaction`, restore the exact original `app/etc/env.php` bytes, repeat the import and verify the resulting database configuration. Keep backups private. The module configuration, theme selection and existing stores and websites must also match. Every active store must use a theme prepared for the run.
 - If tests need a different deployment or cannot reliably restore a setting, prepare it in an isolated installation before starting a fresh coverage run. Keep each run's reports separate. Refresh the configuration cache when switching settings. Reads served by an override earn no XML credit even after restoration.
 
-On configuration drift, the command names the changed deployment component, scope or tracked path and exits non-zero. Sensitive identifiers are redacted. The run stays incomplete. Raw records and independently validated reports remain private in `coverage/`, including PHP results when only XML validation fails. Save them before the next run. No combined report or badges are published.
+On configuration drift, the command names the changed deployment component, scope or tracked path and exits non-zero. Sensitive identifiers are redacted. The run stays incomplete. Raw records and independently validated reports remain private in `coverage/`, including PHP results when only XML validation fails. Browser reports require unchanged original and instrumented browser files. Save the reports before the next run. No combined report or badges are published.
+
+A theme selection write during a measured request can invalidate its XML evidence even if you restore the setting. The shard check retains that failure. Make theme changes before starting a fresh run.
 
 ### Layout and page configuration
 
@@ -387,6 +389,8 @@ For `<config_path>`, Magento must resolve the job’s store configuration path a
 A metric is the pair of `source_type` and `metric`: PHP `lines` and XML `lines` are different metrics. Metrics have different denominators, so never add or compare their totals. `record_key` identifies a unit within its file and metric for the sources of this run: a line number, the collector's statement, function or branch identifier, or `<declaration>@<area>` for XML declarations. Keys of a file can change when the file changes, so compare runs by file and line only for unchanged sources (`commit_sha`). A file or metric without eligible units has no rows.
 
 Check `manifest.status` before interpreting a zero. With `collected`, eligible units without hits are uncovered. With `not_collected`, there are no records. With `inventory_only`, the units remain in `records` and none appear in `uncovered_records`.
+
+If configuration validation or browser reporting fails, the private database keeps each verified PHP, JavaScript and template report independently. For example, an invalid template record leaves PHP and JavaScript results available. Unavailable collectors are marked `not_collected`.
 
 **SQLite schema version 2** counts only measured units in all three totals views. Inventory-only rows have `total = 0`, `covered = 0` and `percent IS NULL`. The module view also counts zero measured files. Use `total > 0` when ranking coverage or looking for files with zero hits. For version 1 databases, filter by `manifest.status = 'collected'` before using totals or missed units.
 

@@ -10,6 +10,7 @@ const {discover, files, writeRuntime, writeChanged, nginxConfig, withThemeRoots,
 const {createJavascriptScope} = require('./javascript-scope.cjs');
 const digest = value => createHash('sha256').update(value).digest('hex');
 const browserFile = file => /\.(js|html|phtml)$/.test(file) && !isCoverageExcluded(file);
+const baselineFile = '.runtime/js-baseline.json';
 
 function applicationFiles(roots = discover().roots) {
     return roots.flatMap(root => files(`src/${root}`));
@@ -19,9 +20,41 @@ function sourceHashes(roots) {
     return Object.fromEntries(applicationFiles(roots).map(file => [file, digest(fs.readFileSync(file))]));
 }
 
-function runtimeHashes(roots) {
-    return Object.fromEntries(roots.flatMap(root => fs.existsSync(`.runtime/${root}`) ? files(`.runtime/${root}`) : [])
+function runtimeHashes(roots, include = () => true) {
+    return Object.fromEntries(roots.flatMap(root => {
+        const directory = `.runtime/${root}`;
+        if (!fs.existsSync(directory)) return [];
+        if (fs.realpathSync(directory) !== path.resolve(directory)) throw new Error(`Symlinked source is unsupported: ${directory}`);
+        return files(directory).filter(include);
+    })
         .map(file => [`src/${path.relative('.runtime', file)}`, digest(fs.readFileSync(file))]));
+}
+
+// Bind the prepared copies to this run independently of the reusable instrumentation cache.
+function browserDigest(outputs) {
+    return digest(JSON.stringify(Object.keys(outputs).sort().map(file => [file, outputs[file]])));
+}
+
+function checkBrowserRuntime(run) {
+    if (browserDigest(runtimeHashes(run.roots, browserFile)) !== run.browserRuntimeHash) {
+        throw new Error('Browser instrumentation changed during collection');
+    }
+}
+
+function javascriptBaseline(run) {
+    if (!fs.lstatSync(baselineFile).isFile()) throw new Error('Expected a regular JavaScript baseline file');
+    const bytes = fs.readFileSync(baselineFile);
+    if (digest(bytes) !== run.javascriptBaselineHash) throw new Error('JavaScript baseline changed during collection');
+    const baseline = JSON.parse(bytes);
+    const nonZero = count => count !== 0;
+    const nonZeroBranch = counts => counts.some(nonZero);
+    for (const {s, f, b, bT} of Object.values(baseline)) {
+        if (Object.values(s).some(nonZero) || Object.values(f).some(nonZero) ||
+            Object.values(b).some(nonZeroBranch) || Object.values(bT ?? {}).some(nonZeroBranch)) {
+            throw new Error('JavaScript baseline contains non-zero counters');
+        }
+    }
+    return baseline;
 }
 
 function prepare({plain = false, runtimeOnly = false, updateReadme = false, themeRoots} = {}) {
@@ -39,8 +72,11 @@ function prepare({plain = false, runtimeOnly = false, updateReadme = false, them
         tools: [__filename, require.resolve('./project.cjs'), require.resolve('./javascript-scope.cjs'), 'package-lock.json',
             ...files(path.dirname(require.resolve('@magelens/magento-template-coverage'))).filter(file => file.endsWith('.js'))
         ].map(file => digest(fs.readFileSync(file)))}));
-    const reuse = !plain && cache?.signature === signature
-        && fs.existsSync('.runtime/template-manifest.json') && fs.existsSync('.runtime/js-baseline.json') && fs.existsSync('.runtime/javascript-scope.json')
+    const baselineStat = fs.lstatSync(baselineFile, {throwIfNoEntry: false});
+    if (baselineStat && !baselineStat.isFile()) throw new Error('Expected a regular JavaScript baseline file');
+    let javascriptBaselineHash = baselineStat && digest(fs.readFileSync(baselineFile));
+    const reuse = !plain && cache?.signature === signature && javascriptBaselineHash && cache.javascriptBaselineHash === javascriptBaselineHash
+        && fs.existsSync('.runtime/template-manifest.json') && fs.existsSync('.runtime/javascript-scope.json')
         && selectedBrowser.every(file => before[file] === cache.outputs[file]);
     if (!plain && cache && JSON.stringify(cache.mountRoots) !== JSON.stringify(discovered.roots)) {
         throw new Error('Source mount directories changed. Run ./install.sh before running coverage.');
@@ -80,12 +116,14 @@ function prepare({plain = false, runtimeOnly = false, updateReadme = false, them
             fs.writeFileSync(path.join('.runtime', path.relative('src', file)), instrumented);
             baseline[path.resolve(file)] = instrumenter.lastFileCoverage();
         }
-        fs.writeFileSync('.runtime/js-baseline.json', JSON.stringify(baseline));
+        const bytes = JSON.stringify(baseline);
+        fs.writeFileSync(baselineFile, bytes);
+        javascriptBaselineHash = digest(bytes);
         fs.writeFileSync('.runtime/javascript-scope.json', JSON.stringify(javascriptScope, null, 2));
     }
     const after = runtimeHashes(discovered.roots);
-    fs.writeFileSync(cachePath, JSON.stringify({signature, mountRoots: discovered.roots,
-        outputs: Object.fromEntries(selectedBrowser.map(file => [file, after[file]]))}));
+    const outputs = Object.fromEntries(selectedBrowser.map(file => [file, after[file]]));
+    fs.writeFileSync(cachePath, JSON.stringify({signature, mountRoots: discovered.roots, outputs, javascriptBaselineHash}));
     console.log(reuse ? 'Reusing unchanged browser instrumentation.' : 'Prepared browser instrumentation.');
     if (runtimeOnly) return;
 
@@ -103,7 +141,8 @@ function prepare({plain = false, runtimeOnly = false, updateReadme = false, them
     fs.mkdirSync('coverage/raw/templates', {recursive: true});
     const run = {id: randomBytes(16).toString('hex'), runner: process.env.MAGELENS_RUNNER || 'cypress',
         mode: {magelens: process.env.MAGELENS_MODE || null, magento: process.env.MAGENTO_MODE || null}, records: process.env.MAGELENS_RECORDS || null, startedAt: new Date().toISOString(), roots: project.roots,
-        sources: Object.fromEntries(Object.entries(inputs).filter(([file]) => scoped(file)))};
+        sources: Object.fromEntries(Object.entries(inputs).filter(([file]) => scoped(file))),
+        browserRuntimeHash: browserDigest(outputs), javascriptBaselineHash};
     for (const collector of ['php', 'xml-ui']) {
         const directory = `coverage/raw/${collector}/${run.id}`;
         fs.mkdirSync(directory, {recursive: true, mode: 0o777});
@@ -125,4 +164,4 @@ if (require.main === module) {
         updateReadme: process.argv.includes('--update-readme'),
         themeRoots: themeOption < 0 ? undefined : JSON.parse(fs.readFileSync(process.argv[themeOption + 1], 'utf8'))});
 }
-module.exports = {sourceHashes, prepare};
+module.exports = {sourceHashes, checkBrowserRuntime, javascriptBaseline, prepare};
