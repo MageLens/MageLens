@@ -15,6 +15,22 @@ test('Warden uses the exact adapter from the pinned Core package', () => {
     assert.deepEqual(fs.readFileSync(core), fs.readFileSync(path.resolve(__dirname, '../compose/docker/warden/adapter.sh')));
 });
 
+test('Warden installs only missing build tools and propagates package failures', () => {
+    const recipe = fs.readFileSync(path.resolve(__dirname, '../compose/docker/warden/Dockerfile'), 'utf8');
+    const step = recipe.replace(/\\\n/g, ' ').split('\n').find(line => line.startsWith('RUN ') && line.includes('dnf install'));
+    const run = (missing, status = 0) => spawnSync('sh', ['-c', [
+        'rpm() { case " $missing " in *" $3 "*) return 1;; esac; }',
+        'dnf() { echo "$*"; if [ "$1" = install ]; then return "$status"; fi; }',
+        step.slice(4)
+    ].join('\n')], {encoding: 'utf8', env: {missing, status: String(status)}});
+    for (const missing of ['', 'diffutils', 'gcc make autoconf diffutils patch tar gzip']) {
+        const result = run(missing);
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.stdout, missing ? 'install -y ' + missing + '\nclean all\n' : '');
+    }
+    assert.equal(run('gcc patch', 7).status, 7);
+});
+
 test('PHP and nginx share disposable source and static files, and the runner reads the original source', () => {
     const workspace = '/work/magelens';
     const source = '/shop/web';
