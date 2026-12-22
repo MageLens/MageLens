@@ -29,7 +29,7 @@ use Magento\Framework\ObjectManager\Relations\Runtime as Relations;
 use Magento\Framework\ObjectManagerInterface;
 use Psr\Log\NullLogger;
 
-require getenv('MAGELENS_PLUGIN_AUTOLOAD') ?: '/var/www/html/vendor/autoload.php';
+$composer = require (getenv('MAGELENS_PLUGIN_AUTOLOAD') ?: '/var/www/html/vendor/autoload.php');
 require getenv('MAGELENS_XML_HOOKS') ?: (require __DIR__ . '/project-root.php') . '/docker/php/xml-hooks.php';
 
 function check(bool $condition, string $message): void
@@ -346,6 +346,12 @@ try {
 $mode = $argv[1] ?? '';
 $inline = in_array('inline', $argv, true);
 $staleInline = in_array('stale-inline', $argv, true);
+if ($mode === 'stale-trait') {
+    // Keep every dispatch line intact. Unreviewed source must still fail closed.
+    $trait = $composer->findFile(\Magento\Framework\Interception\Interceptor::class);
+    file_put_contents($directory . '/Interceptor.php', file_get_contents($trait) . "\n// unreviewed trait\n");
+    require $directory . '/Interceptor.php';
+}
 $objectManager = new class($list, $generator) implements ObjectManagerInterface {
     public array $instances = [];
     public function __construct(private PluginList $list, private PluginListGenerator $generator) {}
@@ -410,16 +416,17 @@ foreach (['_configScope' => $scope, '_loadedScopes' => ['frontend' => true, 'glo
 ] as $name => $value) (new \ReflectionProperty(PluginList::class, $name))->setValue($list, $value);
 
 $target = $instances[$subject];
-if ($staleInline) {
+if ($staleInline || $mode === 'stale-trait') {
     $target->run('stop');
     try {
         Plugins::finish();
     } catch (\RuntimeException $error) {
-        check(str_contains($error->getMessage(), 'interceptor differs'), 'Wrong stale interceptor failure');
-        echo "Rejected stale generated plugin interceptor.\n";
+        $reason = $staleInline ? 'interceptor differs' : 'Unsupported Magento interceptor trait for plugin coverage';
+        check(str_contains($error->getMessage(), $reason), 'Wrong stale interceptor failure');
+        echo $staleInline ? "Rejected stale generated plugin interceptor.\n" : "Rejected unreviewed interceptor trait.\n";
         exit;
     }
-    throw new \RuntimeException('Accepted stale generated interceptor');
+    throw new \RuntimeException('Accepted stale interceptor');
 }
 $events = static fn() => array_values((new \ReflectionProperty(Recorder::class, 'events'))->getValue());
 if (in_array($mode, ['baseline', 'benchmark'], true)) {
