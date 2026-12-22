@@ -8,6 +8,7 @@ License: see LICENSE in the repository root.
 
 ## 1.12.0 - Unreleased
 
+- Move the `--demo` installation to Mage-OS Blog 2.0.0 and SampleTests 3.0.0 on Luma and Hyvä CSP, and add Hyvä CSP to the published [demo reports](https://magelens.github.io/MageLens/). An installation with the previous Magefan Blog demo cannot be converted; use a separate MageLens project. ([#183](https://github.com/MageLens/MageLens/issues/183))
 - Identify configuration drift during PHP and XML validation, accept restored overrides with new row IDs or timestamps, and keep independent reports available when a run is incomplete. ([#229](https://github.com/MageLens/MageLens/issues/229))
 - Update Mage-OS to 4.2.0 and Mark Shust Docker Magento to 54.1.0 so fresh installs resolve supported predis dependencies without bypassing Composer security checks. The upstream stack also updates Mailcatcher for its dependency security fixes.
 - Remove the Blackfire profiler and its helper from the PHP installation. Source builds no longer depend on the Blackfire package server. PHP coverage continues to use PCOV.

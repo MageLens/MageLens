@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const {randomBytes} = require('node:crypto');
 const [variant, journey] = process.argv.slice(2);
 process.env.MAGENTO_ROOT = '/var/www/html';
-const suite = `/source/app/code/Magefan/Blog/Test/${variant}/fixtures.cjs`;
+const suite = `/source/app/code/MageOS/Blog/Test/${variant}/fixtures.cjs`;
 if (journey) {
     const editor = '/bootstrap/demo-editor';
     if (!fs.existsSync(editor)) {

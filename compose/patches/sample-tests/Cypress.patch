@@ -2,23 +2,23 @@ Copyright (c)  MageLens
 SPDX-License-Identifier: Elastic-2.0
 License: see LICENSE in the repository root.
 
-Connect SampleTests v2.1.0 to MageLens Cypress coverage and HTML validation.
+Connect SampleTests 3.0.0 to MageLens Cypress coverage and HTML validation.
 
 diff --git a/blog-admin.cy.js b/blog-admin.cy.js
-index ac744ae..41ff75d 100644
+index 77118dc..8e42c50 100644
 --- a/blog-admin.cy.js
 +++ b/blog-admin.cy.js
 @@ -10,3 +10,4 @@ const { readArticle } = require('./helpers/blog/listing');
 
--describe('Magefan Blog Admin', () => {
+-describe('Mage-OS Blog Admin', () => {
 +// A cold instrumented Admin loads the editor and initializes two Page Builder stages.
-+describe('Magefan Blog Admin', { pageLoadTimeout: 180000, defaultCommandTimeout: 60000 }, () => {
++describe('Mage-OS Blog Admin', { pageLoadTimeout: 180000, defaultCommandTimeout: 60000 }, () => {
      it('lets an editor find and open a draft that storefront readers cannot access', withBlog('editor', ({
 diff --git a/blog.cy.js b/blog.cy.js
-index 2dd0de9..6c1aeb0 100644
+index c63c5aa..0a8e4d4 100644
 --- a/blog.cy.js
 +++ b/blog.cy.js
-@@ -23,2 +23,3 @@ describe('Magefan Blog', () => {
+@@ -23,2 +23,3 @@ describe('Mage-OS Blog', () => {
          seeArticle(invalidMarkup);
 +        cy.mageLensValidateHtml();
      }));

@@ -63,7 +63,7 @@ while (( $# )); do
             printf 'Platform: without --magento or --mageos, reinstallation keeps the saved platform and a project copied into src/ selects its own.\n'
             printf 'PHP: new installations default to 8.5. Use --php 8.4 or --php 8.5 to select a version. Reinstallation keeps the saved PHP version unless you specify one.\n'
             printf 'Mode: Fast by default, with Magento in production mode. --debug selects Debug mode, with Magento in developer mode, for changing code.\n'
-            printf 'Demo: --demo installs Magefan Blog, runs the sample tests and generates coverage.\n'
+            printf 'Demo: --demo installs Mage-OS Blog, runs the sample tests and generates coverage.\n'
             printf 'Images: pull compatible, digest-pinned release images by default; --build-from-source builds locally. Missing compatible release images fall back to source builds.\n'
             printf 'Project name: --project-name NAME > COMPOSE_PROJECT_NAME environment > saved .env > magelens. Saved for all commands; an existing installation cannot change projects. Domain and ports are independent.\n'
             exit 0 ;;
@@ -210,7 +210,7 @@ say "Preparing local $store_label source in src/ (preserving an existing install
 dc run --rm --no-deps workspace
 mkdir -p src/app/code
 if (( demo )); then
-    say 'Installing Magefan Blog and sample tests'
+    say 'Installing Mage-OS Blog and sample tests'
     source "$ROOT/bin/install-demo"
     install_demo
 fi
@@ -222,7 +222,7 @@ if [[ "$MAGELENS_THEME" == hyva && $migrated == 0 ]]; then
     fi
 fi
 dc run --rm --no-deps runner node bin/prepare.cjs --plain
-if (( demo )); then resolve_demo_dependencies; fi
+if (( demo )); then record_demo_revisions; fi
 say 'Starting the application database and search services'
 start_dependencies
 if [[ -n "$markshust" ]]; then import_store; fi
@@ -230,7 +230,7 @@ if (( migrated )); then configure_migrated_store; fi
 say "Installing/configuring $store_label and discovered custom modules"
 dc run --rm --no-deps --user root phpfpm bash /application/docker/php/install-magento.sh
 if (( demo )) && [[ ! -f .runtime/demo-enabled ]]; then
-    dc run --rm --no-deps phpfpm php bin/magento config:set mfblog/general/enabled 1
+    dc run --rm --no-deps phpfpm php bin/magento config:set mageos_blog/general/enabled 1
     dc run --rm --no-deps phpfpm php bin/magento cache:clean config full_page
     touch .runtime/demo-enabled
 fi

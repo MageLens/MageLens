@@ -104,7 +104,7 @@ function readSpecSelection(file, runner) {
 }
 
 function selectsDemo(runner, specs) {
-    const demo = 'src/app/code/Magefan/Blog';
+    const demo = 'src/app/code/MageOS/Blog';
     const [directory, suffix] = runner === 'playwright' ? ['Playwright', '.spec.js'] : ['Cypress', '.cy.js'];
     const samples = ['blog', 'blog-admin'].map(name => path.resolve(demo, 'Test', directory, name + suffix));
     return fs.existsSync(path.join(demo, '.magelens-demo')) && specs.some(file => samples.includes(path.resolve(file)));
