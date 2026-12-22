@@ -43,9 +43,7 @@
     ],
     "report-dir": "coverage/js",
     "reporter": [
-      "json",
-      "json-summary",
-      "text-summary"
+      "none"
     ],
     "instrument": false,
     "sourceMap": false

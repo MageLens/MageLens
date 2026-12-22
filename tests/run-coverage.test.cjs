@@ -789,7 +789,7 @@ test('coverage refuses an uninstalled runner before touching services or collect
     }
 });
 
-test('Cypress keeps JavaScript counters without writing competing HTML pages', t => {
+test('Cypress keeps raw counters and leaves all JavaScript exports to the verified report', t => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-cypress-report-'));
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
     fs.copyFileSync(projectFile('package.json'), path.join(root, 'package.json'));
@@ -812,7 +812,9 @@ test('Cypress keeps JavaScript counters without writing competing HTML pages', t
     assert.equal(result.status, 0, result.stderr);
     const counters = JSON.parse(fs.readFileSync(path.join(root, '.nyc_output/out.json'), 'utf8'));
     assert.equal(counters[source].s[0], 1);
-    assert.deepEqual(fs.readdirSync(path.join(root, 'coverage/js')).sort(), ['coverage-final.json', 'coverage-summary.json']);
+    const exports = path.join(root, 'coverage/js');
+    assert.deepEqual(fs.existsSync(exports) ? fs.readdirSync(exports) : [], []);
+    assert.doesNotMatch(result.stdout, /Statements\s*:/);
 });
 
 test('local web report stages only presentation files and never follows input symlinks', t => {

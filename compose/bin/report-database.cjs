@@ -259,7 +259,10 @@ function writeDatabase({directory = 'coverage', root = '.', measured = false, pa
         const addHit = database.prepare('INSERT INTO hits (record_id, hit_count) VALUES (?, ?)');
         const addManifest = database.prepare('INSERT INTO manifest VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
         const sha = commitSha(root);
-        const registered = new Map(discover(path.join(root, 'src')).modules.map(module => [module.root, module.name]));
+        // A source validation failure must be able to clear earlier results
+        // even when the original module definitions can no longer be read.
+        const modules = php || js || templates || xml ? discover(path.join(root, 'src')).modules : [];
+        const registered = new Map(modules.map(module => [module.root, module.name]));
         const manifest = (collector, status, scope, limitations, exports) => addManifest.run(collector, schemaVersion, run.id, generatedAt, sha, status, scope,
             JSON.stringify(limitations.filter(limitation => limitation.count > 0)), JSON.stringify(exports));
         const insert = units => {
@@ -330,9 +333,9 @@ function writeDatabase({directory = 'coverage', root = '.', measured = false, pa
         database.exec('COMMIT');
         database.close();
         const target = path.join(directory, 'report.sqlite');
-        const hasMeasurementFile = measured && fs.existsSync(target);
-        if (!hasMeasurementFile || !mergeInto(target, temporary, run.id)) {
-            if (hasMeasurementFile) console.warn('Measurement database initialization is incomplete. Writing coverage without measurements.');
+        const existing = (measured || partial) && fs.existsSync(target);
+        if (!existing || !mergeInto(target, temporary, run.id)) {
+            if (existing && measured) console.warn('Measurement database initialization is incomplete. Writing coverage without measurements.');
             publishDatabase(directory, temporary, target);
         }
     } finally {

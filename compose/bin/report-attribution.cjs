@@ -76,7 +76,7 @@ function php(index, attempts) {
 
 function javascript(index, skipped) {
     const source = path.resolve('src');
-    const aggregate = read('.nyc_output/out.json');
+    const aggregate = read('coverage/js/coverage-final.json');
     const attributed = {};
     const result = units();
     for (const file of files('coverage/raw/javascript-attempts', '.json')) {

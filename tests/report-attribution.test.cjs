@@ -38,7 +38,7 @@ function workspace(t, change = () => {}) {
         'coverage/php/coverage-summary.json': {requests: [
             {attempt: first, startedAt: '2026-01-01T00:00:01.000Z'}, {attempt: retry, startedAt: '2026-01-01T00:00:12.000Z'},
             {attempt: retry, startedAt: '2026-01-01T00:00:20.500Z'}, {attempt: null, startedAt: '2026-01-01T00:00:00.500Z'}], commands: []},
-        '.nyc_output/out.json': {[script]: {s: {0: 4, 1: 0}, f: {0: 1}, b: {0: [2, 0]}}},
+        'coverage/js/coverage-final.json': {[script]: {s: {0: 4, 1: 0}, f: {0: 1}, b: {0: [2, 0]}}},
         [`coverage/raw/javascript-attempts/${retry}.json`]: {[script]: {s: {0: 3}, f: {0: 1}, b: {0: [2, 0]}}},
         'coverage/templates/coverage-summary.json': {records: 2, templates: [{id: 't1', path: 'app/code/Acme/Shop/view/frontend/templates/cart.phtml',
             statements: [{id: 'binding:1', hits: 3}, {id: 'binding:2', hits: 0}], functions: [], branches: []}]},

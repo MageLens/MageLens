@@ -21,6 +21,34 @@ const machine = process.argv.includes('--include-machine-report');
 const workflow = machine || Boolean(run.incomplete) || fs.existsSync('coverage/suite-status.json');
 const runner = run.runner || 'cypress';
 
+// Cypress combines every page before the attempt's outcome is known. Remove
+// only skipped pages, keeping shared setup and overlapping hits from other tests.
+function excludeSkippedPages(actual, skipped) {
+    const invalid = () => { throw new Error('Invalid skipped JavaScript counters'); };
+    const subtract = (total, count) => {
+        if (!Number.isSafeInteger(total) || !Number.isSafeInteger(count) || count < 0 || count > total) invalid();
+        return total - count;
+    };
+    for (const id of skipped) {
+        const file = `coverage/raw/javascript-attempts/${id}.json`;
+        if (!fs.existsSync(file)) continue; // An attempt without hits has no sparse counters.
+        for (const [script, hit] of Object.entries(JSON.parse(fs.readFileSync(file)))) {
+            if (isCoverageExcluded(script)) continue;
+            const data = actual.fileCoverageFor(script);
+            for (const type of ['s', 'f']) {
+                for (const [unit, count] of Object.entries(hit[type] ?? {})) {
+                    data[type][unit] = subtract(data[type][unit], count);
+                }
+            }
+            for (const [unit, counts] of Object.entries(hit.b ?? {})) {
+                const totals = data.b[unit];
+                if (!Array.isArray(counts) || !Array.isArray(totals) || counts.length !== totals.length) invalid();
+                counts.forEach((count, index) => { totals[index] = subtract(totals[index], count); });
+            }
+        }
+    }
+}
+
 function reportJavascript(evidence) {
     // Standalone instrumentation probes can render raw maps without running a suite.
     // Workflow reports and private database imports require current execution.
@@ -55,6 +83,7 @@ function reportJavascript(evidence) {
             }
         }
     }
+    if (runner === 'cypress' && evidence) excludeSkippedPages(actual, evidence.skipped);
     for (const file of scope.requiredExecuted) {
         const source = path.resolve('src', file);
         if (!observed.has(source) || !Object.values(actual.fileCoverageFor(source).s).some(count => count > 0)) {
@@ -62,8 +91,11 @@ function reportJavascript(evidence) {
         }
     }
     baseline.merge(actual);
-    fs.mkdirSync('.nyc_output', {recursive: true});
-    fs.writeFileSync('.nyc_output/out.json', JSON.stringify(baseline));
+    // Keep the original Cypress input intact for diagnostics and repeat reports.
+    if (!workflow || runner === 'playwright') {
+        fs.mkdirSync('.nyc_output', {recursive: true});
+        fs.writeFileSync('.nyc_output/out.json', JSON.stringify(baseline));
+    }
     const entries = new Map(scope.included.map(entry => [entry.coveragePath, entry]));
     const maps = Object.fromEntries(['all', 'application', 'libraries'].map(group => [group, createCoverageMap({})]));
     for (const file of baseline.files()) {
@@ -108,6 +140,7 @@ const failures = [], reasons = [];
 // Keep fixed diagnostics for the shard checker. Input errors may contain
 // private data, including snippets of a malformed record.
 const safeReasons = new Set([
+    'Original sources changed during instrumentation', 'Invalid skipped JavaScript counters',
     'Browser instrumentation changed during collection', 'JavaScript baseline changed during collection',
     'JavaScript baseline contains non-zero counters', 'JavaScript scope changed during collection',
     'No Cypress test was executed', 'No Playwright test was executed', 'Invalid template hit record',
@@ -121,18 +154,30 @@ function attempt(label, report) {
     }
 }
 
-if (run.incomplete) checkSources(run);
+if (workflow) attempt('original sources', () => checkSources(run));
+const phpSourcesValid = !failures.length || failures[0].browserAssetsOnly;
 attempt('browser instrumentation', () => checkBrowserRuntime(run));
 const evidence = workflow && !failures.length ? attempt('browser attempts', () => browserEvidence(run.id, runner)) : undefined;
 const runtimeValid = failures.length === 0;
 const js = runtimeValid ? attempt('JavaScript coverage', () => reportJavascript(evidence)) : undefined;
 const templates = runtimeValid ? attempt('template coverage', () => reportTemplates(evidence)) : undefined;
-if (machine && (run.incomplete || failures.length)) {
-    if (!run.incomplete) checkSources(run);
+// A rejected collector can have partial exports or pages from an earlier
+// report. Keep its raw evidence and any independently verified collector.
+if (!js || !templates) {
+    const rejected = ['.site', 'index.html', 'summary.json', 'combined', 'badges', 'attribution', 'tests'];
+    if (!js) rejected.push('js', 'js-application', 'js-libraries', 'javascript-summary.json');
+    if (!templates) rejected.push('templates');
+    for (const name of rejected) {
+        attempt('report cleanup', () => fs.rmSync('coverage/' + name, {recursive: true, force: true}));
+    }
+}
+const databaseExists = fs.existsSync('coverage/report.sqlite');
+if ((machine || databaseExists) && (run.incomplete || failures.length)) {
     const {writeDatabase} = require('./report-database.cjs');
     const {templateLimitations} = require('./report-index.cjs');
-    const php = run.incomplete?.php || run.incomplete?.phpCollection ? undefined : attempt('PHP coverage', () => read('php/coverage-summary.json'));
-    if (php || js || templates || fs.existsSync('coverage/report.sqlite')) {
+    const php = phpSourcesValid && !run.incomplete?.php && !run.incomplete?.phpCollection
+        ? attempt('PHP coverage', () => read('php/coverage-summary.json')) : undefined;
+    if (php || js || templates || databaseExists) {
         attempt('coverage database', () => writeDatabase({run, partial: true, generatedAt: new Date().toISOString(), php, js, templates,
             templateLimitations: templates && templateLimitations(templates), measured: process.argv.includes('--measure')}));
     }

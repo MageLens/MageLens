@@ -33,8 +33,14 @@ function recordBrowserValidation(run, reasons) {
 
 function checkSources(run) {
     const {sourceHashes} = require('./prepare.cjs');
-    if (!isDeepStrictEqual(sourceHashes(run.roots), run.sources)) {
-        throw new Error('Original sources changed during instrumentation');
+    const current = sourceHashes(run.roots);
+    if (!isDeepStrictEqual(current, run.sources)) {
+        const error = new Error('Original sources changed during instrumentation');
+        // The private PHP report is still independent of JS and HTML edits.
+        // PHTML, module definitions and unreadable trees cannot use this exception.
+        const files = new Set([...Object.keys(run.sources), ...Object.keys(current)]);
+        error.browserAssetsOnly = [...files].every(file => current[file] === run.sources[file] || /\.(js|html)$/.test(file));
+        throw error;
     }
 }
 
