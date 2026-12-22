@@ -22,6 +22,7 @@ function coverageCollectionFailureSummary(array $files): string
         'Cannot attribute native XML family effect',
         'Layout evidence exceeded 32768 distinct events in one request',
         'Cannot record the XML collection failure',
+        'Unsupported Magento interceptor trait for plugin coverage',
         'Runtime Magento plugin registrations or chains differ from current XML provenance; use --refresh-cache',
         'Cannot bind native Magento plugin lookup to prepared provenance',
         'Cannot attribute native Magento plugin callback entry',

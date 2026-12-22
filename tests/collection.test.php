@@ -58,9 +58,11 @@ check(str_contains($failure, 'Other collector failures: 1'), 'Unknown failures m
 check(!str_contains($failure, 'private-password') && !str_contains($failure, 'customer@example.test') && !str_contains($failure, '/private/shop'), 'Raw collector failures must not leak private data');
 // XML failures that finish() raises are diagnosable in the PHP report's summary of .xml-error records.
 file_put_contents('/coverage/layout.xml-error', 'Layout evidence exceeded 32768 distinct events in one request');
+file_put_contents('/coverage/trait.xml-error', 'Unsupported Magento interceptor trait for plugin coverage');
 file_put_contents('/coverage/family.xml-error', 'Cannot attribute native XML family effect; Configuration changed during collection');
-$failure = coverageCollectionFailureSummary(['/coverage/layout.xml-error', '/coverage/family.xml-error']);
-check(str_contains($failure, '2 failed request records') && str_contains($failure, 'Layout evidence exceeded 32768')
+$failure = coverageCollectionFailureSummary(['/coverage/layout.xml-error', '/coverage/trait.xml-error', '/coverage/family.xml-error']);
+check(str_contains($failure, '3 failed request records') && str_contains($failure, 'Layout evidence exceeded 32768')
+    && str_contains($failure, 'Unsupported Magento interceptor trait for plugin coverage')
     && str_contains($failure, 'Cannot attribute native XML family effect') && !str_contains($failure, 'Other collector failures'),
     'XML collection failures must be diagnosable');
 // A verified restore can clear either gate, never a request's collection error.
