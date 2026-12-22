@@ -66,8 +66,7 @@ function coverageReportRecords(array &$run, ?string $storage): array
     $records = $errors ? [] : coverageRecords($directory, $storage);
     if (!$records) {
         $failure = 'Missing or failed PHP collection. ' . coverageCollectionFailureSummary($errors);
-        recordCoverageValidation($run, 'phpCollection', $failure);
-        throw new RuntimeException("$failure. Inspect coverage/raw/php and PHP-FPM logs.");
+        coverageValidation($run, 'phpCollection', "$failure. Inspect coverage/raw/php and PHP-FPM logs.");
     }
     return $records;
 }

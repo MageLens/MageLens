@@ -104,10 +104,8 @@ function attempt(report) {
     catch (error) { failures.push(error); }
 }
 
-if (run.incomplete) {
-    checkSources(run);
-    attempt(() => checkBrowserRuntime(run));
-}
+if (run.incomplete) checkSources(run);
+attempt(() => checkBrowserRuntime(run));
 const runtimeValid = failures.length === 0;
 const js = runtimeValid ? attempt(reportJavascript) : undefined;
 const templates = runtimeValid ? attempt(reportTemplates) : undefined;

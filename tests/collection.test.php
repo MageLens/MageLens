@@ -78,19 +78,23 @@ $descriptor = json_decode(file_get_contents('/coverage/run.json'), true);
 check($descriptor === ['id' => $run, 'incomplete' => ['xmlCollection' => $reason]]
     && str_contains($reason, 'Configuration changed during collection') && !str_contains($reason, 'private'),
     'Only the sanitized XML collector diagnosis must survive successful revalidation');
-// The PHP exception must not hide an independent XML failure on the same request.
-$descriptor = ['id' => $run];
+// The shell uses exit 65 to run independent browser reports after a known failure.
+file_put_contents('/coverage/run.json', json_encode(['id' => $run]));
 $raw = "/coverage/raw/php/$run";
 mkdir($raw, 0755, true);
 file_put_contents("$raw/request.error", 'Native PCOV export failed: private-password');
 file_put_contents("$raw/request.xml-error", 'Configuration changed during collection: private-token');
-try {
-    coverageReportRecords($descriptor, 'raw');
-    check(false, 'Failed PHP collection must stop the report');
-} catch (RuntimeException $error) {
-    check(str_contains($error->getMessage(), 'Native PCOV export failed') && !str_contains($error->getMessage(), 'private-'),
-        'The PHP exception must contain only the safe collection reason');
-}
+$child = proc_open([PHP_BINARY, '-r', <<<'PHP'
+require $argv[1] . '/collection.php';
+require $argv[1] . '/coverage-validation.php';
+$descriptor = json_decode(file_get_contents('/coverage/run.json'), true);
+coverageReportRecords($descriptor, 'raw');
+PHP, (require __DIR__ . '/project-root.php') . '/docker/php'], [2 => ['pipe', 'w']], $pipes);
+$diagnostic = stream_get_contents($pipes[2]);
+fclose($pipes[2]);
+check(proc_close($child) === 65, 'A PHP collection failure must allow private browser reporting');
+check(str_contains($diagnostic, 'Native PCOV export failed') && str_contains($diagnostic, 'Configuration changed during collection')
+    && !str_contains($diagnostic, 'private-'), 'Both collector diagnostics must contain only safe collection reasons');
 $descriptor = json_decode(file_get_contents('/coverage/run.json'), true);
 check(str_contains($descriptor['incomplete']['phpCollection'], 'Native PCOV export failed')
     && str_contains($descriptor['incomplete']['xmlCollection'], 'Configuration changed during collection')

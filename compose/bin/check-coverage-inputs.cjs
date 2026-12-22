@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {isDeepStrictEqual} = require('node:util');
 const {testOutcome} = require('./badges.cjs');
+const {hasBrowserAttempt} = require('./test-attempts.cjs');
 
 function checkValidation(run) {
     if (!run.incomplete) return;
@@ -29,7 +30,9 @@ function suiteOutcome(run, suite, results, exits) {
     if (!Number.isInteger(exits[suite]) || (exits[suite] !== 0) !== failed || (outcome.status === 'failed') !== failed) {
         throw new Error(`The ${name} suite ended with exit status ${exits[suite]} and run status ${results.status ?? 'none'} but reported ${outcome.failed} failed tests`);
     }
-    if (suite !== 'cli' && outcome.passed + outcome.failed === 0) throw new Error(`No ${name} test was executed`);
+    if (suite !== 'cli' && !outcome.passed && (!failed || !hasBrowserAttempt(run.id, suite))) {
+        throw new Error(`No ${name} test was executed`);
+    }
     return outcome;
 }
 

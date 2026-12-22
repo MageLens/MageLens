@@ -30,6 +30,24 @@ function attemptFile(id) {
     return path.join(directory, `${id}.json`);
 }
 
+function playwrightSnapshot(id) {
+    return `.nyc_output/playwright-${id}.json`;
+}
+
+// Cypress starts its attempt from the browser. Playwright can fail during
+// setup, so require the context's own snapshot, even if it has no JS hits.
+function hasBrowserAttempt(run, runner) {
+    if (!fs.existsSync(directory)) return false;
+    return fs.readdirSync(directory).some(file => {
+        const id = path.basename(file, '.json');
+        if (!isAttemptId(id) || file !== `${id}.json`) return false;
+        const attempt = JSON.parse(fs.readFileSync(attemptFile(id), 'utf8'));
+        return attempt.id === id && attempt.run === run && attempt.runner === runner && attempt.finishedAt &&
+            ['passed', 'failed', 'timedOut', 'interrupted'].includes(attempt.outcome) &&
+            (runner === 'cypress' || fs.existsSync(playwrightSnapshot(id)));
+    });
+}
+
 // `test` is the title path below the spec, so retries of one test share it.
 function startAttempt({id, runner, spec, test, retry = 0, project = null, worker = null}) {
     if (!runners.includes(runner)) throw new Error(`Unknown runner: ${runner}`);
@@ -68,4 +86,4 @@ function recordJavascript({id, counters}) {
     return null;
 }
 
-module.exports = {newAttemptId, isAttemptId, projectPath, startAttempt, finishAttempt, recordJavascript};
+module.exports = {newAttemptId, isAttemptId, projectPath, startAttempt, finishAttempt, recordJavascript, playwrightSnapshot, hasBrowserAttempt};

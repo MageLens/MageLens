@@ -149,7 +149,7 @@ Paths are relative to `src/`. Vendor packages are opt-in; configured Composer th
 
 [examples/hyva.coverage.json](../examples/hyva.coverage.json) provides a configuration for Hyvä CSP 1.5.7, including Alpine CSP and its minified runtime build. Copy it to `coverage.config.json` before installation to opt into those vendor roots. Review the asset paths when changing Hyvä versions; exclusions are configuration choices, not automatic detection. Legacy non-CSP Hyvä is unsupported; see the [installation and migration guidance](../README.md#quick-start).
 
-Files that are never loaded retain zero-hit counters from instrumentation. The report checks that the baseline matches the prepared run and all its counters are zero. Only browser execution can satisfy `requiredExecuted`. If the browser fails to start or no tests execute, JavaScript coverage is unavailable.
+Files that are never loaded retain zero-hit counters from instrumentation. Before reporting, MageLens checks that the instrumented files and baseline match the prepared run and that all baseline counters are zero. Only browser execution can satisfy `requiredExecuted`. If every test fails, MageLens checks for a browser attempt from this run. A browser startup failure leaves JavaScript coverage unavailable even when the runner counts it as a failed test.
 
 ## HTML template coverage
 
@@ -390,7 +390,7 @@ A metric is the pair of `source_type` and `metric`: PHP `lines` and XML `lines` 
 
 Check `manifest.status` before interpreting a zero. With `collected`, eligible units without hits are uncovered. With `not_collected`, there are no records. With `inventory_only`, the units remain in `records` and none appear in `uncovered_records`.
 
-If configuration validation or browser reporting fails, the private database keeps each verified PHP, JavaScript and template report independently. For example, an invalid template record leaves PHP and JavaScript results available. Unavailable collectors are marked `not_collected`.
+If PHP collection, configuration validation or browser reporting fails, the private database keeps each verified PHP, JavaScript and template report independently. For example, an invalid template record leaves PHP and JavaScript results available. Unavailable collectors are marked `not_collected`.
 
 **SQLite schema version 2** counts only measured units in all three totals views. Inventory-only rows have `total = 0`, `covered = 0` and `percent IS NULL`. The module view also counts zero measured files. Use `total > 0` when ranking coverage or looking for files with zero hits. For version 1 databases, filter by `manifest.status = 'collected'` before using totals or missed units.
 
@@ -411,7 +411,7 @@ The [coverage-database skill](../.agents/skills/coverage-database/SKILL.md) give
 
 | Table | Contents |
 | --- | --- |
-| `measurement_stages` | One row per stage in the order it started. `run` spans the whole run up to the generated reports and the cleanup that follows, without publication, and fails when the run fails, also in steps outside the other stages. Then `preparation`, `warm-up`, `browser-suite`, `cli-suite`, `php-report`, `xml-check`, `browser-report`, `xml-report`, `attribution-report`, `finalize`. `duration_ms` comes from a monotonic clock, `started_at` is wall time for reading only. `outcome` is `passed`, `failed`, `interrupted`, or `running` while the stage runs. A stage still running when the run fails or is interrupted ends before the cleanup, which counts only in `run`. Only stages that start have a row. A failed deployment or XML check can still be followed by the independent browser report. |
+| `measurement_stages` | One row per stage in the order it started. `run` spans the whole run up to the generated reports and the cleanup that follows, without publication, and fails when the run fails, also in steps outside the other stages. Then `preparation`, `warm-up`, `browser-suite`, `cli-suite`, `php-report`, `xml-check`, `browser-report`, `xml-report`, `attribution-report`, `finalize`. `duration_ms` comes from a monotonic clock, `started_at` is wall time for reading only. `outcome` is `passed`, `failed`, `interrupted`, or `running` while the stage runs. A stage still running when the run fails or is interrupted ends before the cleanup, which counts only in `run`. Only stages that start have a row. The browser report can still run after PHP collection fails or a deployment or XML check fails. |
 | `measurement_environment` | `name`/`value` pairs: `commit`, `platform`, `theme`, `runner`, `php-records` (`raw` or `compressed`), the architecture, CPUs and memory the runner container sees (`container-architecture`, `container-cpus`, `container-memory-bytes`) and the version pins of `dependencies.yaml`. |
 | `measurement_sizes` | Bytes of `coverage/raw` (`raw-collection`) and of `coverage/` before web publication (`coverage`), excluding transient SQLite files. |
 
