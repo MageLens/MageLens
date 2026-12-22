@@ -34,18 +34,27 @@ function playwrightSnapshot(id) {
     return `.nyc_output/playwright-${id}.json`;
 }
 
-// Cypress starts its attempt from the browser. Playwright can fail during
-// setup, so require the context's own snapshot, even if it has no JS hits.
-function hasBrowserAttempt(run, runner) {
-    if (!fs.existsSync(directory)) return false;
-    return fs.readdirSync(directory).some(file => {
+// Runtime skips can leave context teardown records even though the runner
+// excludes those tests from the result. Attribution must use the same rule.
+function skippedBrowserAttempt(attempt) {
+    return attempt.runner !== 'cli' && ['skipped', 'pending'].includes(attempt.outcome);
+}
+
+// Cypress starts its attempt in the browser. For Playwright the context writes
+// a snapshot even when no scoped script ran. Only read this run's snapshots.
+function browserEvidence(run, runner) {
+    const attempts = new Set(), skipped = new Set(), snapshots = [];
+    for (const file of fs.existsSync(directory) ? fs.readdirSync(directory) : []) {
         const id = path.basename(file, '.json');
-        if (!isAttemptId(id) || file !== `${id}.json`) return false;
+        if (!isAttemptId(id) || file !== `${id}.json`) continue;
         const attempt = JSON.parse(fs.readFileSync(attemptFile(id), 'utf8'));
-        return attempt.id === id && attempt.run === run && attempt.runner === runner && attempt.finishedAt &&
-            ['passed', 'failed', 'timedOut', 'interrupted'].includes(attempt.outcome) &&
-            (runner === 'cypress' || fs.existsSync(playwrightSnapshot(id)));
-    });
+        if (attempt.id !== id || attempt.run !== run || attempt.runner !== runner || !attempt.finishedAt) continue;
+        if (skippedBrowserAttempt(attempt)) skipped.add(id);
+        if (!['passed', 'failed', 'timedOut', 'interrupted'].includes(attempt.outcome)) continue;
+        attempts.add(id);
+        if (runner === 'playwright' && fs.existsSync(playwrightSnapshot(id))) snapshots.push(playwrightSnapshot(id));
+    }
+    return {attempts, skipped, snapshots};
 }
 
 // `test` is the title path below the spec, so retries of one test share it.
@@ -86,4 +95,5 @@ function recordJavascript({id, counters}) {
     return null;
 }
 
-module.exports = {newAttemptId, isAttemptId, projectPath, startAttempt, finishAttempt, recordJavascript, playwrightSnapshot, hasBrowserAttempt};
+module.exports = {newAttemptId, isAttemptId, projectPath, startAttempt, finishAttempt, recordJavascript,
+    playwrightSnapshot, skippedBrowserAttempt, browserEvidence};

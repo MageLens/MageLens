@@ -184,7 +184,7 @@ For shards running `./bin/run-coverage`, stage each private `coverage/run.json` 
 node bin/check-coverage-inputs.cjs coverage-input/coverage-raw-guest coverage-input/coverage-raw-catalog
 ```
 
-The check reports each shard's configuration failure before looking for missing reports. It rejects missing or repeated runs, mismatched report IDs and differences in source inventories or PHP deployment identities. Stop the merge on failure and retain each shard's records for diagnosis. Your CI wrapper still checks the commit, workflow attempt, suite results and raw records. Keep [different configuration phases](coverage.md#tests-that-change-configuration) separate.
+The check reports each shard's recorded configuration, collection or browser reporting failures before looking for missing reports. It rejects missing or repeated runs, mismatched report IDs and differences in source inventories or PHP deployment identities. Stop the merge on failure and retain each shard's records for diagnosis. Your CI wrapper still checks the commit, workflow attempt, suite results and raw records. Keep [different configuration phases](coverage.md#tests-that-change-configuration) separate.
 
 ## Merge execution records before calculating percentages
 

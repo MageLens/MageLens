@@ -195,7 +195,9 @@ function mergeInto(target, source, runId) {
             EXCEPT SELECT type, name, sql FROM main.sqlite_schema LIMIT 1`).get();
         if (missingSchema || !database.prepare("SELECT 1 FROM main.manifest WHERE collector = 'measurements' AND run_id = ? AND schema_version = ?")
             .get(runId, schemaVersion)) return false;
-        // A writer that lost its input marks the collectors not_collected; the coverage rows replace them.
+        // Rechecking a run replaces its earlier coverage, including collectors
+        // that are no longer verified. Keep live measurements in this transaction.
+        for (const table of coverageTables.slice(1).reverse()) database.exec(`DELETE FROM main.${table}`);
         for (const table of coverageTables) database.exec(`INSERT ${table === 'manifest' ? 'OR REPLACE ' : ''}INTO main.${table} SELECT * FROM coverage.${table}`);
         for (const table of coverageTables.filter(table => table !== 'manifest')) {
             const [stored, built] = ['main', 'coverage'].map(schema => database.prepare(`SELECT COUNT(*) AS rows FROM ${schema}.${table}`).get().rows);

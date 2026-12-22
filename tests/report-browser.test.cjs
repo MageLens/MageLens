@@ -17,7 +17,7 @@ const {prepare} = require(projectFile('bin/prepare.cjs'));
 const {suiteOutcome} = require(projectFile('bin/check-coverage-inputs.cjs'));
 const {createMeasurer} = require(projectFile('bin/measure.cjs'));
 const {writeAttribution} = require(projectFile('bin/report-attribution.cjs'));
-const {newAttemptId, startAttempt, finishAttempt} = require(projectFile('bin/test-attempts.cjs'));
+const {newAttemptId, startAttempt, finishAttempt, playwrightSnapshot} = require(projectFile('bin/test-attempts.cjs'));
 const projectRoot = projectFile();
 
 function fixture(t) {
@@ -46,6 +46,12 @@ function coverage(file) {
 }
 
 function browserResults(run, overrides = {}, status = 0) {
+    if (overrides.totalPassed !== 0 && !status) {
+        const id = newAttemptId();
+        startAttempt({id, runner: run.runner, spec: 'shop.js', test: ['opens the cart']});
+        finishAttempt({id, outcome: 'passed'});
+        if (run.runner === 'playwright') fs.writeFileSync(playwrightSnapshot(id), '{}');
+    }
     fs.writeFileSync('coverage/suite-status.json', JSON.stringify({run: run.id, [run.runner]: status, cli: 0}));
     fs.writeFileSync(`coverage/${run.runner}-results.json`, JSON.stringify({run: run.id, totalTests: 1,
         totalPassed: 1, totalFailed: 0, totalPending: 0, totalSkipped: 0, ...overrides}));
@@ -209,25 +215,29 @@ test('only the prepared, zero-hit JavaScript baseline can contribute to a report
     assert.equal(JSON.parse(fs.readFileSync('coverage/javascript-summary.json')).groups.all.statements.covered, 1);
 });
 
-test('Playwright reports a failed test when Chrome cannot launch, without collecting JavaScript', t => {
+for (const declaration of ['test', 'test.fail']) test(`Playwright ${declaration} cannot collect JavaScript when Chrome fails to launch`, t => {
     const {base, write} = fixture(t);
     const run = {...JSON.parse(fs.readFileSync('coverage/run.json')), runner: 'playwright', incomplete: {xml: 'Configuration drift'}};
     write('coverage/run.json', JSON.stringify(run));
     phpReport(run, base, write);
     write('launch.spec.js', `
         const {test} = require(${JSON.stringify(projectFile('playwright/support.cjs'))});
-        test('opens the storefront', async ({page}) => { require('node:fs').writeFileSync('executed', 'yes'); });
+        ${declaration}('opens the storefront', async ({page}) => { require('node:fs').writeFileSync('executed', 'yes'); });
     `);
     write('playwright.config.cjs', 'module.exports = ' + JSON.stringify({
-        testMatch: '**/launch.spec.js', workers: 1, reporter: [['list'], [projectFile('playwright/reporter.cjs')]],
+        testMatch: '**/launch.spec.js', workers: 1,
+        reporter: [['json', {outputFile: 'launch.json'}], [projectFile('playwright/reporter.cjs')]],
         use: {channel: 'chrome', baseURL: 'https://magelens.test', launchOptions: {executablePath: path.resolve('missing-chrome')}}
     }));
     const launch = spawnSync(process.execPath, [projectFile('bin/run-playwright.cjs')], {encoding: 'utf8', timeout: 30000});
-    assert.equal(launch.status, 1, launch.stderr);
-    assert.match(launch.stdout + launch.stderr, /executable doesn't exist.*missing-chrome/i);
+    const expectedFailure = declaration === 'test.fail';
+    assert.equal(launch.status, expectedFailure ? 0 : 1, launch.stderr);
+    const actual = JSON.parse(fs.readFileSync('launch.json')).suites[0].specs[0].tests[0].results[0];
+    assert.match(actual.error.message, /executable doesn't exist.*missing-chrome/i);
     assert.equal(fs.existsSync('executed'), false);
     const results = JSON.parse(fs.readFileSync('coverage/playwright-results.json'));
-    assert.equal(results.totalFailed, 1);
+    assert.equal(results.totalFailed, expectedFailure ? 0 : 1);
+    assert.equal(results.totalPassed, expectedFailure ? 1 : 0);
     assert.equal(results.browser, null);
     write('coverage/suite-status.json', JSON.stringify({run: run.id, playwright: launch.status, cli: 0}));
     const report = spawnSync(process.execPath, [projectFile('bin/report-browser.cjs'), '--include-machine-report'], {encoding: 'utf8'});
@@ -267,6 +277,9 @@ for (const runner of ['cypress', 'playwright']) {
         const id = attempt(runner, 'failed');
         if (runner === 'playwright') {
             assert.throws(outcome, /No Playwright test was executed/);
+            const previous = {window: {}};
+            vm.runInNewContext(fs.readFileSync(`.runtime/${base}/view/frontend/web/js/loaded.js`, 'utf8'), previous);
+            write(playwrightSnapshot(stale), JSON.stringify(previous.window.__coverage__));
             write(`.nyc_output/playwright-${id}.json`, '{}');
         }
         execFileSync(process.execPath, [projectFile('bin/report-browser.cjs'), '--include-machine-report']);
@@ -299,6 +312,153 @@ for (const runner of ['cypress', 'playwright']) {
                 assert.equal(db.prepare("SELECT status FROM manifest WHERE collector = 'template'").get().status, 'inventory_only');
             } finally { db.close(); }
         }
+    });
+}
+
+test('reused instrumentation preserves required JavaScript and the full template inventory', t => {
+    const {base, write} = fixture(t);
+    const asset = base + '/view/frontend/web/js/loaded.js';
+    write('coverage.config.json', JSON.stringify({javascript: {requiredExecuted: [asset]}}));
+    prepare({themeRoots: []});
+    const manifest = JSON.parse(fs.readFileSync('coverage/template-manifest.json'));
+    assert.equal(manifest.templates.length, 1);
+    write('.runtime/javascript-scope.json', JSON.stringify({requiredExecuted: []}));
+    prepare({themeRoots: []});
+    assert.deepEqual(JSON.parse(fs.readFileSync('coverage/javascript-scope.json')).requiredExecuted, [asset]);
+    write('.runtime/template-manifest.json', JSON.stringify({...manifest, templates: []}));
+    prepare({themeRoots: []});
+    assert.deepEqual(JSON.parse(fs.readFileSync('coverage/template-manifest.json')), manifest);
+    const run = JSON.parse(fs.readFileSync('coverage/run.json'));
+    browserResults(run);
+    const result = spawnSync(process.execPath, [projectFile('bin/report-browser.cjs')], {encoding: 'utf8'});
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Required JavaScript asset did not execute/);
+});
+
+test('shard checks identify browser collection failures without copying private record contents', t => {
+    const {write} = fixture(t);
+    const run = JSON.parse(fs.readFileSync('coverage/run.json'));
+    browserResults(run);
+    write('coverage/raw/templates/invalid.mtc', 'private-store-value');
+    const result = spawnSync(process.execPath, [projectFile('bin/report-browser.cjs')], {encoding: 'utf8'});
+    assert.notEqual(result.status, 0);
+    const check = spawnSync(process.execPath, [projectFile('bin/check-coverage-inputs.cjs'), 'coverage'], {encoding: 'utf8'});
+    assert.equal(check.status, 1);
+    assert.match(check.stderr, /Failed to verify template coverage/);
+    assert.doesNotMatch(check.stderr + fs.readFileSync('coverage/run.json'), /private-store-value|summary\.json/);
+});
+
+for (const file of ['template-manifest', 'javascript-scope']) {
+    test(`a changed ${file} invalidates only its collector`, t => {
+        const {base, write} = fixture(t);
+        const run = JSON.parse(fs.readFileSync('coverage/run.json'));
+        browserResults(run);
+        phpReport(run, base, write);
+        const target = 'coverage/' + file + '.json';
+        write(target, JSON.stringify({...JSON.parse(fs.readFileSync(target)), templates: [], requiredExecuted: []}));
+        const result = spawnSync(process.execPath, [projectFile('bin/report-browser.cjs'), '--include-machine-report'], {encoding: 'utf8'});
+        assert.notEqual(result.status, 0);
+        assert.match(result.stderr, /Template manifest changed|JavaScript scope changed/);
+        const db = new DatabaseSync('coverage/report.sqlite', {readOnly: true});
+        t.after(() => db.close());
+        const status = name => db.prepare('SELECT status FROM manifest WHERE collector = ?').get(name).status;
+        assert.equal(status('js'), file === 'javascript-scope' ? 'not_collected' : 'collected');
+        assert.equal(status('template'), file === 'template-manifest' ? 'not_collected' : 'inventory_only');
+        assert.equal(status('php'), 'collected');
+    });
+}
+
+test('a runtime skip cannot block a completed Playwright test or add browser hits', t => {
+    const {base, write} = fixture(t);
+    const run = {...JSON.parse(fs.readFileSync('coverage/run.json')), runner: 'playwright'};
+    write('coverage/run.json', JSON.stringify(run));
+    browserResults(run, {totalTests: 2, totalSkipped: 1});
+    const id = newAttemptId();
+    const identity = {runner: 'playwright', spec: 'shop.js', test: ['skipped'], retry: 0};
+    startAttempt({id, ...identity});
+    finishAttempt({id, outcome: 'skipped'});
+    const context = {window: {}};
+    vm.runInNewContext(fs.readFileSync(`.runtime/${base}/view/frontend/web/js/loaded.js`, 'utf8'), context);
+    write(playwrightSnapshot(id), JSON.stringify(context.window.__coverage__));
+    const [file] = Object.keys(context.window.__coverage__);
+    write(`coverage/raw/javascript-attempts/${id}.json`, JSON.stringify({[file]: {s: {0: 1}}}));
+    const [entry] = JSON.parse(fs.readFileSync('coverage/template-manifest.json')).templates;
+    write('coverage/raw/templates/skipped.mtc', JSON.stringify({...identity, schemaVersion: 2, recordId: 'skipped',
+        attempt: id, ids: [entry.id], hits: {[entry.id]: {[entry.statements[0].id]: 1}}}));
+    write('coverage/php/line-coverage.json', '{}');
+    write('coverage/php/attribution.json', JSON.stringify({tests: {}, lines: {}}));
+    write('coverage/php/coverage-summary.json', JSON.stringify({requests: [], commands: []}));
+    write('coverage/xml/coverage.json', JSON.stringify({files: [], requests: []}));
+    execFileSync(process.execPath, [projectFile('bin/report-browser.cjs')], {stdio: 'pipe'});
+    assert.equal(JSON.parse(fs.readFileSync('coverage/javascript-summary.json')).groups.all.statements.covered, 0);
+    assert.equal(JSON.parse(fs.readFileSync('coverage/templates/coverage-summary.json')).status, 'inventory_only');
+    assert.equal(writeAttribution().collectors.templates.records, 0);
+});
+
+test('a template observation from an earlier run cannot supply execution hits', t => {
+    const {base, write} = fixture(t);
+    const previous = newAttemptId();
+    startAttempt({id: previous, runner: 'playwright', spec: 'shop.js', test: ['opens the cart']});
+    finishAttempt({id: previous, outcome: 'passed'});
+    prepare({themeRoots: []});
+    const run = {...JSON.parse(fs.readFileSync('coverage/run.json')), runner: 'playwright', incomplete: {xml: 'Configuration drift'}};
+    write('coverage/run.json', JSON.stringify(run));
+    phpReport(run, base, write);
+    const [template] = JSON.parse(fs.readFileSync('coverage/template-manifest.json')).templates;
+    write('coverage/raw/templates/stale.mtc', JSON.stringify({schemaVersion: 2, recordId: 'stale', attempt: previous,
+        ids: [template.id], hits: {[template.id]: {[template.statements[0].id]: 1}}}));
+    for (const startup of [true, false]) {
+        browserResults(run, startup ? {totalPassed: 0, totalFailed: 1} : {}, Number(startup));
+        const result = spawnSync(process.execPath, [projectFile('bin/report-browser.cjs'), '--include-machine-report'], {encoding: 'utf8'});
+        assert.notEqual(result.status, 0);
+        assert.match(result.stderr, /Template record.*current browser attempt/);
+        const db = new DatabaseSync('coverage/report.sqlite', {readOnly: true});
+        try {
+            const status = name => db.prepare('SELECT status FROM manifest WHERE collector = ?').get(name).status;
+            assert.equal(status('js'), startup ? 'not_collected' : 'collected');
+            assert.equal(status('template'), 'not_collected');
+            assert.equal(db.prepare("SELECT 1 FROM records WHERE source_type = 'template'").get(), undefined);
+        } finally { db.close(); }
+    }
+});
+
+for (const measured of [false, true]) {
+    test(`rechecking changed instrumentation invalidates previous SQLite results (measured: ${measured})`, t => {
+        const {base, write} = fixture(t);
+        const run = {...JSON.parse(fs.readFileSync('coverage/run.json')), incomplete: {php: 'Deployment changed'}};
+        write('coverage/run.json', JSON.stringify(run));
+        browserResults(run);
+        const writer = measured && createMeasurer();
+        if (writer) writer.handle('prepared');
+        const report = () => spawnSync(process.execPath, [projectFile('bin/report-browser.cjs'), '--include-machine-report',
+            ...(measured ? ['--measure'] : [])], {encoding: 'utf8'});
+        const script = `.runtime/${base}/view/frontend/web/js/loaded.js`;
+        const original = fs.readFileSync(script, 'utf8');
+        const context = {window: {}};
+        vm.runInNewContext(original, context);
+        write('.nyc_output/out.json', JSON.stringify(context.window.__coverage__));
+        const inspect = valid => {
+            const result = report();
+            assert.equal(result.status, valid ? 0 : 1, result.stderr);
+            if (!valid) assert.match(result.stderr, /Browser instrumentation changed/);
+            const db = new DatabaseSync('coverage/report.sqlite', {readOnly: true});
+            try {
+                const status = name => db.prepare('SELECT status FROM manifest WHERE collector = ?').get(name).status;
+                assert.equal(status('js'), valid ? 'collected' : 'not_collected');
+                assert.equal(status('template'), valid ? 'inventory_only' : 'not_collected');
+                assert.equal(db.prepare('SELECT COUNT(*) AS hits FROM hits').get().hits, valid ? 1 : 0);
+                if (!valid) assert.equal(db.prepare('SELECT 1 FROM records').get(), undefined);
+                if (measured) assert.equal(status('measurements'), 'in_progress');
+            } finally { db.close(); }
+        };
+        try {
+            inspect(true);
+            fs.appendFileSync(script, 'window.extra = true;');
+            inspect(false);
+            write(script, original);
+            inspect(true);
+            assert.deepEqual(JSON.parse(fs.readFileSync('coverage/run.json')).incomplete, run.incomplete);
+        } finally { if (writer) writer.handle('finish 65'); }
     });
 }
 
@@ -345,6 +505,11 @@ for (const failure of ['template', 'js']) {
             if (writer) writer.handle('finish 1');
             assert.notEqual(result.status, 0);
             assert.match(result.stderr, failure === 'template' ? /Invalid template hit record/ : /JavaScript baseline changed/);
+            const check = spawnSync(process.execPath, [projectFile('bin/check-coverage-inputs.cjs'), 'coverage'], {encoding: 'utf8'});
+            assert.equal(check.status, 1);
+            assert.match(check.stderr, failure === 'template' ? /Invalid template hit record/ : /JavaScript baseline changed/);
+            if (drift) assert.match(check.stderr, /Configuration drift/);
+            assert.doesNotMatch(check.stderr, /summary\.json/);
             const db = new DatabaseSync('coverage/report.sqlite', {readOnly: true});
             try {
                 const status = name => db.prepare('SELECT status FROM manifest WHERE collector = ? AND run_id = ?').get(name, run.id).status;

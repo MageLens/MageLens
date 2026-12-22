@@ -53,6 +53,13 @@ function reports(t, covered, runner = 'cypress') {
         return [source, createHash('sha256').update(content).digest('hex')];
     }));
     json('coverage/run.json', {id: 'fixture', runner, roots: ['app/code'], sources});
+    const id = 'a'.repeat(32);
+    fs.mkdirSync(path.join(root, 'coverage/raw/attempts'), {recursive: true});
+    json(`coverage/raw/attempts/${id}.json`, {run: 'fixture', id, runner, finishedAt: new Date().toISOString(), outcome: 'passed'});
+    if (runner === 'playwright') {
+        fs.mkdirSync(path.join(root, '.nyc_output'));
+        json(`.nyc_output/playwright-${id}.json`, {});
+    }
     json('coverage/php/coverage-summary.json', {run: 'fixture', covered, total: 1, percent, requests: [{uri: '/customer/', method: 'GET'}], commands: []});
     json('coverage/js/coverage-summary.json', {total: Object.fromEntries(['statements', 'functions', 'branches', 'lines'].map(name => [name, {covered, total: 1, pct: percent}]))});
     json('coverage/templates/coverage-summary.json', {schemaVersion: 2, records: 1, lines: {covered, total: 1, percent}, summary: {covered, eligible: 1, percent},
@@ -327,6 +334,16 @@ for (const runner of ['cypress', 'playwright']) {
         assert.match(result.stderr, new RegExp(`No ${label} test was executed`));
         assert.ok(!fs.existsSync(`${fixture.root}/coverage/summary.json`));
         assert.ok(!fs.existsSync(`${fixture.root}/coverage/index.html`));
+    });
+    test(`${runner}: a passing count alone cannot publish coverage`, t => {
+        const fixture = reports(t, 1, runner);
+        fs.rmSync(path.join(fixture.root, 'coverage/raw/attempts'), {recursive: true});
+        const result = fixture.run(['--include-machine-report']);
+        assert.notEqual(result.status, 0);
+        assert.match(result.stderr, new RegExp(`No ${label} test was executed`));
+        for (const file of ['summary.json', 'index.html', 'report.sqlite', 'badges']) {
+            assert.equal(fs.existsSync(path.join(fixture.root, 'coverage', file)), false);
+        }
     });
     // A suite status that disagrees with its failed tests is a runner error, not a test failure.
     const counts = {run: 'fixture', totalTests: 2, totalPassed: 2, totalFailed: 0, totalPending: 0, totalSkipped: 0};

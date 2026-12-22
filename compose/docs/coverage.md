@@ -149,7 +149,9 @@ Paths are relative to `src/`. Vendor packages are opt-in; configured Composer th
 
 [examples/hyva.coverage.json](../examples/hyva.coverage.json) provides a configuration for Hyvä CSP 1.5.7, including Alpine CSP and its minified runtime build. Copy it to `coverage.config.json` before installation to opt into those vendor roots. Review the asset paths when changing Hyvä versions; exclusions are configuration choices, not automatic detection. Legacy non-CSP Hyvä is unsupported; see the [installation and migration guidance](../README.md#quick-start).
 
-Files that are never loaded retain zero-hit counters from instrumentation. Before reporting, MageLens checks that the instrumented files and baseline match the prepared run and that all baseline counters are zero. Only browser execution can satisfy `requiredExecuted`. If every test fails, MageLens checks for a browser attempt from this run. A browser startup failure leaves JavaScript coverage unavailable even when the runner counts it as a failed test.
+Files that are never loaded retain zero-hit counters from instrumentation. Before reporting, MageLens checks the instrumented files, JavaScript scope, template manifest and zero-hit baseline against the prepared run. Only browser execution can satisfy `requiredExecuted`.
+
+JavaScript coverage requires a browser attempt from the current run. Playwright also needs a coverage snapshot from that attempt, which can have zero hits. A browser startup failure leaves JavaScript coverage unavailable even if Playwright counts an expected failure as a pass. Tests that run and fail still contribute coverage.
 
 ## HTML template coverage
 

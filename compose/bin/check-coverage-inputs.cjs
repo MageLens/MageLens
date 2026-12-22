@@ -4,14 +4,31 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const {randomUUID} = require('node:crypto');
 const {isDeepStrictEqual} = require('node:util');
 const {testOutcome} = require('./badges.cjs');
-const {hasBrowserAttempt} = require('./test-attempts.cjs');
+const {browserEvidence} = require('./test-attempts.cjs');
 
 function checkValidation(run) {
     if (!run.incomplete) return;
-    const reasons = ['php', 'xml', 'phpCollection', 'xmlCollection'].map(gate => run.incomplete[gate]).filter(Boolean);
+    const reasons = ['php', 'xml', 'phpCollection', 'xmlCollection', 'browser'].map(gate => run.incomplete[gate]).filter(Boolean);
     throw new Error('Incomplete coverage: ' + reasons.join(' '));
+}
+
+// Only a successful browser recheck can clear its own failure. Preserve PHP
+// and XML diagnostics when updating the private descriptor for the shard.
+function recordBrowserValidation(run, reasons) {
+    if (reasons.length) {
+        run.incomplete ??= {};
+        run.incomplete.browser = reasons.join(' ');
+    } else {
+        if (!run.incomplete?.browser) return;
+        delete run.incomplete.browser;
+        if (!Object.keys(run.incomplete).length) delete run.incomplete;
+    }
+    const temporary = `coverage/run-${randomUUID()}.tmp`;
+    fs.writeFileSync(temporary, JSON.stringify(run, null, 2), {flag: 'wx'});
+    fs.renameSync(temporary, 'coverage/run.json');
 }
 
 function checkSources(run) {
@@ -22,7 +39,7 @@ function checkSources(run) {
 }
 
 // A failed test provides coverage. A failed runner without an executed test cannot.
-function suiteOutcome(run, suite, results, exits) {
+function suiteOutcome(run, suite, results, exits, evidence) {
     const name = {cypress: 'Cypress', playwright: 'Playwright', cli: 'CLI'}[suite];
     if (!name || results.run !== run.id || exits.run !== run.id) throw new Error('Suite results belong to another run');
     const outcome = testOutcome(results);
@@ -30,8 +47,11 @@ function suiteOutcome(run, suite, results, exits) {
     if (!Number.isInteger(exits[suite]) || (exits[suite] !== 0) !== failed || (outcome.status === 'failed') !== failed) {
         throw new Error(`The ${name} suite ended with exit status ${exits[suite]} and run status ${results.status ?? 'none'} but reported ${outcome.failed} failed tests`);
     }
-    if (suite !== 'cli' && !outcome.passed && (!failed || !hasBrowserAttempt(run.id, suite))) {
-        throw new Error(`No ${name} test was executed`);
+    if (suite !== 'cli') {
+        // An expected Playwright failure can count a launch error as a pass.
+        evidence ??= browserEvidence(run.id, suite);
+        const executed = suite === 'playwright' ? evidence.snapshots.length : evidence.attempts.size;
+        if (!executed || !(outcome.passed + outcome.failed)) throw new Error(`No ${name} test was executed`);
     }
     return outcome;
 }
@@ -80,4 +100,4 @@ if (require.main === module) {
     }
 }
 
-module.exports = {checkValidation, checkSources, suiteOutcome};
+module.exports = {checkValidation, recordBrowserValidation, checkSources, suiteOutcome};

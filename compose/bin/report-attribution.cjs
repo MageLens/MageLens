@@ -13,7 +13,7 @@ const assert = require('node:assert/strict');
 const {readRecords} = require('@magelens/magento-template-coverage');
 const {isCoverageExcluded} = require('./project.cjs');
 const {mergeCounters} = require('./javascript-attempts.cjs');
-const {projectPath} = require('./test-attempts.cjs');
+const {projectPath, skippedBrowserAttempt} = require('./test-attempts.cjs');
 const {templateStatus} = require('./template-report.cjs');
 const {countsAsFamilyCoverage} = require('./xml-family-report.cjs');
 const {countsAsLayoutCoverage} = require('./xml-report/layout/index.cjs');
@@ -74,13 +74,15 @@ function php(index, attempts) {
         lateRecords: late}};
 }
 
-function javascript(index) {
+function javascript(index, skipped) {
     const source = path.resolve('src');
     const aggregate = read('.nyc_output/out.json');
     const attributed = {};
     const result = units();
     for (const file of files('coverage/raw/javascript-attempts', '.json')) {
-        const owner = index.get(path.basename(file, '.json'));
+        const id = path.basename(file, '.json');
+        if (skipped.has(id)) continue;
+        const owner = index.get(id);
         assert.notEqual(owner, undefined, `JavaScript counters of an unknown attempt: ${file}`);
         for (const [script, hit] of Object.entries(read(`coverage/raw/javascript-attempts/${file}`))) {
             if (isCoverageExcluded(script)) continue;
@@ -106,9 +108,10 @@ function javascript(index) {
 }
 
 // Use the browser report's recursive reader and count each record ID once, as merge() does.
-function templateRecords() {
+function templateRecords(skipped) {
     const records = new Map();
     for (const record of readRecords('coverage/raw/templates')) {
+        if (skipped.has(record.attempt)) continue;
         const {recordId} = record;
         assert.equal(typeof recordId, 'string', 'Invalid template record ID');
         if (records.has(recordId) && JSON.stringify(records.get(recordId)) !== JSON.stringify(record)) {
@@ -119,7 +122,7 @@ function templateRecords() {
     return records;
 }
 
-function templates(attempts, index) {
+function templates(attempts, index, skipped) {
     const summary = read('coverage/templates/coverage-summary.json');
     const entries = new Map(summary.templates.map(entry => [entry.id, entry]));
     // Template records identify their test, not the attempt; retries and projects tell attempts apart.
@@ -127,7 +130,7 @@ function templates(attempts, index) {
     const owners = new Map();
     attempts.forEach((attempt, index) => owners.set(key(attempt), [...owners.get(key(attempt)) || [], index]));
     const result = units();
-    const records = templateRecords();
+    const records = templateRecords(skipped);
     const stats = {unit: 'template statement, function and branch counters', records: records.size, unattributedRecords: 0, ambiguousRecords: 0};
     for (const [recordId, record] of records) {
         // Playwright stores the absolute spec and starts the title path with the file relative to testDir.
@@ -218,7 +221,9 @@ function writeAttribution() {
     if (!attempts.length) return null;
     for (const attempt of attempts) assert.equal(attempt.run, run, 'Test attempt from another run');
     const index = new Map(attempts.map((attempt, position) => [attempt.id, position]));
-    const collectors = {php: php(index, attempts), javascript: javascript(index), templates: templates(attempts, index), xml: xml(index, run)};
+    const skipped = new Set(attempts.filter(skippedBrowserAttempt).map(attempt => attempt.id));
+    const collectors = {php: php(index, attempts), javascript: javascript(index, skipped),
+        templates: templates(attempts, index, skipped), xml: xml(index, run)};
     fs.rmSync('coverage/attribution', {recursive: true, force: true});
     fs.mkdirSync('coverage/attribution');
     const summary = {schemaVersion: 1, run, attempts, collectors: {}};

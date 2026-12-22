@@ -11,6 +11,8 @@ const {createJavascriptScope} = require('./javascript-scope.cjs');
 const digest = value => createHash('sha256').update(value).digest('hex');
 const browserFile = file => /\.(js|html|phtml)$/.test(file) && !isCoverageExcluded(file);
 const baselineFile = '.runtime/js-baseline.json';
+const templateFile = '.runtime/template-manifest.json';
+const scopeFile = '.runtime/javascript-scope.json';
 
 function applicationFiles(roots = discover().roots) {
     return roots.flatMap(root => files(`src/${root}`));
@@ -41,11 +43,21 @@ function checkBrowserRuntime(run) {
     }
 }
 
+function artifactBytes(file, label) {
+    const stat = fs.lstatSync(file, {throwIfNoEntry: false});
+    if (!stat) return;
+    if (!stat.isFile()) throw new Error(`Expected a regular ${label} file`);
+    return fs.readFileSync(file);
+}
+
+function preparedJson(file, expected, label) {
+    const bytes = artifactBytes(file, label);
+    if (!bytes || digest(bytes) !== expected) throw new Error(`${label} changed during collection`);
+    return JSON.parse(bytes);
+}
+
 function javascriptBaseline(run) {
-    if (!fs.lstatSync(baselineFile).isFile()) throw new Error('Expected a regular JavaScript baseline file');
-    const bytes = fs.readFileSync(baselineFile);
-    if (digest(bytes) !== run.javascriptBaselineHash) throw new Error('JavaScript baseline changed during collection');
-    const baseline = JSON.parse(bytes);
+    const baseline = preparedJson(baselineFile, run.javascriptBaselineHash, 'JavaScript baseline');
     const nonZero = count => count !== 0;
     const nonZeroBranch = counts => counts.some(nonZero);
     for (const {s, f, b, bT} of Object.values(baseline)) {
@@ -72,11 +84,13 @@ function prepare({plain = false, runtimeOnly = false, updateReadme = false, them
         tools: [__filename, require.resolve('./project.cjs'), require.resolve('./javascript-scope.cjs'), 'package-lock.json',
             ...files(path.dirname(require.resolve('@magelens/magento-template-coverage'))).filter(file => file.endsWith('.js'))
         ].map(file => digest(fs.readFileSync(file)))}));
-    const baselineStat = fs.lstatSync(baselineFile, {throwIfNoEntry: false});
-    if (baselineStat && !baselineStat.isFile()) throw new Error('Expected a regular JavaScript baseline file');
-    let javascriptBaselineHash = baselineStat && digest(fs.readFileSync(baselineFile));
+    const cachedBaseline = artifactBytes(baselineFile, 'JavaScript baseline');
+    let javascriptBaselineHash = cachedBaseline && digest(cachedBaseline);
+    let templateBytes = artifactBytes(templateFile, 'template manifest');
+    const scope = JSON.stringify(javascriptScope, null, 2);
+    const cachedScope = artifactBytes(scopeFile, 'JavaScript scope');
     const reuse = !plain && cache?.signature === signature && javascriptBaselineHash && cache.javascriptBaselineHash === javascriptBaselineHash
-        && fs.existsSync('.runtime/template-manifest.json') && fs.existsSync('.runtime/javascript-scope.json')
+        && templateBytes && cache.templateManifestHash === digest(templateBytes) && cachedScope?.toString() === scope
         && selectedBrowser.every(file => before[file] === cache.outputs[file]);
     if (!plain && cache && JSON.stringify(cache.mountRoots) !== JSON.stringify(discovered.roots)) {
         throw new Error('Source mount directories changed. Run ./install.sh before running coverage.');
@@ -106,7 +120,8 @@ function prepare({plain = false, runtimeOnly = false, updateReadme = false, them
         const manifest = createManifest({source: 'src', roots: project.roots});
         manifest.templates = manifest.templates.filter(entry => !isCoverageExcluded(entry.path));
         instrument({source: 'src', manifest, mappings: Object.fromEntries(project.roots.map(root => [root, `.runtime/${root}`]))});
-        fs.writeFileSync('.runtime/template-manifest.json', JSON.stringify(manifest, null, 2));
+        templateBytes = JSON.stringify(manifest, null, 2);
+        fs.writeFileSync(templateFile, templateBytes);
         const baseline = {};
         for (const entry of javascriptScope.included) {
             const file = `src/${entry.path}`;
@@ -119,11 +134,12 @@ function prepare({plain = false, runtimeOnly = false, updateReadme = false, them
         const bytes = JSON.stringify(baseline);
         fs.writeFileSync(baselineFile, bytes);
         javascriptBaselineHash = digest(bytes);
-        fs.writeFileSync('.runtime/javascript-scope.json', JSON.stringify(javascriptScope, null, 2));
+        fs.writeFileSync(scopeFile, scope);
     }
     const after = runtimeHashes(discovered.roots);
     const outputs = Object.fromEntries(selectedBrowser.map(file => [file, after[file]]));
-    fs.writeFileSync(cachePath, JSON.stringify({signature, mountRoots: discovered.roots, outputs, javascriptBaselineHash}));
+    const templateManifestHash = digest(templateBytes);
+    fs.writeFileSync(cachePath, JSON.stringify({signature, mountRoots: discovered.roots, outputs, javascriptBaselineHash, templateManifestHash}));
     console.log(reuse ? 'Reusing unchanged browser instrumentation.' : 'Prepared browser instrumentation.');
     if (runtimeOnly) return;
 
@@ -142,15 +158,18 @@ function prepare({plain = false, runtimeOnly = false, updateReadme = false, them
     const run = {id: randomBytes(16).toString('hex'), runner: process.env.MAGELENS_RUNNER || 'cypress',
         mode: {magelens: process.env.MAGELENS_MODE || null, magento: process.env.MAGENTO_MODE || null}, records: process.env.MAGELENS_RECORDS || null, startedAt: new Date().toISOString(), roots: project.roots,
         sources: Object.fromEntries(Object.entries(inputs).filter(([file]) => scoped(file))),
-        browserRuntimeHash: browserDigest(outputs), javascriptBaselineHash};
+        browserRuntimeHash: browserDigest(outputs), javascriptBaselineHash, templateManifestHash};
+    // The scope is already computed from this run's sources and configuration.
+    const scopeBytes = JSON.stringify({run: run.id, ...javascriptScope}, null, 2);
+    run.javascriptScopeHash = digest(scopeBytes);
     for (const collector of ['php', 'xml-ui']) {
         const directory = `coverage/raw/${collector}/${run.id}`;
         fs.mkdirSync(directory, {recursive: true, mode: 0o777});
         fs.chmodSync(directory, 0o777);
     }
     fs.writeFileSync('coverage/run.json', JSON.stringify(run, null, 2));
-    fs.writeFileSync('coverage/javascript-scope.json', JSON.stringify({run: run.id, ...JSON.parse(fs.readFileSync('.runtime/javascript-scope.json'))}, null, 2));
-    fs.copyFileSync('.runtime/template-manifest.json', 'coverage/template-manifest.json');
+    fs.writeFileSync('coverage/javascript-scope.json', scopeBytes);
+    fs.writeFileSync('coverage/template-manifest.json', templateBytes);
     if (updateReadme) setBadgeSection('Coverage has not completed for the current run.');
     console.log(`Prepared fresh coverage run ${run.id}.`);
     // Compose supplies the published port (including its default). Existing-store adapters publish none.
@@ -164,4 +183,4 @@ if (require.main === module) {
         updateReadme: process.argv.includes('--update-readme'),
         themeRoots: themeOption < 0 ? undefined : JSON.parse(fs.readFileSync(process.argv[themeOption + 1], 'utf8'))});
 }
-module.exports = {sourceHashes, checkBrowserRuntime, javascriptBaseline, prepare};
+module.exports = {sourceHashes, checkBrowserRuntime, preparedJson, javascriptBaseline, prepare};
