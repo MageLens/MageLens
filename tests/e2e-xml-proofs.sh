@@ -670,6 +670,7 @@ run_xml_proofs() {
     )
     prove_xml_failure_keeps_php_coverage
     prove_native_configuration_cache
+    if [[ $mode == developer ]]; then bash tests/e2e-config-drift.sh; fi
 }
 
 run_ui_component_proofs() (

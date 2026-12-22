@@ -1,0 +1,48 @@
+// Copyright (c)  MageLens
+// SPDX-License-Identifier: Elastic-2.0
+// License: see LICENSE in the repository root.
+
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {spawnSync} = require('node:child_process');
+const {projectFile} = require('./project-path.cjs');
+
+test('shard checks report every original failure before opening absent exports and leave good shards intact', t => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-shards-'));
+    t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+    const check = (...args) => spawnSync(process.execPath, [projectFile('bin/check-coverage-inputs.cjs'), ...args],
+        {cwd: root, encoding: 'utf8'});
+    const write = (file, value) => fs.writeFileSync(path.join(root, file), JSON.stringify(value));
+    const sources = {'src/app/code/Acme/Blog/etc/config.xml': 'a'.repeat(64)};
+    const deploymentId = 'b'.repeat(64);
+    function shard(name, id, incomplete) {
+        fs.mkdirSync(path.join(root, name, 'php'), {recursive: true});
+        write(name + '/run.json', {id, sources, incomplete});
+        if (incomplete) return;
+        write(name + '/summary.json', {run: id});
+        write(name + '/php/coverage-summary.json', {run: id, deploymentId});
+    }
+    const first = '1'.repeat(32), second = '2'.repeat(32);
+    shard('guest', first);
+    shard('cart', second);
+    shard('settings', '3'.repeat(32), {xml: 'XML configuration, scope or provenance changed during collection: database override added default/0 blog/display/title.'});
+    shard('admin', '4'.repeat(32), {php: 'Deployment changed during the suite: app/etc/env.php.'});
+    const result = check('guest', 'settings', 'admin', 'cart');
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /settings: Incomplete coverage: .*database override added default\/0 blog\/display\/title/);
+    assert.match(result.stderr, /admin: Incomplete coverage: .*app\/etc\/env\.php/);
+    assert.doesNotMatch(result.stderr, /ENOENT|missing|guest:|cart:/);
+    assert.equal(check('guest', 'cart').status, 0);
+    assert.match(check('guest', 'guest').stderr, /duplicate/);
+    assert.match(check('guest', 'absent').stderr, /missing or invalid run.json/);
+    write('cart/run.json', {id: second, sources: {...sources, 'src/extra.php': 'c'.repeat(64)}});
+    assert.match(check('guest', 'cart').stderr, /Incompatible source/);
+    shard('cart', second);
+    write('cart/php/coverage-summary.json', {run: second, deploymentId: 'd'.repeat(64)});
+    assert.match(check('guest', 'cart').stderr, /Incompatible source or deployment/);
+    write('cart/php/coverage-summary.json', {run: first, deploymentId});
+    assert.match(check('guest', 'cart').stderr, /stale/);
+});

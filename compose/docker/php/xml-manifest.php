@@ -5,6 +5,7 @@
  * License: see LICENSE in the repository root.
  */
 declare(strict_types=1);
+require_once __DIR__ . '/coverage-validation.php';
 require_once __DIR__ . '/xml-data.php';
 require_once __DIR__ . '/xml-config-cache.php';
 require_once __DIR__ . '/xml-family-evidence.php';
@@ -14,22 +15,34 @@ require_once __DIR__ . '/xml-plugin-manifest.php';
 require_once __DIR__ . '/xml-preference-manifest.php';
 use MageLens\XmlCoverage\{Xml, ConfigCache, FamilyEvidence, LayoutManifest, ObserverManifest, PluginManifest, PreferenceManifest};
 
-// The database and deployment state the manifest is prepared from, in parts so
-// that `check` can accept what tests may change during collection.
+// A row is an override even when its value is null or equals the XML default.
+// A restore may change config_id, updated_at and retrieval order. Keep only the
+// semantic key and a typed value digest, including for ancestor/subtree writes.
+function xmlConfigurationRows(array $rows, array $files): array
+{
+    $paths = Xml::configurationPaths($files);
+    $themePaths = Xml::configurationPaths([]);
+    $result = ['theme' => [], 'values' => []];
+    foreach ($rows as $row) {
+        $path = $row['path'];
+        if (!Xml::configurationAffects($paths, $path)) continue;
+        $group = Xml::configurationAffects($themePaths, $path) ? 'theme' : 'values';
+        $scope = $row['scope'] . '/' . $row['scope_id'];
+        $result[$group][$scope][hash('sha256', $path)] = hash('sha256', json_encode($row['value'], JSON_THROW_ON_ERROR));
+    }
+    foreach ($result as &$scopes) {
+        ksort($scopes);
+        foreach ($scopes as &$overrides) ksort($overrides);
+        unset($overrides);
+    }
+    return $result;
+}
+
 function xmlFingerprintParts($om, array $files): array
 {
     $resource = $om->get(\Magento\Framework\App\ResourceConnection::class);
     $db = $resource->getConnection();
-    $paths = Xml::configurationPaths($files);
-    $themePaths = Xml::configurationPaths([]);
-    $rows = $db->fetchAll($db->select()->from($resource->getTableName('core_config_data'))->order('config_id'));
-    $theme = $values = [];
-    foreach ($rows as $row) {
-        $scope = $row['scope'] . '/' . $row['scope_id'];
-        if (Xml::configurationAffects($themePaths, $row['path'])) $theme[$scope][$row['path']] = $row['value'];
-        elseif (Xml::configurationAffects($paths, $row['path'])) $values[$scope][] = $row;
-    }
-    ksort($values);
+    $rows = $db->fetchAll($db->select()->from($resource->getTableName('core_config_data'), ['scope', 'scope_id', 'path', 'value']));
     $scopes = [];
     foreach (['store' => 'store_id', 'store_website' => 'website_id'] as $table => $id) {
         $scopes[$table] = [];
@@ -37,17 +50,17 @@ function xmlFingerprintParts($om, array $files): array
             $scopes[$table][(string) $row[$id]] = hash('sha256', json_encode($row, JSON_THROW_ON_ERROR));
         }
     }
-    $deployment = [];
-    foreach (['app/etc/config.php', 'app/etc/env.php', 'composer.lock'] as $file) $deployment[$file] = hash_file('sha256', BP . '/' . $file);
     // Hash environment overrides without exposing their names or values.
-    $deployment['environment'] = array_filter(getenv(), static fn($key) => str_starts_with($key, 'CONFIG__') || str_starts_with($key, 'MAGENTO_DC__'), ARRAY_FILTER_USE_KEY);
-    ksort($deployment['environment']);
-    return [
-        'deployment' => hash('sha256', json_encode($deployment, JSON_THROW_ON_ERROR)),
-        // Theme selection rows per scope, so that a scope added during collection can have its own.
-        'theme' => array_map(static function (array $rows): string { ksort($rows); return hash('sha256', json_encode($rows, JSON_THROW_ON_ERROR)); }, $theme),
+    $environment = array_filter(getenv(), static fn($key) => str_starts_with($key, 'CONFIG__') || str_starts_with($key, 'MAGENTO_DC__'), ARRAY_FILTER_USE_KEY);
+    ksort($environment);
+    return xmlConfigurationRows($rows, $files) + [
+        'deployment' => [
+            'modules_config' => hash_file('sha256', BP . '/app/etc/config.php'),
+            'environment_config' => hash_file('sha256', BP . '/app/etc/env.php'),
+            'dependency_lock' => hash_file('sha256', BP . '/composer.lock'),
+            'environment' => hash('sha256', json_encode($environment, JSON_THROW_ON_ERROR)),
+        ],
         'scopes' => $scopes,
-        'values' => array_map(static fn(array $rows): string => hash('sha256', json_encode($rows, JSON_THROW_ON_ERROR)), $values),
     ];
 }
 
@@ -56,19 +69,45 @@ function xmlFingerprint($om, array $files): string
     return hash('sha256', json_encode(xmlFingerprintParts($om, $files), JSON_THROW_ON_ERROR));
 }
 
-// The recorder cannot distinguish an XML value from an equal database override
-// in a scope it knew at run start. Only newly added scopes can change provenance.
 function xmlManifestUnchanged(array $start, array $now): bool
 {
+    return xmlManifestDifference($start, $now) === null;
+}
+
+// Never echo arbitrary database paths, scope codes or environment keys. Resolve
+// path digests against the inventory prepared before the suite.
+function xmlDiagnosticPath(array $start, string $digest): string
+{
+    $paths = Xml::configurationPaths($start['files']) + ['design/theme/theme_id' => true];
+    foreach ($paths as $path => $unused) {
+        if (hash('sha256', $path) !== $digest) continue;
+        if (preg_match('~^[a-zA-Z0-9_/-]{1,160}$~D', $path)
+            && !preg_match('/password|passwd|secret|token|key|auth|credential|private/i', $path)) return $path;
+    }
+    return '[redacted]';
+}
+
+function xmlDiagnosticScope(string $scope): string
+{
+    return preg_match('~^(?:default/0|(?:stores|websites)/[0-9]+)$~D', $scope) ? $scope : '[redacted]';
+}
+
+function xmlManifestDifference(array $start, array $now): ?string
+{
     $before = $start['configuration']; $after = $now['configuration'];
+    if ($before['deployment'] !== $after['deployment']) {
+        return coverageDeploymentDifference((array) $before['deployment'], (array) $after['deployment']);
+    }
     $startScopes = ['default/0' => true];
     $addedScopeIds = $addedScopeKeys = [];
     // The theme selection of scopes that existed at the start must not change. An
     // active store, added or not, may use only themes that were prepared for the run.
     foreach (['store_website' => 'websites', 'store' => 'stores'] as $table => $scope) {
         $rows = $before['scopes'][$table];
-        if (array_intersect_key($after['scopes'][$table] ?? [], $rows) !== $rows) return false;
-        foreach ($rows as $id => $unused) $startScopes["$scope/$id"] = true;
+        foreach ($rows as $id => $digest) {
+            if (($after['scopes'][$table][$id] ?? null) !== $digest) return 'scope changed ' . xmlDiagnosticScope("$scope/$id");
+            $startScopes["$scope/$id"] = true;
+        }
 
         $knownCodes = array_map('strtolower', array_merge(
             array_values($start['scopes'][$scope] ?? []),
@@ -84,12 +123,57 @@ function xmlManifestUnchanged(array $start, array $now): bool
             if (!in_array((string) $id, $knownCodes, true)) $addedScopeKeys["$scope/$id"] = true;
         }
     }
-    foreach ($before['theme'] + $after['theme'] as $scope => $unused) {
-        if (isset($startScopes[$scope]) && ($before['theme'][$scope] ?? null) !== ($after['theme'][$scope] ?? null)) return false;
+    $old = array_intersect_key($before['theme'], $startScopes);
+    $new = array_intersect_key($after['theme'], $startScopes);
+    if ($old !== $new) return 'theme selection ' . xmlOverrideDifference($start, $old, $new);
+    if (array_diff($after['themes'], $before['themes'])) return 'active theme outside prepared themes';
+    $old = array_diff_key($before['values'], $addedScopeIds);
+    $new = array_diff_key($after['values'], $addedScopeIds);
+    if ($old !== $new) return 'database override ' . xmlOverrideDifference($start, $old, $new);
+    $old = xmlManifestWithoutAddedScopes($start, $addedScopeKeys);
+    $new = xmlManifestWithoutAddedScopes($now, $addedScopeKeys);
+    return $old === $new ? null : xmlProvenanceDifference($start, $old, $new);
+}
+
+function xmlOverrideDifference(array $start, array $before, array $after): string
+{
+    foreach ($before + $after as $scope => $unused) {
+        $old = (array) ($before[$scope] ?? []);
+        $new = (array) ($after[$scope] ?? []);
+        foreach ($old + $new as $path => $hash) {
+            if (($old[$path] ?? null) === ($new[$path] ?? null)) continue;
+            $operation = match (true) {
+                !isset($old[$path]) => 'added',
+                !isset($new[$path]) => 'removed',
+                default => 'changed',
+            };
+            return "$operation " . xmlDiagnosticScope($scope) . ' ' . xmlDiagnosticPath($start, (string) $path);
+        }
     }
-    return $before['deployment'] === $after['deployment'] && !array_diff($after['themes'], $before['themes'])
-        && array_diff_key($before['values'], $addedScopeIds) === array_diff_key($after['values'], $addedScopeIds)
-        && xmlManifestWithoutAddedScopes($start, $addedScopeKeys) === xmlManifestWithoutAddedScopes($now, $addedScopeKeys);
+    return 'inventory changed';
+}
+
+function xmlProvenanceDifference(array $start, array $old, array $new): string
+{
+    foreach (['origins' => 'XML origin', 'valueHashes' => 'effective value'] as $field => $label) {
+        foreach ($old[$field] + $new[$field] as $key => $unused) {
+            if (($old[$field][$key] ?? null) === ($new[$field][$key] ?? null)) continue;
+            [$type, $rest] = explode('/', $key, 2);
+            $scope = 'default/0';
+            $path = $rest;
+            if ($type !== 'default') {
+                [$code, $path] = explode('/', $rest, 2);
+                $id = array_search($code, $start['scopes'][$type] ?? [], true);
+                if ($id === false && isset($start['scopes'][$type][$code])) $id = $code;
+                $scope = xmlDiagnosticScope("$type/$id");
+            }
+            return "$label changed $scope " . xmlDiagnosticPath($start, hash('sha256', $path));
+        }
+    }
+    foreach (['files', 'providers', 'fieldHashes', 'observers', 'plugins', 'preferences', 'runtime', 'run'] as $field) {
+        if (($old[$field] ?? null) !== ($new[$field] ?? null)) return "XML manifest changed ($field)";
+    }
+    return 'XML manifest provenance changed';
 }
 
 function xmlManifestWithoutAddedScopes(array $manifest, array $addedScopeKeys): array
@@ -339,7 +423,9 @@ if (realpath($_SERVER['SCRIPT_FILENAME']) === __FILE__) {
     [$manifest, $collector] = prepareXmlManifests($om, $run);
     if (($argv[1] ?? '') === 'check') {
         $previous = json_decode(file_get_contents('/coverage/xml-manifest.json'), true, flags: JSON_THROW_ON_ERROR);
-        if (!xmlManifestUnchanged($previous, $manifest)) throw new RuntimeException('XML configuration, scope or provenance changed during collection');
+        $difference = xmlManifestDifference($previous, $manifest);
+        coverageValidation($run, 'xml', $difference === null ? null
+            : "XML configuration, scope or provenance changed during collection: $difference.");
     } else {
         file_put_contents('/coverage/xml-manifest.json', json_encode($manifest, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
         file_put_contents('/coverage/xml-collector.json', json_encode($collector, JSON_THROW_ON_ERROR));

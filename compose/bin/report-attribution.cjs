@@ -5,6 +5,7 @@
 // Writes coverage/attribution/ from the test attempt records of a finished run
 // (docs/coverage.md#per-test-attribution). Every attributed unit is checked against the
 // aggregate reports, so attribution can never claim execution that the reports do not show.
+const {checkValidation} = require('./check-coverage-inputs.cjs');
 const {readXmlJson} = require('./xml-report/json.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -209,7 +210,9 @@ function xml(index, run) {
 }
 
 function writeAttribution() {
-    const run = read('coverage/run.json').id;
+    const descriptor = read('coverage/run.json');
+    checkValidation(descriptor);
+    const run = descriptor.id;
     const attempts = files('coverage/raw/attempts', '.json').map(file => read(`coverage/raw/attempts/${file}`))
         .sort((a, b) => a.startedAt.localeCompare(b.startedAt) || a.id.localeCompare(b.id));
     if (!attempts.length) return null;

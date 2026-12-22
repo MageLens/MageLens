@@ -321,12 +321,26 @@ run_id=$(runner_exec node -p "require('./coverage/run.json').id") || run_id=''
 [[ "$run_id" =~ ^[0-9a-f]{32}$ ]] || fail 'Cannot read the current run ID from coverage/run.json.'
 printf '{"run":"%s","%s":%d,"cli":%d}\n' "$run_id" "$runner" "$browser_status" "$cli_status" > coverage/suite-status.json
 say 'Generating coverage reports'
-measure_event start php-report
-php_exec php /application/docker/php/report.php
-measure_event end php-report
-measure_event start xml-check
-php_exec php /application/docker/php/xml-manifest.php check
-measure_event end xml-check
+validate_report() {
+    local stage=$1 status=0
+    shift
+    measure_event start "$stage"
+    php_exec php "$@" || status=$?
+    measure_event end "$stage" "$status"
+    (( status == 0 )) && return 0
+    # coverage-validation.php returns 65 only after collection has stopped
+    # and the failed gate is recorded. Keep independent reports private.
+    if (( status == 65 )); then
+        stop_coverage_collection
+        measure_event start browser-report
+        runner_exec node bin/report-browser.cjs
+        measure_event end browser-report
+        printf 'Coverage is incomplete. Independent reports and raw records remain in coverage/. No combined report was published.\n' >&2
+    fi
+    exit "$status"
+}
+validate_report php-report /application/docker/php/report.php
+validate_report xml-check /application/docker/php/xml-manifest.php check
 if (( measure )); then
     # Separate runner commands give each report step its own stage.
     for step in browser-report:report-browser xml-report:report-xml attribution-report:report-attribution; do

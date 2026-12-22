@@ -12,7 +12,11 @@ const {createCoverageMap} = require('istanbul-lib-coverage');
 const {createContext} = require('istanbul-lib-report');
 const reports = require('istanbul-reports');
 const {isCoverageExcluded} = require('./project.cjs');
+const {checkSources} = require('./check-coverage-inputs.cjs');
 const run = JSON.parse(fs.readFileSync('coverage/run.json'));
+// A rejected PHP/XML check skips finalize.cjs. Verify the original inventory
+// before retaining any independent browser reports in that case.
+if (run.incomplete) checkSources(run);
 // out.json is the Cypress input, but a generated aggregate for Playwright.
 // Never merge that aggregate back into the per-test snapshots on a re-report.
 const raw = run.runner !== 'playwright' && fs.existsSync('.nyc_output/out.json') ? JSON.parse(fs.readFileSync('.nyc_output/out.json')) : {};

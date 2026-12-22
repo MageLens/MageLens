@@ -292,11 +292,19 @@ Line totals include every measured XML file, including layouts and DI. A line co
 
 A supported `config.xml` leaf earns coverage when Magento’s serving configuration generation identifies it as the source. This applies to default, website and store scopes, including scopes created during collection. A read supplied by the database or deployment configuration earns no XML credit. Reads without source evidence are unmeasured for the declarations that could have supplied the value. A supported `system.xml` field earns coverage when Admin renders it. Unopened fields and unread values remain uncovered. Unsupported XML and ambiguous field origins appear as unmeasured.
 
-Tests may change stored configuration during collection if they restore it before collection stops. Finalization rejects changes to tracked stored configuration in scopes known at run start, including database overrides with the same value as XML. It also checks the deployment, theme selection and existing store and website records. Every active store must use a theme prepared for the run. An uncertain XML read leaves the independent PHP export available.
-
 Configuration coverage includes Backend value and flag reads and Magento's lowercase aliases for store codes. Explicit paths and subtrees requested through these accessors earn credit for their native values before plugins decorate the result. Internal storage reads and whole-configuration snapshots, including accessor calls without a path, grant no execution credit. Replacements that bypass the native getter provide no XML evidence. Empty-node conflicts and empty CDATA whose exact ownership cannot be preserved are shown as unmeasured.
 
 The XML report also shows synchronous `events.xml` observer execution for global, frontend, adminhtml, REST (`webapi_rest`), GraphQL (`graphql`), and the CLI cron area (`crontab`). An observer earns credit when Magento reaches its underlying `execute()` method. The report links each registration to its original lines and shows covered and uncovered outcomes by area, even for observers that share a PHP class. Disabled, overridden, ambiguous and unsupported registrations are outside the observer totals for the affected area. Browser warm-up contributes no observer hits. If the collector reports stale event configuration, rerun `./bin/run-coverage --refresh-cache`.
+
+### Tests that change configuration
+
+Restore tracked settings **before the suite ends**. Project cleanup runs after validation. Run fixture commands outside measured traffic and verify restoration even when a test fails.
+
+- Before `bin/magento config:set`, record whether an override exists at the exact scope and path. Restore its original value, including any null or empty value. If it was absent, remove only the override the test created. Writing the XML default back leaves a database override. Row IDs and update timestamps can change.
+- For `config:set --lock-env` followed by `bin/magento app:config:import --no-interaction`, restore the exact original `app/etc/env.php` bytes, repeat the import and verify the resulting database configuration. Keep backups private. The module configuration, theme selection and existing stores and websites must also match. Every active store must use a theme prepared for the run.
+- If tests need a different deployment or cannot reliably restore a setting, prepare it in an isolated installation before starting a fresh coverage run. Keep each run's reports separate. Refresh the configuration cache when switching settings. Reads served by an override earn no XML credit even after restoration.
+
+On configuration drift, the command names the changed deployment component, scope or tracked path and exits non-zero. Sensitive identifiers are redacted. The run stays incomplete. Raw records and independently validated reports remain private in `coverage/`, including PHP results when only XML validation fails. Save them before the next run. No combined report or badges are published.
 
 ### Layout and page configuration
 
@@ -399,7 +407,7 @@ The [coverage-database skill](../.agents/skills/coverage-database/SKILL.md) give
 
 | Table | Contents |
 | --- | --- |
-| `measurement_stages` | One row per stage in the order it started. `run` spans the whole run up to the generated reports and the cleanup that follows, without publication, and fails when the run fails, also in steps outside the other stages. Then `preparation`, `warm-up`, `browser-suite`, `cli-suite`, `php-report`, `xml-check`, `browser-report`, `xml-report`, `attribution-report`, `finalize`. `duration_ms` comes from a monotonic clock, `started_at` is wall time for reading only. `outcome` is `passed`, `failed`, `interrupted`, or `running` while the stage runs. A stage still running when the run fails or is interrupted ends before the cleanup, which counts only in `run`. Stages after a failure have no row. |
+| `measurement_stages` | One row per stage in the order it started. `run` spans the whole run up to the generated reports and the cleanup that follows, without publication, and fails when the run fails, also in steps outside the other stages. Then `preparation`, `warm-up`, `browser-suite`, `cli-suite`, `php-report`, `xml-check`, `browser-report`, `xml-report`, `attribution-report`, `finalize`. `duration_ms` comes from a monotonic clock, `started_at` is wall time for reading only. `outcome` is `passed`, `failed`, `interrupted`, or `running` while the stage runs. A stage still running when the run fails or is interrupted ends before the cleanup, which counts only in `run`. Only stages that start have a row. A failed deployment or XML check can still be followed by the independent browser report. |
 | `measurement_environment` | `name`/`value` pairs: `commit`, `platform`, `theme`, `runner`, `php-records` (`raw` or `compressed`), the architecture, CPUs and memory the runner container sees (`container-architecture`, `container-cpus`, `container-memory-bytes`) and the version pins of `dependencies.yaml`. |
 | `measurement_sizes` | Bytes of `coverage/raw` (`raw-collection`) and of `coverage/` before web publication (`coverage`), excluding transient SQLite files. |
 

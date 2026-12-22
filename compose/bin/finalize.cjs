@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {checkValidation, checkSources} = require('./check-coverage-inputs.cjs');
 const {readXmlJson} = require('./xml-report/json.cjs');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const {versionReportData} = require('@magelens/core/shared-coverage/v1');
-const {sourceHashes} = require('./prepare.cjs');
 const {badge, cypressBadge, testOutcome, setBadgeSection, formatPercent} = require('./badges.cjs');
 const {writeIndex, templateLimitations} = require('./report-index.cjs');
 const {writeReport: writeHtmlValidationReport} = require('./html-validation.cjs');
@@ -16,6 +16,7 @@ const {templateReport} = require('./template-report.cjs');
 const {writeDatabase} = require('./report-database.cjs');
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const run = read('coverage/run.json');
+checkValidation(run);
 const php = read('coverage/php/coverage-summary.json');
 const js = read('coverage/js/coverage-summary.json');
 const templates = templateReport(read('coverage/templates/coverage-summary.json'));
@@ -56,7 +57,7 @@ assert.ok(templates.templates.every(template => template.path.endsWith('.html') 
 for (const [covered, total] of [[php.covered, php.total], [js.total.statements.covered, js.total.statements.total], [templates.lines.covered, templates.lines.total], [xml.covered, xml.total]]) {
     assert.ok(Number.isFinite(covered) && Number.isFinite(total) && covered >= 0 && covered <= total, 'Invalid coverage totals');
 }
-assert.deepEqual(sourceHashes(run.roots), run.sources, 'Original sources changed during instrumentation');
+checkSources(run);
 for (const type of ['php', 'js', 'templates', 'xml']) {
     const html = fs.readFileSync(`coverage/${type}/index.html`, 'utf8');
     assert.ok(/<html/i.test(html), `Missing HTML entry point: ${type}`);

@@ -40,6 +40,21 @@ function coverage(file) {
     return instrumenter.lastFileCoverage();
 }
 
+test('XML drift keeps independent browser results only for the original sources', t => {
+    const {base} = fixture(t);
+    const run = JSON.parse(fs.readFileSync('coverage/run.json'));
+    run.incomplete = {xml: 'XML configuration, scope or provenance changed during collection: database override added default/0 blog/display/title.'};
+    fs.writeFileSync('coverage/run.json', JSON.stringify(run));
+    const report = () => execFileSync(process.execPath, [projectFile('bin/report-browser.cjs')], {stdio: 'pipe'});
+    report();
+    assert.equal(JSON.parse(fs.readFileSync('coverage/javascript-summary.json')).run, run.id);
+    assert.equal(JSON.parse(fs.readFileSync('coverage/templates/coverage-summary.json')).status, 'inventory_only');
+    assert.throws(writeAttribution, /Incomplete coverage: .*database override added default\/0 blog\/display\/title/);
+    fs.appendFileSync(`src/${base}/view/frontend/web/js/loaded.js`, 'window.changed = true;');
+    assert.throws(report, error => error.stderr.toString().includes('Original sources changed'));
+    assert.equal(fs.existsSync('coverage/summary.json'), false);
+});
+
 test('real JavaScript reports omit stale Test, Setup, and Cypress records and retain unvisited application files', t => {
     const {base} = fixture(t);
     const context = {window: {}};

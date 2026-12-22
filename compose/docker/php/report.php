@@ -8,6 +8,7 @@
 declare(strict_types=1);
 require '/opt/report/vendor/autoload.php';
 require __DIR__ . '/manifest.php';
+require_once __DIR__ . '/coverage-validation.php';
 require __DIR__ . '/collection.php';
 require __DIR__ . '/report-data.php';
 stopCoverageCollection();
@@ -30,8 +31,13 @@ if ($xmlErrors) {
     fwrite(STDERR, 'XML collection failed: ' . coverageCollectionFailureSummary($xmlErrors)
         . ". Their PHP coverage is kept; the XML report will refuse this run.\n");
 }
-if (applicationIdentity()['identity']['id'] !== $state['identity']['id']) {
-    throw new RuntimeException('Deployment changed during the suite. Rerun coverage against stable sources and configuration.');
+$identity = applicationIdentity()['identity'];
+if ($identity['id'] !== $state['identity']['id']) {
+    $previous = $state['identity']['document'];
+    $current = $identity['document'];
+    $cause = $previous['runtime'] !== $current['runtime'] ? 'PHP/PCOV runtime'
+        : coverageDeploymentDifference($previous['deployment'], $current['deployment']);
+    coverageValidation($runData, 'php', "Deployment changed during the suite: $cause. Rerun coverage against stable sources and configuration.");
 }
 $merged = [];
 // Hits per test attempt (docs/coverage.md#test-attempts); 'unattributed' collects records without an attempt.
@@ -139,4 +145,5 @@ foreach ($coverage->getData()->lineCoverage() as $file => $hits) {
     $lines[substr($file, strlen('/source/'))] = (object) array_map(static fn(?array $tests): int => $tests ? 1 : 0, $hits);
 }
 file_put_contents('/coverage/php/line-coverage.json', json_encode($lines, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR) . "\n");
+coverageValidation($runData, 'php', null);
 printf("PHP: %d/%d lines (%.2f%%), %d HTTP and %d CLI records\n", $covered, $total, $total ? 100 * $covered / $total : 0, count($requests), count($commands));
