@@ -67,6 +67,7 @@ function template(value) {
         source: digest(value.source), kind: digest(value.kind), engine: digest(value.engine),
         engines: sort(array(value.engines).map(digest)), instrumented: value.instrumented, status: value.status,
         warnings: sort(array(value.unsupportedDirectives || []).map(digest)), executionUnsupported: digest(value.executionUnsupported || ''),
+        measurementLimitations: sort(array(value.measurementLimitations ?? []).map(digest)),
         statements: sort(array(value.statements).map(templateCounter)),
         functions: sort(array(value.functions).map(templateCounter)),
         branches: sort(array(value.branches).map(templateCounter)),
@@ -77,6 +78,12 @@ function template(value) {
             generated: sort((script.generated || []).map(fragment => ({line: count(fragment.line), tracked: Boolean(fragment.tracked),
                 status: digest(fragment.status), reason: digest(fragment.reason || ''), emptyObserved: Boolean(fragment.emptyObserved),
                 targets: sort(array(fragment.targets).map(target => fileKey(target.path)))})))})))
+    };
+}
+function templateSnapshot(templates) {
+    return {
+        totals: Object.fromEntries(['summary', 'lines', 'statements', 'functions', 'branches'].map(key => [key, totals(templates[key])])),
+        files: files(array(templates.templates).map(entry => [entry.path, entry]), template)
     };
 }
 function pluginIdentity({subject, method, phase}) {
@@ -204,8 +211,7 @@ function snapshot(directory) {
                     return [digest(branch.type), location(branch.loc), hits.map((hits, index) => [location(branch.locations[index]), hit(hits)])];
                 })
             }))},
-        templates: {totals: Object.fromEntries(['summary', 'lines', 'statements', 'functions', 'branches'].map(key => [key, totals(templates[key])])),
-            files: files(array(templates.templates).map(entry => [entry.path, entry]), template)}
+        templates: templateSnapshot(templates)
     };
     validateSnapshot(result, run.id, summary);
     return result;
@@ -452,4 +458,4 @@ function details(left, right) {
     visit(left, right, '');
     return {totalDifferences: total, changes};
 }
-module.exports = {snapshot, validateSnapshot, compareThemes};
+module.exports = {snapshot, templateSnapshot, validateSnapshot, compareThemes};

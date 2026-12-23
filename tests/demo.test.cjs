@@ -30,11 +30,88 @@ function workspace(t) {
     return directory;
 }
 
+const themeMenu = 'src/vendor/hyva-themes/magento2-default-theme-csp/Magento_Customer/templates/header/customer-menu.phtml';
+const header = 'app/code/MageOS/BlogHyva/view/frontend/templates/header';
+const menu = header + '/customer-menu.phtml';
+
+function templateReport(directory, clicks = 2, show = 3) {
+    const {createManifest, merge} = require('@magelens/magento-template-coverage');
+    fs.mkdirSync(path.join(directory, header), {recursive: true});
+    fs.writeFileSync(path.join(directory, menu),
+        '<button @click="toggleOpen">Account</button>\n<nav x-show="open">Sign In</nav>\n');
+    const manifest = createManifest({source: directory, roots: [header]});
+    const [{id}] = manifest.templates;
+    return {...merge(manifest, [{recordId: 'reader', schemaVersion: 2, ids: [id],
+        hits: {[id]: {0: clicks, 1: show}}}]), status: 'collected'};
+}
+
+function writeTemplates(directory, data, covered = 2) {
+    fs.mkdirSync(path.join(directory, 'templates'), {recursive: true});
+    fs.mkdirSync(path.join(directory, 'combined'), {recursive: true});
+    fs.writeFileSync(path.join(directory, 'templates/coverage-summary.json'), JSON.stringify(data));
+    const tree = {directories: [{covered, total: 2}]};
+    fs.writeFileSync(path.join(directory, 'combined/language-template.html'),
+        '<script type="application/json" id="coverage-data">' + JSON.stringify(tree) + '</script>');
+}
+
+test('Hyvä reports must agree on measurement limitations regardless of warning order', t => {
+    const directory = workspace(t);
+    for (const name of cases) report(directory, name, 2);
+    const data = templateReport(directory);
+    const warnings = data.templates[0].measurementLimitations;
+    warnings.push('Late x-if marker', 'Late x-model marker');
+    writeTemplates(path.join(directory, 'demo-report-hyva-playwright-attempt-2'), data);
+    assert.match(assemble(directory).stderr, /Hyvä template coverage differs/);
+    warnings.reverse();
+    writeTemplates(path.join(directory, 'demo-report-hyva-cypress-attempt-2'), data);
+    const result = assemble(directory);
+    assert.equal(result.status, 0, result.stderr);
+});
+
+test('both Hyvä runners must cover the original menu bindings and report measured template lines', t => {
+    const directory = workspace(t);
+    for (const name of cases) report(directory, name, 2);
+    const source = path.join(directory, 'demo-report-hyva-playwright-attempt-2');
+    const templates = templateReport(directory, 4, 10);
+    const invalid = [
+        data => { data.records = 0; },
+        data => { data.lines.total = 0; },
+        data => { data.lines.covered = 0; },
+        data => { data.templates = []; },
+        data => { data.templates[0].statements = []; },
+        data => { data.templates[0].statements[0].hits = 0; },
+        data => { data.templates[0].statements[1].hits = 0; },
+        data => { data.templates[0].lineHits[1].hits = 0; },
+        data => { data.templates[0].statements[0].syntax = 'inline-script'; },
+        data => { data.templates[0].source = '<div @click="other"></div>'; }
+    ];
+    for (const change of invalid) {
+        const data = structuredClone(templates);
+        change(data);
+        for (const runner of ['cypress', 'playwright']) {
+            writeTemplates(path.join(directory, 'demo-report-hyva-' + runner + '-attempt-2'), data);
+        }
+        assert.notEqual(assemble(directory).status, 0, String(change));
+    }
+    writeTemplates(source, templates);
+    const other = path.join(directory, 'demo-report-hyva-cypress-attempt-2');
+    writeTemplates(other, templates, 0);
+    assert.notEqual(assemble(directory).status, 0);
+    const mismatch = structuredClone(templates);
+    mismatch.templates[0].unsupportedDirectives = ['different warning'];
+    writeTemplates(other, mismatch);
+    assert.match(assemble(directory).stderr, /Hyvä template coverage differs/);
+    writeTemplates(other, templateReport(directory));
+    const result = assemble(directory);
+    assert.equal(result.status, 0, result.stderr);
+});
+
 function report(directory, name, attempt, status = 'passed') {
     const [theme, runner] = name.split('-');
     const source = path.join(directory, `demo-report-${name}-attempt-${attempt}`);
     fs.mkdirSync(source, {recursive: true});
     writeStyles(source);
+    if (theme === 'hyva') writeTemplates(source, templateReport(directory));
     fs.writeFileSync(path.join(source, 'index.html'), '<h1>Coverage</h1>');
     const coverage = {covered: 0, total: 8, percent: '0.00',
         controllers: controllerFiles.map(file => ({file, covered: 0, total: 4}))};
@@ -181,12 +258,12 @@ test('a failed journey with zero coverage can be staged and published for the cu
     write('.site/summary.json', {run: 'demo'});
     const receipt = path.join(directory, 'demo-install.json');
     fs.writeFileSync(receipt, JSON.stringify(revisions));
-    function verify(counters, status = 'passed', coverageOutcome = 'success') {
+    function verify(counters, status = 'passed', coverageOutcome = 'success', theme = 'luma') {
         write('playwright-results.json', {run: 'demo', totalPassed: pins.journeys.length - Number(status !== 'passed'),
             totalTests: pins.journeys.length, tests: journeys(status)});
         write('php/line-coverage.json', Object.fromEntries(controllerFiles.map(file => [file, counters])));
         return spawnSync(process.execPath, [
-            path.join(__dirname, 'demo/verify-report.cjs'), coverage, output, 'playwright', 'luma', commit, coverageOutcome, receipt
+            path.join(__dirname, 'demo/verify-report.cjs'), coverage, output, 'playwright', theme, commit, coverageOutcome, receipt
         ], {encoding: 'utf8'});
     }
     const resultFile = path.join(output, 'demo-result.json');
@@ -200,6 +277,23 @@ test('a failed journey with zero coverage can be staged and published for the cu
     ]});
     const passingJourney = verify(noHits);
     assert.equal(passingJourney.status, 0, passingJourney.stderr);
+
+    const verifyHyva = () => verify(noHits, 'passed', 'success', 'hyva');
+    const templates = templateReport(directory);
+    function measure(digest) {
+        write('run.json', {id: 'demo', runner: 'playwright', sources: {['src/' + menu]: digest}});
+        return verifyHyva();
+    }
+    const digest = templates.templates[0].digest;
+    assert.notEqual(measure(digest).status, 0, 'Missing template report');
+    writeTemplates(path.join(coverage, '.site'), templates);
+    assert.match(measure('stale').stderr, /differs from the measured source/);
+    const hyva = measure(digest);
+    assert.equal(hyva.status, 0, hyva.stderr);
+    templates.templates[0].statements[0].hits = 0;
+    writeTemplates(path.join(coverage, '.site'), templates);
+    assert.match(verifyHyva().stderr, /Missing execution of @click/);
+    assert.equal(fs.existsSync(resultFile), false);
 
     fs.writeFileSync(receipt, JSON.stringify({...revisions, magelens: {...revisions.magelens, commit: 'b'.repeat(40)}}));
     const mismatchedRevision = verify(noHits);
@@ -407,15 +501,27 @@ echo "$url" >> "$ARCHIVES/downloads"
 name=\${url%/tar.gz/*}
 cp "$ARCHIVES/\${name##*/}.tar.gz" "$2"
 `, {mode: 0o755});
+    const installer = fs.readFileSync(projectFile('bin/install'), 'utf8');
+    const setup = installer.slice(installer.indexOf('mkdir -p src/app/code'),
+        installer.indexOf('dc run --rm --no-deps runner node bin/prepare.cjs --plain'));
     const install = (theme = 'luma') => spawnSync('bash', ['-euc', `
         ROOT=$(dirname "$(dirname "$1")")
-        source "$1"
-        dc() { printf '%s\\n' "$PINS"; }
+        demo=1 migrated=0 HYVA_VERSION=test
+        dc() {
+            case "$*" in
+                *--pins) printf '%s\\n' "$PINS" ;;
+                *--check) [[ -f '${themeMenu}' ]] ;;
+                *"composer update"*)
+                    echo composer
+                    mkdir -p "$(dirname '${themeMenu}')"
+                    cp "$ARCHIVES/customer-menu.phtml" '${themeMenu}' ;;
+            esac
+        }
         say() { :; }
         download_with_retry() { "$@"; }
         fail() { echo "$*" >&2; exit 1; }
-        install_demo
-    `, 'bash', projectFile('bin/install-demo')], {
+        ${setup}
+    `, 'bash', projectFile('bin/install')], {
         cwd: directory, encoding: 'utf8',
         env: {...process.env, MAGELENS_RUNNER: 'playwright', MAGELENS_THEME: theme, ARCHIVES: archives,
             PINS: [samples.commit, blog.commit, blog.version, blogHyva.commit, blogHyva.version].join(' '),
@@ -461,15 +567,20 @@ test('demo reinstall restores a removed spec and preserves existing user files',
 
     const fixture = path.join(module, 'Test/Playwright/fixtures.cjs');
     write(fixture, 'custom fixtures');
-    const changed = install();
-    assert.notEqual(changed.status, 0);
-    assert.match(changed.stderr, /differs from SampleTests/);
+    for (const theme of ['luma', 'hyva']) {
+        const changed = install(theme);
+        assert.notEqual(changed.status, 0);
+        assert.match(changed.stderr, /differs from SampleTests/);
+        assert.doesNotMatch(changed.stdout, /composer/);
+    }
     assert.equal(fs.readFileSync(fixture, 'utf8'), 'custom fixtures');
     assert.equal(fs.readdirSync(path.join(directory, '.runtime')).length, 0);
 });
 
 test('a Luma demo reinstalled with Hyva adds the Hyva blog module and leaves the blog unchanged', t => {
-    const {module, hyva, install, downloads} = demoProject(t);
+    const {module, hyva, install, downloads, write, directory} = demoProject(t);
+    const original = '<button @click="toggleOpen">Account</button>\n';
+    write('archives/customer-menu.phtml', original);
     const luma = install('luma');
     assert.equal(luma.status, 0, luma.stderr);
     assert.equal(fs.existsSync(hyva), false);
@@ -478,14 +589,31 @@ test('a Luma demo reinstalled with Hyva adds the Hyva blog module and leaves the
     const before = contents(module);
     const reinstall = install('hyva');
     assert.equal(reinstall.status, 0, reinstall.stderr);
+    assert.match(reinstall.stdout, /composer/);
     assert.equal(fs.readFileSync(path.join(hyva, '.magelens-demo'), 'utf8'), pins.blogHyva.commit + '\n');
     assert.equal(fs.readFileSync(path.join(hyva, 'registration.php'), 'utf8'), 'hyva registration');
+    assert.equal(fs.readFileSync(path.join(directory, 'src', menu), 'utf8'), original);
+    const layout = fs.readFileSync(path.join(hyva, 'view/frontend/layout/hyva_blog_post_view.xml'), 'utf8');
+    assert.match(layout, /name="header.customer" template="MageOS_BlogHyva::header\/customer-menu.phtml"/);
     assert.deepEqual(contents(module), before);
     const url = (repository, {commit}) => `https://codeload.github.com/${repository}/tar.gz/${commit}`;
     assert.deepEqual(downloads(), [
         url('MageLens/SampleTests', pins.samples), url('mage-os-lab/module-blog', pins.blog),
         url('MageLens/SampleTests', pins.samples), url('mage-os-lab/module-blog-hyva', pins.blogHyva)
     ]);
+});
+
+test('the Hyvä demo restores a missing menu and preserves local edits', t => {
+    const {directory, install, write} = demoProject(t);
+    write('archives/customer-menu.phtml', 'original');
+    const copy = path.join(directory, 'src', menu);
+    assert.equal(install('hyva').status, 0);
+    fs.unlinkSync(copy);
+    assert.equal(install('hyva').status, 0);
+    assert.equal(fs.readFileSync(copy, 'utf8'), 'original');
+    fs.writeFileSync(copy, 'custom');
+    assert.match(install('hyva').stderr, /differs from the demo/);
+    assert.equal(fs.readFileSync(copy, 'utf8'), 'custom');
 });
 
 for (const [link, marker] of [['MageOS'], ['MageOS/Blog', 'blog'], ['MageOS/BlogHyva', 'blogHyva']]) {

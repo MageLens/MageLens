@@ -3,8 +3,8 @@
   "qualificationPhp": "8.4",
   "samples": {
     "repository": "MageLens/SampleTests",
-    "tag": "3.0.0",
-    "commit": "90e2f81c8e96561beb6b702aa480221061f18afe"
+    "tag": "3.1.0",
+    "commit": "64b53b2b702296ee7f106e2048d24589698e0dee"
   },
   "blog": {
     "repository": "mage-os-lab/module-blog",

@@ -6,7 +6,11 @@ License: see LICENSE in the repository root.
 
 # Release notes
 
-## 1.12.0 - Unreleased
+## 1.12.1 - Unreleased
+
+- Measure Hyvä CSP template execution in the Blog demo. SampleTests 3.1.0 opens and closes My Account while reading a published article. The Cypress and Playwright reports now show which Alpine bindings ran in the original customer menu template. ([#234](https://github.com/MageLens/MageLens/issues/234))
+
+## 1.12.0 - Prerelease
 
 - Move the `--demo` installation to Mage-OS Blog 2.0.0 and SampleTests 3.0.0 on Luma and Hyvä CSP, and add Hyvä CSP to the published [demo reports](https://magelens.github.io/MageLens/). An installation with the previous Magefan Blog demo cannot be converted; use a separate MageLens project. ([#183](https://github.com/MageLens/MageLens/issues/183))
 - Identify configuration drift during PHP and XML validation, accept restored overrides with new row IDs or timestamps, and keep independent reports available when a run is incomplete. ([#229](https://github.com/MageLens/MageLens/issues/229))
