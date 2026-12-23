@@ -67,6 +67,7 @@ function template(value) {
         source: digest(value.source), kind: digest(value.kind), engine: digest(value.engine),
         engines: sort(array(value.engines).map(digest)), instrumented: value.instrumented, status: value.status,
         warnings: sort(array(value.unsupportedDirectives || []).map(digest)), executionUnsupported: digest(value.executionUnsupported || ''),
+        measurementLimitations: sort(array(value.measurementLimitations ?? []).map(digest)),
         statements: sort(array(value.statements).map(templateCounter)),
         functions: sort(array(value.functions).map(templateCounter)),
         branches: sort(array(value.branches).map(templateCounter)),

@@ -54,6 +54,20 @@ function writeTemplates(directory, data, covered = 2) {
         '<script type="application/json" id="coverage-data">' + JSON.stringify(tree) + '</script>');
 }
 
+test('Hyvä reports must agree on measurement limitations regardless of warning order', t => {
+    const directory = workspace(t);
+    for (const name of cases) report(directory, name, 2);
+    const data = templateReport(directory);
+    const warnings = data.templates[0].measurementLimitations;
+    warnings.push('Late x-if marker', 'Late x-model marker');
+    writeTemplates(path.join(directory, 'demo-report-hyva-playwright-attempt-2'), data);
+    assert.match(assemble(directory).stderr, /Hyvä template coverage differs/);
+    warnings.reverse();
+    writeTemplates(path.join(directory, 'demo-report-hyva-cypress-attempt-2'), data);
+    const result = assemble(directory);
+    assert.equal(result.status, 0, result.stderr);
+});
+
 test('both Hyvä runners must cover the original menu bindings and report measured template lines', t => {
     const directory = workspace(t);
     for (const name of cases) report(directory, name, 2);
@@ -487,15 +501,27 @@ echo "$url" >> "$ARCHIVES/downloads"
 name=\${url%/tar.gz/*}
 cp "$ARCHIVES/\${name##*/}.tar.gz" "$2"
 `, {mode: 0o755});
+    const installer = fs.readFileSync(projectFile('bin/install'), 'utf8');
+    const setup = installer.slice(installer.indexOf('mkdir -p src/app/code'),
+        installer.indexOf('dc run --rm --no-deps runner node bin/prepare.cjs --plain'));
     const install = (theme = 'luma') => spawnSync('bash', ['-euc', `
         ROOT=$(dirname "$(dirname "$1")")
-        source "$1"
-        dc() { printf '%s\\n' "$PINS"; }
+        demo=1 migrated=0 HYVA_VERSION=test
+        dc() {
+            case "$*" in
+                *--pins) printf '%s\\n' "$PINS" ;;
+                *--check) [[ -f '${themeMenu}' ]] ;;
+                *"composer update"*)
+                    echo composer
+                    mkdir -p "$(dirname '${themeMenu}')"
+                    cp "$ARCHIVES/customer-menu.phtml" '${themeMenu}' ;;
+            esac
+        }
         say() { :; }
         download_with_retry() { "$@"; }
         fail() { echo "$*" >&2; exit 1; }
-        install_demo
-    `, 'bash', projectFile('bin/install-demo')], {
+        ${setup}
+    `, 'bash', projectFile('bin/install')], {
         cwd: directory, encoding: 'utf8',
         env: {...process.env, MAGELENS_RUNNER: 'playwright', MAGELENS_THEME: theme, ARCHIVES: archives,
             PINS: [samples.commit, blog.commit, blog.version, blogHyva.commit, blogHyva.version].join(' '),
@@ -541,9 +567,12 @@ test('demo reinstall restores a removed spec and preserves existing user files',
 
     const fixture = path.join(module, 'Test/Playwright/fixtures.cjs');
     write(fixture, 'custom fixtures');
-    const changed = install();
-    assert.notEqual(changed.status, 0);
-    assert.match(changed.stderr, /differs from SampleTests/);
+    for (const theme of ['luma', 'hyva']) {
+        const changed = install(theme);
+        assert.notEqual(changed.status, 0);
+        assert.match(changed.stderr, /differs from SampleTests/);
+        assert.doesNotMatch(changed.stdout, /composer/);
+    }
     assert.equal(fs.readFileSync(fixture, 'utf8'), 'custom fixtures');
     assert.equal(fs.readdirSync(path.join(directory, '.runtime')).length, 0);
 });
@@ -551,7 +580,7 @@ test('demo reinstall restores a removed spec and preserves existing user files',
 test('a Luma demo reinstalled with Hyva adds the Hyva blog module and leaves the blog unchanged', t => {
     const {module, hyva, install, downloads, write, directory} = demoProject(t);
     const original = '<button @click="toggleOpen">Account</button>\n';
-    write(themeMenu, original);
+    write('archives/customer-menu.phtml', original);
     const luma = install('luma');
     assert.equal(luma.status, 0, luma.stderr);
     assert.equal(fs.existsSync(hyva), false);
@@ -560,6 +589,7 @@ test('a Luma demo reinstalled with Hyva adds the Hyva blog module and leaves the
     const before = contents(module);
     const reinstall = install('hyva');
     assert.equal(reinstall.status, 0, reinstall.stderr);
+    assert.match(reinstall.stdout, /composer/);
     assert.equal(fs.readFileSync(path.join(hyva, '.magelens-demo'), 'utf8'), pins.blogHyva.commit + '\n');
     assert.equal(fs.readFileSync(path.join(hyva, 'registration.php'), 'utf8'), 'hyva registration');
     assert.equal(fs.readFileSync(path.join(directory, 'src', menu), 'utf8'), original);
@@ -575,7 +605,7 @@ test('a Luma demo reinstalled with Hyva adds the Hyva blog module and leaves the
 
 test('the Hyvä demo restores a missing menu and preserves local edits', t => {
     const {directory, install, write} = demoProject(t);
-    write(themeMenu, 'original');
+    write('archives/customer-menu.phtml', 'original');
     const copy = path.join(directory, 'src', menu);
     assert.equal(install('hyva').status, 0);
     fs.unlinkSync(copy);

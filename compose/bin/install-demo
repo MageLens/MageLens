@@ -91,22 +91,25 @@ install_demo() (
     if [[ "$MAGELENS_THEME" == hyva ]]; then
         install_demo_module mage-os-lab/module-blog-hyva "$hyva_sha" "$hyva_version" "$hyva"
 
-        # Render Hyvä's own menu on demo articles from app/code so its Alpine
-        # bindings are measured without changing the project's coverage scope.
         local view="$hyva/view/frontend"
-        local menu=src/vendor/hyva-themes/magento2-default-theme-csp/Magento_Customer/templates/header/customer-menu.phtml
         local layout="$ROOT/docker/demo/hyva_blog_post_view.xml"
         for relative in "$hyva/view" "$view" "$view/layout" "$view/templates" "$view/templates/header"; do
             [[ ! -L "$relative" ]] || fail "Cannot install the demo through symlink $relative."
         done
         mkdir -p "$view/layout" "$view/templates/header"
-        copy_demo_file "$menu" "$view/templates/header"
         copy_demo_file "$layout" "$view/layout"
     fi
 
     mkdir -p "$module/Test"
     cp -Rn "$suite" "$module/Test/"
 )
+
+install_demo_menu() {
+    # After Composer installs Hyvä, render its unchanged menu on demo articles
+    # from app/code so the normal coverage scope includes its Alpine bindings.
+    local menu=src/vendor/hyva-themes/magento2-default-theme-csp/Magento_Customer/templates/header/customer-menu.phtml
+    copy_demo_file "$menu" src/app/code/MageOS/BlogHyva/view/frontend/templates/header
+}
 
 record_demo_revisions() {
     local revision receipt

@@ -209,17 +209,18 @@ dc stop -t 60 app phpfpm
 say "Preparing local $store_label source in src/ (preserving an existing installation)"
 dc run --rm --no-deps workspace
 mkdir -p src/app/code
+if (( demo )); then
+    say 'Installing Mage-OS Blog and sample tests'
+    source "$ROOT/bin/install-demo"
+    install_demo
+fi
 if [[ "$MAGELENS_THEME" == hyva && $migrated == 0 ]]; then
     say "Installing Hyva $HYVA_VERSION"
     if ! dc run --rm --no-deps phpfpm php /application/docker/php/install-hyva.php --check; then
         dc run --rm --no-deps phpfpm php /application/docker/php/install-hyva.php
         dc run --rm --no-deps phpfpm composer update 'hyva-themes/*' --with-dependencies --prefer-dist --no-interaction --no-progress
     fi
-fi
-if (( demo )); then
-    say 'Installing Mage-OS Blog and sample tests'
-    source "$ROOT/bin/install-demo"
-    install_demo
+    if (( demo )); then install_demo_menu; fi
 fi
 dc run --rm --no-deps runner node bin/prepare.cjs --plain
 if (( demo )); then record_demo_revisions; fi
