@@ -235,6 +235,22 @@ function xmlStableManifest(array $manifest, array $addedScopeKeys, array $runtim
     return $manifest;
 }
 
+// Fingerprint inputs before postprocessing. A database base URL can change
+// the expansion of a different XML leaf without changing its source.
+// ConfigCache checks the postprocessed generation that serves each read.
+function xmlConfigurationSnapshot(\Magento\Config\App\Config\Type\System\Reader $reader, array $origins): array
+{
+    $fresh = $reader->read();
+    $leaves = Xml::leaves($fresh);
+    $hashes = [];
+    foreach ($origins as $key => $id) {
+        $hashes[$key] = hash('sha256', json_encode($leaves[$key] ?? null, JSON_THROW_ON_ERROR));
+    }
+    $codes = [];
+    foreach (['websites', 'stores'] as $type) $codes[$type] = array_fill_keys(array_keys($fresh[$type] ?? []), true);
+    return [$hashes, $codes];
+}
+
 function prepareXmlManifests($om, array $run): array
 {
     $files = []; $ids = []; $providers = [];
@@ -333,15 +349,8 @@ function prepareXmlManifests($om, array $run): array
     }
     ksort($origins);
 
-    // Compare observed cached values against a fresh read through the platform's
-    // own processors. A stale cache cannot credit a newly edited XML declaration.
-    $fresh = $om->get(\Magento\Config\App\Config\Type\System\Reader::class)->read();
-    $fresh = $om->get('systemConfigPostProcessorComposite')->process($fresh);
-    $freshLeaves = Xml::leaves($fresh);
-    $valueHashes = [];
-    foreach ($origins as $key => $id) {
-        $valueHashes[$key] = hash('sha256', json_encode($freshLeaves[$key] ?? null, JSON_THROW_ON_ERROR));
-    }
+    $systemReader = $om->get(\Magento\Config\App\Config\Type\System\Reader::class);
+    [$valueHashes, $scopeCodes] = xmlConfigurationSnapshot($systemReader, $origins);
     $fields = []; $activeSystem = [];
     foreach (['global', 'adminhtml'] as $scope) foreach ($originalResolver->get('system.xml', $scope) as $file => $source) {
         $providers[$file] = hash('sha256', $source);
@@ -398,8 +407,6 @@ function prepareXmlManifests($om, array $run): array
         $scopes['stores'][(string) $store->getId()] = $store->getCode();
         $storeWebsites[(string) $store->getId()] = (string) $store->getWebsiteId();
     }
-    $scopeCodes = [];
-    foreach (['websites', 'stores'] as $type) $scopeCodes[$type] = array_fill_keys(array_keys($fresh[$type] ?? []), true);
     [$preferences, $snapshots] = PreferenceManifest::prepare($om, $files, $areas);
     [$plugins, $pluginProviders] = PluginManifest::prepare($om, $files, array_keys($run['sources']), snapshots: $snapshots, areas: $areas);
     $providers += $snapshots[3] ?? [];
