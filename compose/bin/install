@@ -209,6 +209,7 @@ dc stop -t 60 app phpfpm
 say "Preparing local $store_label source in src/ (preserving an existing installation)"
 dc run --rm --no-deps workspace
 mkdir -p src/app/code
+rm -f .runtime/vendor-roots.json
 if (( demo )); then
     say 'Installing Mage-OS Blog and sample tests'
     source "$ROOT/bin/install-demo"

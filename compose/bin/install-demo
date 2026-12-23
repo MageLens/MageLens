@@ -80,6 +80,7 @@ install_demo() (
     install_demo_module mage-os-lab/module-blog "$blog_sha" "$blog_version" "$module"
     if [[ "$MAGELENS_THEME" == hyva ]]; then
         install_demo_module mage-os-lab/module-blog-hyva "$hyva_sha" "$hyva_version" "$hyva"
+        printf '%s\n' '["vendor/hyva-themes/magento2-default-theme-csp/Magento_Customer/templates/header"]' > .runtime/vendor-roots.json
     fi
 
     mkdir -p "$module/Test"

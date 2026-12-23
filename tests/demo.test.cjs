@@ -53,31 +53,23 @@ function writeTemplates(directory, data, covered = 2) {
         '<script type="application/json" id="coverage-data">' + JSON.stringify(tree) + '</script>');
 }
 
-test('Hyvä demo adds the customer header once without changing other installations or configured roots', t => {
-    const directory = workspace(t);
+test('only the Hyvä demo provides default vendor roots and explicit configuration takes priority', t => {
+    const {directory, install, write} = demoProject(t);
     const {discover} = require(projectFile('bin/project.cjs'));
     const cwd = process.cwd();
-    const previous = process.env.MAGELENS_THEME;
-    t.after(() => {
-        process.chdir(cwd);
-        if (previous === undefined) delete process.env.MAGELENS_THEME;
-        else process.env.MAGELENS_THEME = previous;
-    });
     process.chdir(directory);
-    const module = 'src/app/code/MageOS/BlogHyva';
-    fs.mkdirSync(module, {recursive: true});
-    fs.mkdirSync('src/' + header, {recursive: true});
-    process.env.MAGELENS_THEME = 'hyva';
+    t.after(() => process.chdir(cwd));
+    write('src/' + menu, '');
+    write('coverage.config.json', JSON.stringify({vendorRoots: []}));
+    const luma = install('luma');
+    assert.equal(luma.status, 0, luma.stderr);
     assert.deepEqual(discover().roots, ['app/code']);
-    fs.writeFileSync(module + '/.magelens-demo', pins.blogHyva.commit);
+    const hyva = install('hyva');
+    assert.equal(hyva.status, 0, hyva.stderr);
     assert.deepEqual(discover().roots, ['app/code', header]);
-    process.env.MAGELENS_THEME = 'luma';
-    assert.deepEqual(discover().roots, ['app/code']);
-    process.env.MAGELENS_THEME = 'hyva';
-    for (const root of [header, header.split('/Magento_Customer')[0]]) {
-        fs.writeFileSync('coverage.config.json', JSON.stringify({vendorRoots: [root]}));
-        assert.deepEqual(discover().roots, ['app/code', root]);
-    }
+    const theme = header.split('/Magento_Customer')[0];
+    write('coverage.config.json', JSON.stringify({vendorRoots: [theme]}));
+    assert.deepEqual(discover().roots, ['app/code', theme]);
 });
 
 test('both Hyvä runners must cover the original menu bindings and report measured template lines', t => {
