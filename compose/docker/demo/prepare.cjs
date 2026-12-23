@@ -9,7 +9,10 @@ const {randomBytes} = require('node:crypto');
 const [variant, journey] = process.argv.slice(2);
 process.env.MAGENTO_ROOT = '/var/www/html';
 const suite = `/source/app/code/MageOS/Blog/Test/${variant}/fixtures.cjs`;
-if (journey) {
+if (journey === '--restore-show-author') {
+    // Older installed suites have no Show Author journey or cleanup hook.
+    require(suite).restoreShowAuthor?.();
+} else if (journey) {
     const editor = '/bootstrap/demo-editor';
     if (!fs.existsSync(editor)) {
         fs.writeFileSync(editor, randomBytes(18).toString('hex') + 'Aa1!', {mode: 0o600, flag: 'wx'});

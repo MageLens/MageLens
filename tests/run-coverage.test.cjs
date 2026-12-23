@@ -287,6 +287,24 @@ test(`${runner}: demo install with only a custom spec runs without sample data`,
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, 'coverage/project-fixtures.json'))), {});
 });
 
+for (const failure of ['xml-drift', 'finalize', 'interrupt', 'terminate', 'restore']) {
+    test(runner + ' cleans up Show Author on ' + failure + ' and blocks publication on cleanup failure', t => {
+        const result = workflow(t, ['--start'], failure, false, runner, '7', directory => {
+            demoInstallation(directory, runner);
+            fs.appendFileSync(path.join(directory, 'docker/demo/run.sh'), [
+                'case "$2" in',
+                '    --restore-show-author) [[ "$TEST_FAILURE" != restore ]] ;;',
+                '    bin/*) case "$TEST_FAILURE" in interrupt) exit 130 ;; terminate) exit 143 ;; esac ;;',
+                'esac'
+            ].join('\n'));
+        });
+        assert.notEqual(result.status, 0);
+        if (failure === 'interrupt' || failure === 'terminate') assert.equal(result.status, failure === 'interrupt' ? 130 : 143);
+        assert.match(result.calls, /demo (Cypress|Playwright) bin\/run-[\s\S]*collection\.php stop[\s\S]*demo \1 --restore-show-author/);
+        assert.doesNotMatch(result.calls, /public-report\.cjs/);
+    });
+}
+
 for (const spec of ['blog', 'blog-admin', 'store/appStateMutation']) {
     test(`${runner}: ${spec} alone runs without pre-seeded data`, t => {
         const result = workflow(t, ['--start'], '', false, runner, '7', directory => {
@@ -298,6 +316,7 @@ for (const spec of ['blog', 'blog-admin', 'store/appStateMutation']) {
         });
         assert.equal(result.status, 0, result.stderr);
         assert.match(result.calls, /demo (Cypress|Playwright) --configure-store[\s\S]*xml-manifest\.php[\s\S]*collection\.php start[\s\S]*demo \1 bin\/run-(browser|playwright)\.cjs/);
+        assert.match(result.calls, /xml-manifest\.php check[\s\S]*finalize\.cjs[\s\S]*--restore-show-author[\s\S]*public-report\.cjs/);
         assert.doesNotMatch(result.calls, /demo-fixtures|--write\b(?!-selection)/);
         assert.equal(fs.existsSync(path.join(result.directory, '.runtime/demo-fixtures.json')), false);
     });

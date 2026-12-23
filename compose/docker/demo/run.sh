@@ -12,6 +12,10 @@ variant=$1
 shift
 shop=$(php_exec bash /application/docker/php/base-url.sh --print)
 shop_env=(-e MAGENTO_BASE_URL="$shop" -e MAGENTO_DB_HOST=db -e MAGENTO_ADMIN_USER="${MAGENTO_ADMIN_USER:-application}")
+if [[ "$1" == --restore-show-author ]]; then
+    php_exec "${shop_env[@]}" node /application/docker/demo/prepare.cjs "$variant" "$1" </dev/null
+    exit 0
+fi
 if [[ "$1" == --configure-store ]]; then
     MAGELENS_MAGERUN_PREPARE=1 ./bin/n98-magerun2 </dev/null >&2
     php_exec "${shop_env[@]}" node /application/docker/demo/prepare.cjs "$variant" </dev/null

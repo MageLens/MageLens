@@ -122,6 +122,7 @@ fi
 php_exec php /application/docker/php/collection.php stop || fail 'Cannot prepare PHP collection. If services are stopped, use --start.'
 report_ready=0
 suite_started=0
+demo_variant=''
 report_url=''
 # With --measure one writer process in the runner records each stage as the run goes on
 # (bin/measure.cjs); events reach it through a FIFO, so a stage costs no extra docker exec.
@@ -199,6 +200,9 @@ cleanup() {
         cleanup_coverage --stop-suite || result=1
     else
         cleanup_coverage || result=1
+    fi
+    if [[ -n "$demo_variant" ]]; then
+        bash "$ROOT/docker/demo/run.sh" "$demo_variant" --restore-show-author || result=1
     fi
     trap 'exit 130' INT
     trap - TERM

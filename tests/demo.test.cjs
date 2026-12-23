@@ -717,6 +717,10 @@ web_exec() { echo test-ca; }
 php_exec() {
     if [[ "$1" == bash ]]; then echo https://shop.test/; return; fi
     [[ -e prepared && "$*" == *"MAGENTO_BASE_URL=https://shop.test/ -e MAGENTO_DB_HOST=db -e MAGENTO_ADMIN_USER=application"* ]] || return 1
+    if [[ "\${@: -1}" == --restore-show-author ]]; then
+        echo restored >> requests
+        return
+    fi
     if [[ "\${@: -1}" == Playwright ]]; then
         [[ "$*" != *MAGENTO_CA_FILE* ]] || return 1
         echo configured >> requests
@@ -747,8 +751,10 @@ const assert = require('node:assert/strict');
     assert.equal(setup.status, 0, setup.stderr);
     const result = run('suite.cjs');
     assert.equal(result.status, 23, result.stderr);
+    const cleanup = run('--restore-show-author');
+    assert.equal(cleanup.status, 0, cleanup.stderr);
     assert.doesNotMatch(result.stdout + result.stderr, /private-result/);
     assert.equal(fs.readFileSync(path.join(directory, 'requests'), 'utf8'),
-        'configured\nPlaywright article\nPlaywright invalid\nPlaywright htmlAudit\n');
+        'configured\nPlaywright article\nPlaywright invalid\nPlaywright htmlAudit\nrestored\n');
     assert.ok(!fs.readdirSync(directory).some(file => file.startsWith('magelens-demo.')));
 });
