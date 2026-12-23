@@ -20,6 +20,16 @@ install_demo_module() {
     mv "$source" "$path"
 }
 
+copy_demo_file() {
+    local source=$1 target="$2/${1##*/}"
+    [[ ! -L "$target" ]] || fail "Cannot install the demo through symlink $target."
+    if [[ -e "$target" ]]; then
+        cmp -s "$source" "$target" || fail "$target differs from the demo. Use a separate project."
+    else
+        cp "$source" "$target"
+    fi
+}
+
 install_demo() (
     local pins samples_sha blog_sha blog_version hyva_sha hyva_version
     pins=$(dc run --rm --no-deps -T phpfpm php /application/docker/php/demo-pins.php --pins)
@@ -80,7 +90,18 @@ install_demo() (
     install_demo_module mage-os-lab/module-blog "$blog_sha" "$blog_version" "$module"
     if [[ "$MAGELENS_THEME" == hyva ]]; then
         install_demo_module mage-os-lab/module-blog-hyva "$hyva_sha" "$hyva_version" "$hyva"
-        printf '%s\n' '["vendor/hyva-themes/magento2-default-theme-csp/Magento_Customer/templates/header"]' > .runtime/vendor-roots.json
+
+        # Render Hyvä's own menu on demo articles from app/code so its Alpine
+        # bindings are measured without changing the project's coverage scope.
+        local view="$hyva/view/frontend"
+        local menu=src/vendor/hyva-themes/magento2-default-theme-csp/Magento_Customer/templates/header/customer-menu.phtml
+        local layout="$ROOT/docker/demo/hyva_blog_post_view.xml"
+        for relative in "$hyva/view" "$view" "$view/layout" "$view/templates" "$view/templates/header"; do
+            [[ ! -L "$relative" ]] || fail "Cannot install the demo through symlink $relative."
+        done
+        mkdir -p "$view/layout" "$view/templates/header"
+        copy_demo_file "$menu" "$view/templates/header"
+        copy_demo_file "$layout" "$view/layout"
     fi
 
     mkdir -p "$module/Test"

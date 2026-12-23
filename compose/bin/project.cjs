@@ -6,12 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 function readCoverageConfig() {
-    const config = fs.existsSync('coverage.config.json') ? JSON.parse(fs.readFileSync('coverage.config.json', 'utf8')) : {};
-    const defaults = '.runtime/vendor-roots.json';
-    if (!config.vendorRoots?.length && fs.existsSync(defaults)) {
-        config.vendorRoots = JSON.parse(fs.readFileSync(defaults, 'utf8'));
-    }
-    return config;
+    return fs.existsSync('coverage.config.json') ? JSON.parse(fs.readFileSync('coverage.config.json', 'utf8')) : {};
 }
 
 function warmupPaths(fixtures) {

@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {templateSnapshot} = require('../ci/report-equivalence.cjs');
 
-const menu = 'vendor/hyva-themes/magento2-default-theme-csp/Magento_Customer/templates/header/customer-menu.phtml';
+const menu = 'app/code/MageOS/BlogHyva/view/frontend/templates/header/customer-menu.phtml';
 const positive = value => Number.isSafeInteger(value) && value > 0;
 
 function verifyTemplates(site, sources) {

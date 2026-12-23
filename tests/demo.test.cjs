@@ -30,7 +30,8 @@ function workspace(t) {
     return directory;
 }
 
-const header = 'vendor/hyva-themes/magento2-default-theme-csp/Magento_Customer/templates/header';
+const themeMenu = 'src/vendor/hyva-themes/magento2-default-theme-csp/Magento_Customer/templates/header/customer-menu.phtml';
+const header = 'app/code/MageOS/BlogHyva/view/frontend/templates/header';
 const menu = header + '/customer-menu.phtml';
 
 function templateReport(directory, clicks = 2, show = 3) {
@@ -52,25 +53,6 @@ function writeTemplates(directory, data, covered = 2) {
     fs.writeFileSync(path.join(directory, 'combined/language-template.html'),
         '<script type="application/json" id="coverage-data">' + JSON.stringify(tree) + '</script>');
 }
-
-test('only the Hyvä demo provides default vendor roots and explicit configuration takes priority', t => {
-    const {directory, install, write} = demoProject(t);
-    const {discover} = require(projectFile('bin/project.cjs'));
-    const cwd = process.cwd();
-    process.chdir(directory);
-    t.after(() => process.chdir(cwd));
-    write('src/' + menu, '');
-    write('coverage.config.json', JSON.stringify({vendorRoots: []}));
-    const luma = install('luma');
-    assert.equal(luma.status, 0, luma.stderr);
-    assert.deepEqual(discover().roots, ['app/code']);
-    const hyva = install('hyva');
-    assert.equal(hyva.status, 0, hyva.stderr);
-    assert.deepEqual(discover().roots, ['app/code', header]);
-    const theme = header.split('/Magento_Customer')[0];
-    write('coverage.config.json', JSON.stringify({vendorRoots: [theme]}));
-    assert.deepEqual(discover().roots, ['app/code', theme]);
-});
 
 test('both Hyvä runners must cover the original menu bindings and report measured template lines', t => {
     const directory = workspace(t);
@@ -567,7 +549,9 @@ test('demo reinstall restores a removed spec and preserves existing user files',
 });
 
 test('a Luma demo reinstalled with Hyva adds the Hyva blog module and leaves the blog unchanged', t => {
-    const {module, hyva, install, downloads} = demoProject(t);
+    const {module, hyva, install, downloads, write, directory} = demoProject(t);
+    const original = '<button @click="toggleOpen">Account</button>\n';
+    write(themeMenu, original);
     const luma = install('luma');
     assert.equal(luma.status, 0, luma.stderr);
     assert.equal(fs.existsSync(hyva), false);
@@ -578,12 +562,28 @@ test('a Luma demo reinstalled with Hyva adds the Hyva blog module and leaves the
     assert.equal(reinstall.status, 0, reinstall.stderr);
     assert.equal(fs.readFileSync(path.join(hyva, '.magelens-demo'), 'utf8'), pins.blogHyva.commit + '\n');
     assert.equal(fs.readFileSync(path.join(hyva, 'registration.php'), 'utf8'), 'hyva registration');
+    assert.equal(fs.readFileSync(path.join(directory, 'src', menu), 'utf8'), original);
+    const layout = fs.readFileSync(path.join(hyva, 'view/frontend/layout/hyva_blog_post_view.xml'), 'utf8');
+    assert.match(layout, /name="header.customer" template="MageOS_BlogHyva::header\/customer-menu.phtml"/);
     assert.deepEqual(contents(module), before);
     const url = (repository, {commit}) => `https://codeload.github.com/${repository}/tar.gz/${commit}`;
     assert.deepEqual(downloads(), [
         url('MageLens/SampleTests', pins.samples), url('mage-os-lab/module-blog', pins.blog),
         url('MageLens/SampleTests', pins.samples), url('mage-os-lab/module-blog-hyva', pins.blogHyva)
     ]);
+});
+
+test('the Hyvä demo restores a missing menu and preserves local edits', t => {
+    const {directory, install, write} = demoProject(t);
+    write(themeMenu, 'original');
+    const copy = path.join(directory, 'src', menu);
+    assert.equal(install('hyva').status, 0);
+    fs.unlinkSync(copy);
+    assert.equal(install('hyva').status, 0);
+    assert.equal(fs.readFileSync(copy, 'utf8'), 'original');
+    fs.writeFileSync(copy, 'custom');
+    assert.match(install('hyva').stderr, /differs from the demo/);
+    assert.equal(fs.readFileSync(copy, 'utf8'), 'custom');
 });
 
 for (const [link, marker] of [['MageOS'], ['MageOS/Blog', 'blog'], ['MageOS/BlogHyva', 'blogHyva']]) {
