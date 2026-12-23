@@ -287,14 +287,14 @@ test(`${runner}: demo install with only a custom spec runs without sample data`,
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, 'coverage/project-fixtures.json'))), {});
 });
 
-for (const adminOnly of [false, true]) {
-    test(`${runner}: ${adminOnly ? 'Admin-only' : 'storefront'} sample runs without pre-seeded data`, t => {
+for (const spec of ['blog', 'blog-admin', 'store/appStateMutation']) {
+    test(`${runner}: ${spec} alone runs without pre-seeded data`, t => {
         const result = workflow(t, ['--start'], '', false, runner, '7', directory => {
-            const module = demoInstallation(directory, runner, !adminOnly);
-            if (adminOnly) {
-                const admin = runner === 'playwright' ? 'Playwright/blog-admin.spec.js' : 'Cypress/blog-admin.cy.js';
-                fs.writeFileSync(path.join(module, 'Test', admin), '');
-            }
+            const module = demoInstallation(directory, runner, false);
+            const file = runner === 'playwright' ? `Playwright/${spec}.spec.js` : `Cypress/${spec}.cy.js`;
+            const target = path.join(module, 'Test', file);
+            fs.mkdirSync(path.dirname(target), {recursive: true});
+            fs.writeFileSync(target, '');
         });
         assert.equal(result.status, 0, result.stderr);
         assert.match(result.calls, /demo (Cypress|Playwright) --configure-store[\s\S]*xml-manifest\.php[\s\S]*collection\.php start[\s\S]*demo \1 bin\/run-(browser|playwright)\.cjs/);

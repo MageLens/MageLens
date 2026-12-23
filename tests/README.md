@@ -120,7 +120,7 @@ The first deployment requires **Settings → Pages → Source → GitHub Actions
 
 Use **Re-run all jobs** to retry the same candidate with the same SampleTests release. Each attempt writes its own MageLens artifacts. Push a fresh candidate when any pin changes. [GitHub Actions rerun instructions](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs#re-running-all-the-jobs-in-a-workflow)
 
-To reproduce a PR run, fetch its merge candidate from MageLens while it is available and check out `magelens.commit` from `demo-combination.json` in a separate project. For a prerelease run, check out its MageLens tag and confirm it matches `magelens.commit`. From `compose/`, run `./install.sh --mageos --demo --php PHP_SERIES` with `pins.qualificationPhp` from the manifest. Add `--playwright` for Playwright and `--hyva` for Hyvä CSP. Verify the report produced by the installer, including all 10 journeys and the duplicate-attribute HTML audit. Run `./bin/run-coverage` again to check that SampleTests can reuse its data.
+To reproduce a PR run, fetch its merge candidate from MageLens while it is available and check out `magelens.commit` from `demo-combination.json` in a separate project. For a prerelease run, check out its MageLens tag and confirm it matches `magelens.commit`. From `compose/`, run `./install.sh --mageos --demo --php PHP_SERIES` with `pins.qualificationPhp` from the manifest. Add `--playwright` for Playwright and `--hyva` for Hyvä CSP. Verify the report produced by the installer, including all 11 journeys and the duplicate-attribute HTML audit. Run `./bin/run-coverage` again to check that SampleTests can reuse its data.
 
 ## Existing harness
 

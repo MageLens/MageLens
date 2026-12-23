@@ -3,8 +3,8 @@
   "qualificationPhp": "8.4",
   "samples": {
     "repository": "MageLens/SampleTests",
-    "tag": "3.1.0",
-    "commit": "64b53b2b702296ee7f106e2048d24589698e0dee"
+    "tag": "3.2.0",
+    "commit": "18ffc9aed828ded86606317bbf94d16d50e9a079"
   },
   "blog": {
     "repository": "mage-os-lab/module-blog",
@@ -18,6 +18,7 @@
   },
   "journeys": [
     "filters category articles and keeps unpublished content private",
+    "hides the byline when Show Author is disabled for the store view",
     "lets a reader discover another published article through its tag",
     "lets a reader find an article by its body text",
     "lets a reader open a published article from the blog",
