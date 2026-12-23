@@ -73,10 +73,11 @@ reject() {
 }
 
 php_tool theme-scope > .runtime/active-themes.json
-for scenario in control existing restored added removed locked unlocked source; do
+for scenario in control existing restored added updated removed revealed locked unlocked source; do
     echo "Checking configuration finalization: $scenario"
     sql "DELETE FROM core_config_data WHERE $row"
     if [[ $scenario == existing || $scenario == restored ]]; then magento config:set "$path" Journal; fi
+    if [[ $scenario == updated || $scenario == revealed ]]; then magento config:set "$path" Temporary; fi
     magento cache:clean config
     ./bin/runner node bin/prepare.cjs --theme-roots .runtime/active-themes.json
     php_tool xml-manifest
@@ -84,7 +85,8 @@ for scenario in control existing restored added removed locked unlocked source; 
     php_tool collection start
     token=$(cat coverage/.active-run)
     case "$scenario" in
-        added|removed) magento config:set "$path" Journal ;;
+        added|removed|updated) magento config:set "$path" Journal ;;
+        revealed) sql "DELETE FROM core_config_data WHERE $row" ;;
         locked|unlocked)
             magento config:set --lock-env "$path" Journal
             magento app:config:import --no-interaction
@@ -117,20 +119,14 @@ for scenario in control existing restored added removed locked unlocked source; 
             reject "$expected" php_tool xml-manifest check
             restore_deployment
         fi
-    elif [[ $scenario == added ]]; then
-        php_tool report
-        expected="database override added default/0 $path"
-        reject "$expected" php_tool xml-manifest check
-    else
-        php_tool report
-        php_tool xml-manifest check
-        ./bin/runner node bin/report-xml.cjs
-    fi
-    if [[ $scenario == locked || $scenario == source || $scenario == added ]]; then
         reject "$expected" ./bin/runner node bin/report-xml.cjs
         reject "$expected" ./bin/runner node bin/finalize.cjs
         reject "$expected" ./bin/runner node bin/check-coverage-inputs.cjs coverage
         [[ ! -e coverage/xml/coverage.json && ! -e coverage/summary.json ]]
+    else
+        php_tool report
+        php_tool xml-manifest check
+        ./bin/runner node bin/report-xml.cjs
     fi
     ./bin/runner node tests/verify-config-drift.cjs "$scenario" "$backup"
 done

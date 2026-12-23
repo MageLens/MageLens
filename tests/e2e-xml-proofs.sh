@@ -234,12 +234,8 @@ prove_native_configuration_cache() (
     ./bin/application-compose exec -T phpfpm php /application/docker/php/report.php
     cache_proof check-php "$token"
     sql "INSERT INTO core_config_data (scope, scope_id, path, value) VALUES ('default', 0, '$path', 'Journal')"
-    if check=$(./bin/application-compose exec -T phpfpm php /application/docker/php/xml-manifest.php check 2>&1); then
-        printf 'Finalization accepted an unrestored configuration value.\n' >&2
-        return 1
-    fi
-    grep -qF 'XML configuration, scope or provenance changed during collection' <<< "$check"
-    sql "DELETE FROM core_config_data WHERE scope = 'default' AND scope_id = 0 AND path = '$path'"
+    # Leave the equal-valued override in place. Finalization must preserve
+    # the distinct XML, external and uncertain reads observed above.
     ./bin/application-compose exec -T phpfpm php /application/docker/php/xml-manifest.php check
     ./bin/runner node bin/report-xml.cjs > /dev/null
     ./bin/runner node -e '
@@ -278,6 +274,7 @@ prove_native_configuration_cache() (
         assert.deepEqual([...proofs].sort(), ["database", "deployment", "fresh", "uncertain", "xml"].flatMap(step => [`${step}/default`, `${step}/stores`]));
         assert.ok(report.warnings.some(warning => warning.declaration === heading.id && /provenance/.test(warning.reason)));
     '
+    [[ "$(sql "SELECT COUNT(*) FROM core_config_data WHERE scope = 'default' AND scope_id = 0 AND path = '$path'")" == 1 ]]
     printf 'Verified XML, database, deployment and uncertain cache generations across native PHP requests.\n'
 )
 

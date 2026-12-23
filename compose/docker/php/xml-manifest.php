@@ -28,8 +28,25 @@ function xmlConfigurationRows(array $rows, array $files): array
         if (!Xml::configurationAffects($paths, $path)) continue;
         $group = Xml::configurationAffects($themePaths, $path) ? 'theme' : 'values';
         $scope = $row['scope'] . '/' . $row['scope_id'];
-        $result[$group][$scope][hash('sha256', $path)] = hash('sha256', json_encode($row['value'], JSON_THROW_ON_ERROR));
+        $key = hash('sha256', $path);
+        $digest = hash('sha256', json_encode($row['value'], JSON_THROW_ON_ERROR));
+        if ($group === 'theme') {
+            $result['theme'][$scope][$key] = $digest;
+            continue;
+        }
+        // Index by affected XML leaf. A parent write can mask several leaves,
+        // and a child write can turn a scalar into a subtree.
+        foreach ($paths as $leaf => $tracked) {
+            if ($tracked && ($path === $leaf || str_starts_with($path, "$leaf/") || str_starts_with($leaf, "$path/"))) {
+                $result['values'][$scope][hash('sha256', $leaf)][$key] = $digest;
+            }
+        }
     }
+    foreach ($result['values'] as &$leaves) {
+        foreach ($leaves as &$rowsByPath) ksort($rowsByPath);
+        unset($rowsByPath);
+    }
+    unset($leaves);
     foreach ($result as &$scopes) {
         ksort($scopes);
         foreach ($scopes as &$overrides) ksort($overrides);
@@ -99,7 +116,7 @@ function xmlManifestDifference(array $start, array $now): ?string
         return coverageDeploymentDifference((array) $before['deployment'], (array) $after['deployment']);
     }
     $startScopes = ['default/0' => true];
-    $addedScopeIds = $addedScopeKeys = [];
+    $addedScopeKeys = [];
     // The theme selection of scopes that existed at the start must not change. An
     // active store, added or not, may use only themes that were prepared for the run.
     foreach (['store_website' => 'websites', 'store' => 'stores'] as $table => $scope) {
@@ -116,7 +133,6 @@ function xmlManifestDifference(array $start, array $now): ?string
         foreach (array_diff_key($now['scopes'][$scope] ?? [], $rows) as $id => $code) {
             $code = strtolower($code);
             if (in_array($code, $knownCodes, true)) continue;
-            $addedScopeIds["$scope/$id"] = true;
             $addedScopeKeys["$scope/$code"] = true;
             // Magento also indexes scoped values by the numeric ID. Keep any
             // alias that already identified a scope when collection started.
@@ -127,11 +143,19 @@ function xmlManifestDifference(array $start, array $now): ?string
     $new = array_intersect_key($after['theme'], $startScopes);
     if ($old !== $new) return 'theme selection ' . xmlOverrideDifference($start, $old, $new);
     if (array_diff($after['themes'], $before['themes'])) return 'active theme outside prepared themes';
-    $old = array_diff_key($before['values'], $addedScopeIds);
-    $new = array_diff_key($after['values'], $addedScopeIds);
-    if ($old !== $new) return 'database override ' . xmlOverrideDifference($start, $old, $new);
-    $old = xmlManifestWithoutAddedScopes($start, $addedScopeKeys);
-    $new = xmlManifestWithoutAddedScopes($now, $addedScopeKeys);
+    // Read attribution comes from the serving cache generation. Only the
+    // derived fallback entries for changed rows can differ at finalization.
+    $runtime = [];
+    foreach ($startScopes as $scope => $_) {
+        $old = $before['values'][$scope] ?? [];
+        $new = $after['values'][$scope] ?? [];
+        if ($old === $new) continue;
+        foreach ($old + $new as $leaf => $_) {
+            if (($old[$leaf] ?? null) !== ($new[$leaf] ?? null)) $runtime[$scope][$leaf] = true;
+        }
+    }
+    $old = xmlStableManifest($start, $addedScopeKeys, $runtime);
+    $new = xmlStableManifest($now, $addedScopeKeys, $runtime);
     return $old === $new ? null : xmlProvenanceDifference($start, $old, $new);
 }
 
@@ -176,12 +200,30 @@ function xmlProvenanceDifference(array $start, array $old, array $new): string
     return 'XML manifest provenance changed';
 }
 
-function xmlManifestWithoutAddedScopes(array $manifest, array $addedScopeKeys): array
+function xmlStableManifest(array $manifest, array $addedScopeKeys, array $runtime): array
 {
+    $affected = ['default' => $runtime['default/0'] ?? []];
+    foreach (['websites', 'stores'] as $type) {
+        foreach ($manifest['scopes'][$type] ?? [] as $id => $code) {
+            $leaves = $runtime["$type/$id"] ?? [];
+            if ($type === 'stores') {
+                $website = $manifest['storeWebsites'][$id] ?? null;
+                $leaves += $runtime["websites/$website"] ?? [];
+            }
+            $affected["$type/$id"] = $affected["$type/" . strtolower($code)] = $leaves;
+        }
+    }
     unset($manifest['id'], $manifest['configuration'], $manifest['scopes'], $manifest['scopeCodes'], $manifest['storeWebsites']);
-    $keep = static function (string $key) use ($addedScopeKeys): bool {
-        [$type, $code] = explode('/', $key, 3);
-        return !isset($addedScopeKeys[$type . '/' . strtolower($code)]);
+    $keep = static function (string $key) use ($addedScopeKeys, $affected): bool {
+        [$type, $path] = explode('/', $key, 2);
+        $scope = $type;
+        if ($type !== 'default') {
+            [$code, $path] = explode('/', $path, 2);
+            $scope .= '/' . strtolower($code);
+            if (isset($addedScopeKeys[$scope])) return false;
+        }
+        $leaf = hash('sha256', $path);
+        return !isset($affected['default'][$leaf]) && !isset($affected[$scope][$leaf]);
     };
     foreach (['origins', 'valueHashes'] as $field) {
         $manifest[$field] = array_filter($manifest[$field], $keep, ARRAY_FILTER_USE_KEY);
