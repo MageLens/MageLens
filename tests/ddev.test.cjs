@@ -47,9 +47,32 @@ test('the DDEV runner belongs to the project and reaches the store through the D
     assert.equal(runner.volumes.find(v => v.target === '/workspace/src').read_only, true);
 });
 
+test('the DDEV runner service runs the selected browser runner, Playwright by default', () => {
+    const options = {workspace: '/work/magelens', source: '/shop', runner: 'runner:1',
+        url: 'https://shop.ddev.site:30001/', uid: 501, gid: 20, name: 'shop', phpVersion: '8.4'};
+    assert.equal(overlay(options, []).services.runner.environment.MAGELENS_RUNNER, 'playwright');
+    const {environment} = overlay({...options, browser: 'cypress'}, []).services.runner;
+    assert.equal(environment.MAGELENS_RUNNER, 'cypress');
+    assert.equal(environment.CYPRESS_BASE_URL, 'https://shop.ddev.site:30001/');
+    const {volumes} = overlay({...options, browser: 'cypress'}, []).services.runner;
+    assert.deepEqual(volumes.find(volume => volume.target === '/workspace/cypress.config.cjs'), {type: 'bind',
+        source: '/work/magelens/cypress.config.cjs', target: '/workspace/cypress.config.cjs', read_only: true, bind: {create_host_path: false}});
+    // Cypress writes failure screenshots and downloads under the read-only cypress/ mount. Every runner can write
+    // there, so preparation can clear screenshots a previous Cypress run left in the same checkout.
+    for (const runner of [overlay(options, []).services.runner, overlay({...options, browser: 'cypress'}, []).services.runner]) {
+        assert.equal(runner.volumes.find(volume => volume.target === '/workspace/cypress').read_only, true);
+        for (const directory of ['cypress/screenshots', 'cypress/downloads']) {
+            assert.deepEqual(runner.volumes.find(volume => volume.target === '/workspace/' + directory), {type: 'bind',
+                source: '/work/magelens/' + directory, target: '/workspace/' + directory, read_only: false,
+                bind: {create_host_path: false}});
+        }
+    }
+});
+
 test('ddev-coverage rejects a relative project path and unknown options before touching the project', () => {
     const command = path.resolve(__dirname, '../compose/bin/ddev-coverage');
-    for (const args of [[], ['shop'], ['/shop', '--start'], ['/shop', '--restore', 'extra']]) {
+    for (const args of [[], ['shop'], ['/shop', '--start'], ['/shop', '--restore', 'extra'], ['/shop', '--cypress', '--restore'],
+        ['/shop', '--restore', '--cypress'], ['/shop', '--cypress', '--cypress'], ['/shop', '--cypress', '--include-machine-report', 'extra']]) {
         const result = spawnSync(command, args, {encoding: 'utf8', env: {...process.env, PATH: '/usr/bin:/bin'}});
         assert.equal(result.status, 1, args.join(' '));
         assert.match(result.stderr, /Usage: bin\/ddev-coverage/);
@@ -70,11 +93,11 @@ function launcherFixture(t) {
     const overrideContents = 'services:\n  web:\n    build:\n      args:\n        MAGELENS_TEST_OVERRIDE: preserve\n';
     const trace = path.join(dir, 'trace');
     const original = 'sha256:' + 'a'.repeat(64);
-    for (const file of ['dependencies.yaml', 'bin/common', 'bin/dependencies', 'bin/coverage-cleanup', 'bin/host-process',
+    for (const file of ['dependencies.yaml', 'bin/common', 'bin/dependencies', 'bin/coverage-cleanup', 'bin/host-process', 'bin/adapter-arguments',
         'bin/ddev-coverage', 'bin/run-coverage', 'docker/warden/runner-image', 'docker/ddev/adapter.sh',
         'docker/ddev/Dockerfile', 'docker/php/storefront-ready.sh', 'docker/php/store-preflight.php',
         ...['composer.json', 'composer.lock', 'coverage.ini', 'collect.php', 'php-layout-compatibility.php',
-            'collection.php'].map(file => 'docker/php/' + file)]) {
+            'collection.php', 'opentelemetry-receiver-filter.patch'].map(file => 'docker/php/' + file)]) {
         const target = path.join(workspace, file);
         fs.mkdirSync(path.dirname(target), {recursive: true});
         fs.copyFileSync(path.resolve(__dirname, '../compose', file), target);
@@ -116,8 +139,8 @@ case "$1 $2" in
         if [[ $3 == -i ]]; then shift 6; exec "$NODE_BIN" "$@"; fi
         case "$*" in
             *'bin/image-inputs.cjs inputs'*) echo fingerprint ;;
-            *'MAGELENS_IMAGE_PLATFORM'*) echo 'ghcr.io/magelens/runner-playwright@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' ;;
-            *'docker/ddev/overlay.cjs '*" ghcr.io/magelens/runner-playwright@"*) echo '{}' ;;
+            *'MAGELENS_IMAGE_PLATFORM'*) echo "ghcr.io/magelens/runner-\${@: -1}@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ;;
+            *'docker/ddev/overlay.cjs '*" ghcr.io/magelens/runner-"*@*) echo "docker \${*: -3}" >> "$TRACE"; echo '{}' ;;
             *) exit 2 ;;
         esac ;;
     'ps -aq') ;;
@@ -137,6 +160,8 @@ esac
     stub('ddev', `
 echo "$*" >> "$TRACE"
 if [[ $1 == debug ]]; then
+    # This command can start the Mutagen daemon, which would keep the workspace lock after the launcher exits.
+    if [[ /dev/fd/9 -ef "$WORKSPACE/.runtime" ]]; then echo 'mutagen inherited the launcher lock' >&2; exit 1; fi
     [[ \${MUTAGEN:-} != session ]] || echo 'URL: docker://ddev-shop-web/var/www/html'
 elif [[ $1 == exec && $3 == web ]]; then
     export DDEV_PROJECT=shop DDEV_PHP_VERSION=8.4 DDEV_PRIMARY_URL=https://shop.ddev.site
@@ -208,6 +233,61 @@ fi
     return {workspace, project, runtime, session, workflow, lease, overlay, projectOverride, overrideContents, original, env, run,
         calls: () => fs.readFileSync(trace, 'utf8')};
 }
+
+test('DDEV runs the Cypress suite with --cypress and Playwright without it', t => {
+    const {workspace, run, calls} = launcherFixture(t);
+    for (const [args, browser] of [[[], 'playwright'], [['--cypress'], 'cypress'],
+        [['--include-machine-report', '--cypress'], 'cypress'], [['--cypress', '--include-machine-report'], 'cypress']]) {
+        const result = run(args);
+        assert.equal(result.status, 1, result.stderr);
+        assert.match(result.stderr, /entered coverage discovery/, args.join(' '));
+        // The overlay receives the runner image and runner for both stages; discovery runs the same runner.
+        assert.match(calls(), new RegExp(`^docker 8\\.4 runner ${browser}$`, 'm'));
+        assert.match(calls(), new RegExp(`^docker 8\\.4 prepared ${browser}$`, 'm'));
+        assert.match(calls(), new RegExp(`bin/project\\.cjs' '${browser}'`));
+        for (const directory of ['cypress/screenshots', 'cypress/downloads']) {
+            assert.ok(fs.statSync(path.join(workspace, directory)).isDirectory(), args.join(' '));
+        }
+        fs.rmSync(path.join(workspace, 'cypress'), {recursive: true, force: true});
+    }
+});
+
+test('run-coverage rejects an unknown adapter browser runner before discovery', () => {
+    const result = spawnSync(path.resolve(__dirname, '../compose/bin/run-coverage'), [], {encoding: 'utf8',
+        env: {...process.env, MAGELENS_STORE_ADAPTER: 'ddev', MAGELENS_STORE_RUNNER: 'webdriver', MAGELENS_DDEV_PROJECT: '/nonexistent'}});
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /Unknown browser runner: webdriver/);
+});
+
+for (const directory of ['coverage', '.nyc_output', 'cypress', 'cypress/screenshots', 'cypress/downloads']) {
+    test(`DDEV refuses a symlinked ${directory} directory before changing the project`, t => {
+        const {workspace, project, session, lease, overlay, run, calls} = launcherFixture(t);
+        const target = path.join(workspace, directory);
+        fs.mkdirSync(path.dirname(target), {recursive: true});
+        fs.symlinkSync(project, target);
+        const before = fs.readdirSync(project);
+        const result = run(['--cypress']);
+        assert.equal(result.status, 1, result.stderr);
+        assert.match(result.stderr, new RegExp(`directory ${directory} must not be a symlink`));
+        assert.doesNotMatch(calls(), /^(start|restart)\b/m);
+        assert.deepEqual(fs.readdirSync(project), before);
+        for (const entry of [session, lease, overlay]) assert.equal(fs.existsSync(entry), false, entry);
+    });
+}
+
+test('DDEV rejects invalid record storage before attachment but still allows recovery', t => {
+    const {session, workflow, lease, overlay, run, calls} = launcherFixture(t);
+    const invalid = {MAGELENS_RECORDS: 'zip'};
+    const result = run([], invalid);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /MAGELENS_RECORDS must be raw or compressed/);
+    assert.equal(calls(), '');
+    for (const entry of [session, lease, overlay, workflow]) assert.equal(fs.existsSync(entry), false, entry);
+    fs.mkdirSync(session);
+    const restore = run(['--restore'], invalid);
+    assert.equal(restore.status, 0, restore.stderr);
+    assert.equal(fs.existsSync(session), false);
+});
 
 test('DDEV refuses a busy workspace and Mutagen stores before changing the project', t => {
     const {session, workflow, lease, overlay, run, calls} = launcherFixture(t);

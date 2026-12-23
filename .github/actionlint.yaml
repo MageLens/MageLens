@@ -1,0 +1,9 @@
+# Copyright (c)  MageLens
+# SPDX-License-Identifier: Elastic-2.0
+# License: see LICENSE in the repository root.
+
+# actionlint 1.7.12 does not know the documented concurrency queue property yet.
+paths:
+  .github/workflows/claim-issue.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'

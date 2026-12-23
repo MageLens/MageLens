@@ -15,6 +15,22 @@ test('Warden uses the exact adapter from the pinned Core package', () => {
     assert.deepEqual(fs.readFileSync(core), fs.readFileSync(path.resolve(__dirname, '../compose/docker/warden/adapter.sh')));
 });
 
+test('Warden installs only missing build tools and propagates package failures', () => {
+    const recipe = fs.readFileSync(path.resolve(__dirname, '../compose/docker/warden/Dockerfile'), 'utf8');
+    const step = recipe.replace(/\\\n/g, ' ').split('\n').find(line => line.startsWith('RUN ') && line.includes('dnf install'));
+    const run = (missing, status = 0) => spawnSync('sh', ['-c', [
+        'rpm() { case " $missing " in *" $3 "*) return 1;; esac; }',
+        'dnf() { echo "$*"; if [ "$1" = install ]; then return "$status"; fi; }',
+        step.slice(4)
+    ].join('\n')], {encoding: 'utf8', env: {missing, status: String(status)}});
+    for (const missing of ['', 'diffutils', 'gcc make autoconf diffutils patch tar gzip']) {
+        const result = run(missing);
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.stdout, missing ? 'install -y ' + missing + '\nclean all\n' : '');
+    }
+    assert.equal(run('gcc patch', 7).status, 7);
+});
+
 test('PHP and nginx share disposable source and static files, and the runner reads the original source', () => {
     const workspace = '/work/magelens';
     const source = '/shop/web';
@@ -76,7 +92,7 @@ function recoveryFixture(t) {
     fs.mkdirSync(lease, {recursive: true});
     fs.mkdirSync(path.join(workspace, 'coverage'));
     fs.writeFileSync(path.join(project, '.env'), 'WARDEN_ENV_NAME=shop\nWARDEN_ENV_TYPE=magento2\n');
-    for (const file of ['dependencies.yaml', 'bin/common', 'bin/dependencies', 'bin/coverage-cleanup', 'bin/host-process',
+    for (const file of ['dependencies.yaml', 'bin/common', 'bin/dependencies', 'bin/coverage-cleanup', 'bin/host-process', 'bin/adapter-arguments',
         'bin/warden-coverage', 'bin/run-coverage', 'docker/warden/adapter.sh',
         'docker/warden/magelens-warden-compose', 'docker/warden/runner-image',
         'docker/php/storefront-ready.sh', 'docker/php/store-preflight.php']) {
@@ -84,7 +100,7 @@ function recoveryFixture(t) {
         fs.mkdirSync(path.dirname(target), {recursive: true});
         fs.copyFileSync(path.resolve(__dirname, '../compose', file), target);
     }
-    // Keep the 30-second readiness deadline test deterministic.
+    // Keep the readiness deadline tests deterministic.
     const startup = path.join(dir, 'bash-env');
     fs.writeFileSync(startup, 'sleep() { SECONDS=$((SECONDS + 10)); }\n');
     fs.writeFileSync(path.join(dir, 'warden'), `#!/bin/bash
@@ -197,15 +213,31 @@ else if (!['info', 'network', 'image', 'ps', 'rm', 'tag', 'build'].includes(comm
         calls: () => fs.readFileSync(trace, 'utf8').trim().split('\n').map(JSON.parse)};
 }
 
+test('Warden rejects invalid record storage before attachment but still allows recovery', t => {
+    const {project, session, lease, command, env, run} = recoveryFixture(t);
+    env.MAGELENS_RECORDS = 'zip';
+    const restore = run();
+    assert.equal(restore.status, 0, restore.stderr);
+    assert.equal(fs.existsSync(session), false);
+    assert.equal(fs.existsSync(lease), false);
+    fs.writeFileSync(env.TRACE, '');
+    const result = spawnSync(command, [project], {encoding: 'utf8', env});
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /MAGELENS_RECORDS must be raw or compressed/);
+    assert.equal(fs.readFileSync(env.TRACE, 'utf8'), '');
+    for (const entry of [session, lease]) assert.equal(fs.existsSync(entry), false, entry);
+});
+
 test('Warden can retry after host process lookup fails and enter coverage discovery through ps', t => {
-    const {project, runtime, session, lease, command, env, startup, calls} = recoveryFixture(t);
+    const {workspace, project, runtime, session, lease, command, env, startup, calls} = recoveryFixture(t);
     fs.rmdirSync(session);
     fs.rmdirSync(lease);
     fs.mkdirSync(path.join(project, 'app/etc'), {recursive: true});
     fs.writeFileSync(path.join(project, 'app/etc/env.php'), '<?php return [];\n');
     fs.appendFileSync(startup, 'OSTYPE=darwin\nif [[ $WARDEN_TEST_PS_FAIL == 1 ]]; then ps() { return 1; }; fi\n');
-    const launch = psFail => spawnSync(command, [project], {encoding: 'utf8', timeout: 10000, env: {...env,
-        WARDEN_TEST_ATTACH: '1', WARDEN_TEST_PS_FAIL: psFail, HTTP_RESPONSES: '["200"]'}});
+    // A runner selection left in the environment does not change Warden: only --cypress selects Cypress.
+    const launch = (psFail, ...options) => spawnSync(command, [project, ...options], {encoding: 'utf8', timeout: 10000, env: {...env,
+        WARDEN_TEST_ATTACH: '1', WARDEN_TEST_PS_FAIL: psFail, HTTP_RESPONSES: '["200"]', MAGELENS_STORE_RUNNER: 'cypress'}});
     const failed = launch('1');
     assert.equal(failed.status, 1, failed.stderr);
     assert.match(failed.stderr, /Could not identify the Warden coverage launcher process/);
@@ -216,8 +248,60 @@ test('Warden can retry after host process lookup fails and enter coverage discov
     assert.match(result.stderr, /entered Warden coverage discovery/);
     assert.doesNotMatch(result.stderr, /Restore incomplete/);
     assert.ok(calls().some(call => call.includes('docker/warden/overlay.cjs')));
+    assert.ok(calls().some(call => call.includes('inputs') && call.includes('runner-playwright')));
+    assert.ok(!calls().some(call => call.includes('runner-cypress')));
+    for (const directory of ['cypress/screenshots', 'cypress/downloads']) {
+        assert.ok(fs.statSync(path.join(workspace, directory)).isDirectory(), 'Mount source for the shared runner overlay');
+    }
     for (const entry of [session, lease, path.join(runtime, 'workflow.lock')]) assert.equal(fs.existsSync(entry), false);
+
+    for (const options of [['--cypress'], ['--include-machine-report', '--cypress']]) {
+        const previous = calls().length;
+        const cypress = launch('0', ...options);
+        assert.equal(cypress.status, 1, cypress.stderr);
+        assert.match(cypress.stderr, /entered Warden coverage discovery/, options.join(' '));
+        const latest = calls().slice(previous);
+        assert.ok(latest.some(call => call.includes('inputs') && call.includes('runner-cypress')));
+        assert.ok(latest.some(call => call.includes('docker/warden/overlay.cjs') && call.at(-1) === 'cypress'));
+        for (const entry of [session, lease, path.join(runtime, 'workflow.lock')]) assert.equal(fs.existsSync(entry), false);
+    }
 });
+
+test('warden-coverage rejects a relative project path and unknown options before touching the project', () => {
+    const command = path.resolve(__dirname, '../compose/bin/warden-coverage');
+    for (const args of [[], ['shop'], ['/shop', '--start'], ['/shop', '--restore', 'extra'], ['/shop', '--cypress', '--restore'],
+        ['/shop', '--restore', '--cypress'], ['/shop', '--cypress', '--cypress'], ['/shop', '--cypress', '--include-machine-report', 'extra'],
+        ['/shop', '--include-machine-report', '--restore'], ['/shop', '--include-machine-report', '--include-machine-report']]) {
+        const result = spawnSync(command, args, {encoding: 'utf8', env: {...process.env, PATH: '/usr/bin:/bin'}});
+        assert.equal(result.status, 1, args.join(' '));
+        assert.match(result.stderr, /Usage: bin\/warden-coverage/);
+    }
+    const help = spawnSync(command, ['--help'], {encoding: 'utf8', env: {...process.env, PATH: '/usr/bin:/bin'}});
+    assert.equal(help.status, 0, help.stderr);
+    assert.match(help.stdout, /^Usage: bin\/warden-coverage \/absolute\/warden\/project \(\[--cypress\] \[--include-machine-report\] \| --restore\)$/m);
+});
+
+for (const directory of ['coverage', '.nyc_output', 'cypress', 'cypress/screenshots', 'cypress/downloads']) {
+    test(`Warden refuses a symlinked ${directory} directory before changing the project`, t => {
+        const {workspace, project, runtime, session, lease, command, env, calls} = recoveryFixture(t);
+        fs.rmdirSync(session);
+        fs.rmdirSync(lease);
+        fs.mkdirSync(path.join(project, 'app/etc'), {recursive: true});
+        fs.writeFileSync(path.join(project, 'app/etc/env.php'), '<?php return [];\n');
+        const target = path.join(workspace, directory);
+        fs.mkdirSync(path.dirname(target), {recursive: true});
+        fs.rmSync(target, {recursive: true, force: true});
+        fs.symlinkSync(project, target);
+        const before = fs.readdirSync(project);
+        const result = spawnSync(command, [project], {encoding: 'utf8', timeout: 10000,
+            env: {...env, WARDEN_TEST_ATTACH: '1', HTTP_RESPONSES: '["200"]'}});
+        assert.equal(result.status, 1, result.stderr);
+        assert.match(result.stderr, new RegExp(`directory ${directory} must not be a symlink`));
+        assert.ok(!calls().some(call => ['up', 'build', 'tag'].some(action => call.includes(action))));
+        assert.deepEqual(fs.readdirSync(project), before);
+        for (const entry of [session, lease, path.join(runtime, 'workflow.lock')]) assert.equal(fs.existsSync(entry), false, entry);
+    });
+}
 
 test('Warden recovery uses ps to distinguish active sessions from stale PIDs without Linux procfs', t => {
     const {runtime, session, lease, run, attached, startup, calls} = recoveryFixture(t);
@@ -268,6 +352,15 @@ for (const record of ['pid', 'coverage.pid']) {
         for (const entry of [session, lease, path.join(runtime, 'workflow.lock')]) assert.ok(fs.existsSync(entry), entry);
     });
 }
+
+test('Warden recovery allows stock PHP startup to outlast the first 30 seconds of 502s', t => {
+    const {session, run, attached, calls} = recoveryFixture(t);
+    attached();
+    const recovered = run(['502', '502', '502', '502', '200']);
+    assert.equal(recovered.status, 0, recovered.stderr);
+    assert.equal(calls().filter(call => call[0] === 'curl').length, 5);
+    assert.equal(fs.existsSync(session), false);
+});
 
 test('Warden recovery waits through a Traefik 404 and requires a successful storefront response', t => {
     const {session, runtime, lease, run, attached, calls} = recoveryFixture(t);

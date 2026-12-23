@@ -53,7 +53,7 @@
       {
         "path": "vendor/hyva-themes/magento2-default-theme-csp/Magento_PageBuilder/web/js/jarallax-video.js",
         "replacement": "vendor/hyva-themes/magento2-default-theme-csp/Magento_PageBuilder/web/js/jarallax-video.min.js",
-        "reason": "Inactive alternative distribution (v2.0.3). The Hyva parallax template references jarallax-video.min.js (v1.0.1)."
+        "reason": "Duplicate distribution build. Hyva templates reference the .min.js runtime asset."
       }
     ],
     "requiredExecuted": [

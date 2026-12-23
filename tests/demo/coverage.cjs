@@ -7,7 +7,7 @@ const {projectFile} = require('../project-path.cjs');
 const pins = require(projectFile('docker/demo.lock.json'));
 
 const controllerFiles = ['Post/View.php', 'Category/View.php']
-    .map(file => 'app/code/Magefan/Blog/Controller/' + file);
+    .map(file => 'app/code/MageOS/Blog/Controller/' + file);
 
 function validateCoverage(coverage) {
     const {controllers, covered, total, percent} = coverage;

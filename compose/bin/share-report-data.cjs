@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {checkValidation} = require('./check-coverage-inputs.cjs');
 const {readXmlJson} = require('./xml-report/json.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const {familyOutcomes} = require('./xml-family-report.cjs');
+const {templateReport, inventoryNote} = require('./template-report.cjs');
 const {isShareablePath} = require('./share-report-source.cjs');
 
 function counts({covered, total}) {
@@ -45,11 +47,12 @@ function shareReportData(coverageDir) {
     }
 
     const run = read('run.json');
+    checkValidation(run);
     const summary = read('summary.json');
     const php = read('php/coverage-summary.json');
     const javascript = read('js/coverage-summary.json');
     const scope = read('javascript-scope.json');
-    const templates = read('templates/coverage-summary.json');
+    const templates = templateReport(read('templates/coverage-summary.json'));
     if (!run.id || summary.run !== run.id || php.run !== run.id || scope.run !== run.id) {
         throw new Error('Coverage reports belong to different runs.');
     }
@@ -79,6 +82,7 @@ function shareReportData(coverageDir) {
         section('PHP lines', php, phpFiles),
         section('JavaScript statements', javascript.total.statements, jsFiles),
         {...section('Template executable lines', templates.lines, templateFiles),
+            note: templates.status === 'inventory_only' ? inventoryNote : null,
             warningCount: templates.templates.reduce((sum, entry) =>
                 sum + warningCount(entry.unsupportedDirectives) + (entry.executionUnsupported ? 1 : 0), 0)
                 + warningCount(templates.scripts?.unsupported) + warningCount(templates.scripts?.generated)}

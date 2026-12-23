@@ -1,6 +1,6 @@
 <?php
 /*
- * SPDX-FileCopyrightText: Private Entrepreneur Vitalii Boiko
+ * Copyright (c)  MageLens
  * SPDX-License-Identifier: Elastic-2.0
  * License: see LICENSE in the repository root.
  */
@@ -36,14 +36,14 @@ function sourcePlatform(string $root): string
 function checkSourcePlatform(string $root, string $expected): void
 {
     if (!in_array($expected, ['magento', 'mageos'], true) || sourcePlatform($root) !== $expected) {
-        throw new RuntimeException('The project in src/ uses a different platform. Use --mageos for Mage-OS or omit it for Magento. Changing platforms requires a separate installation.');
+        throw new RuntimeException('The project in src/ uses a different platform. Use --mageos for Mage-OS or --magento for Magento Open Source. Changing platforms requires a separate installation.');
     }
 }
 
 function sourceVersion(string $root): string
 {
     $project = json_decode(file_get_contents("$root/composer.json"), true, flags: JSON_THROW_ON_ERROR);
-    foreach (['mage-os/product-community-edition', 'magento/product-community-edition', 'magento/product-enterprise-edition'] as $package) {
+    foreach (['mage-os/product-community-edition', 'magento/product-enterprise-edition', 'magento/product-community-edition'] as $package) {
         if (isset($project['require'][$package]) && preg_match('/^\d+\.\d+\.\d+(?:-p\d+)?$/D', $project['require'][$package])) {
             return $project['require'][$package];
         }
@@ -190,10 +190,12 @@ if (realpath($_SERVER['SCRIPT_FILENAME']) === __FILE__) {
             atomicSourceWrite("$argv[2]/.magelens-source.json", json_encode(sourceInventory($argv[2]), JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR) . "\n");
         } elseif (($argv[1] ?? '') === 'sync' && count($argv) === 4) {
             syncSource($argv[2], $argv[3]);
+        } elseif (($argv[1] ?? '') === 'platform' && count($argv) === 3) {
+            echo sourcePlatform($argv[2]), "\n";
         } elseif (($argv[1] ?? '') === 'check-platform' && count($argv) === 4) {
             checkSourcePlatform($argv[2], $argv[3]);
         } else {
-            throw new RuntimeException('Usage: sync-source.php inventory SOURCE | sync SOURCE TARGET | check-platform SOURCE PLATFORM');
+            throw new RuntimeException('Usage: sync-source.php inventory SOURCE | sync SOURCE TARGET | platform SOURCE | check-platform SOURCE PLATFORM');
         }
     } catch (Throwable $error) {
         fwrite(STDERR, $error->getMessage() . "\n");

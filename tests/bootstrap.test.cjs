@@ -26,6 +26,11 @@ function workspace(t, options = {}) {
     if (!options.missingInstaller) {
         fs.writeFileSync(path.join(source, 'install.sh'), `#!/usr/bin/env bash
 set -euo pipefail
+if [[ "\${1:-}" == --from-markshust && "$3" == --dry-run ]]; then
+    [[ "$MAGELENS_PREVIEW_DIRECTORY" == "$PWD" ]]
+    echo "$2"
+    exit 0
+fi
 printf '%s\\n' "$@" > arguments
 read -r answer
 printf '%s\\n' "$answer" > answer
@@ -143,4 +148,12 @@ test('bootstrap still installs flat archives from previously published releases'
     const result = fixture.run({input: 'legacy answer\n'});
     assert.equal(result.status, 0, result.stderr);
     assert.equal(fs.readFileSync(path.join(fixture.destination, 'answer'), 'utf8'), 'legacy answer\n');
+});
+
+test('bootstrap previews the sibling project without populating the destination', t => {
+    const fixture = workspace(t);
+    const result = fixture.run({mode: 'command', args: ['--from-markshust', '../my shop', '--dry-run']});
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /\.\.\/my shop/);
+    assert.deepEqual(fs.readdirSync(fixture.destination), []);
 });

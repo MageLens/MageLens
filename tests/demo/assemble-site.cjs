@@ -15,9 +15,18 @@ for (const [name, {source}] of reports) {
 const cases = [...reports.keys()];
 fs.writeFileSync(path.join(output, 'publication.json'), JSON.stringify({commit, cases, matrixResult}, null, 2) + '\n');
 
+const themes = {luma: 'Luma', hyva: 'Hyvä CSP'};
 const runners = {cypress: 'Cypress', playwright: 'Playwright'};
-const links = [...reports].map(([name, {result}]) =>
-    `<a href="${name}/index.html">${runners[result.runner]}</a>`);
+const sections = Object.entries(themes).flatMap(([theme, heading]) => {
+    const links = [...reports].filter(([, {result}]) => result.theme === theme)
+        .map(([name, {result}]) => `<a href="${name}/index.html">${runners[result.runner]}</a>`);
+    return links.length ? [`<section>
+<h2>${heading}</h2>
+<nav aria-label="Demo coverage reports for Mage-OS on ${heading}">
+${links.join('\n')}
+</nav>
+</section>`] : [];
+});
 
 // Every report ships the same stylesheet, even when only part of the matrix is available.
 fs.writeFileSync(path.join(output, 'index.html'), `<!doctype html>
@@ -38,9 +47,7 @@ a:hover, a:focus-visible { background: var(--coverage-breadcrumbs); }
 <body>
 <main>
 <h1>MageLens demo coverage reports</h1>
-${matrixResult === 'failure' ? '<p>One or more demo jobs failed. Reports shown passed coverage validation.</p>\n' : ''}<nav aria-label="Demo coverage reports for Mage-OS on Luma">
-${links.join('\n')}
-</nav>
+${matrixResult === 'failure' ? '<p>One or more demo jobs failed. Reports shown passed coverage validation.</p>\n' : ''}${sections.join('\n')}
 </main>
 </body>
 </html>\n`);

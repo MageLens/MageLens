@@ -8,52 +8,31 @@ source "$(dirname "$0")/common"
 series=$MAGELENS_PHP_SERIES
 context="$ROOT/.runtime/docker-magento/images/php/$series"
 recipe="$context/Dockerfile"
-# Keep all of the pinned upstream recipe's extensions, tools, and FPM settings.
+# Keep the pinned recipe's extensions, tools and FPM settings except for Blackfire.
 # Reject an incompatible recipe rather than silently using its unpatched base.
 expected="FROM php:$series-fpm-bookworm AS base"
 [[ -f "$recipe" ]] && [[ $(grep -cFx "$expected" "$recipe") == 1 ]] \
     || fail "The selected Mark Shust release has no compatible PHP $series Bookworm base recipe."
 mkdir -p "$ROOT/.runtime"
 generated="$ROOT/.runtime/php-base.Dockerfile"
-# Install the same probe from Blackfire's versioned Debian packages. The
-# release API can return an HTML gateway error instead of a probe archive.
-# read, not $(cat ...): bash 3.2 (macOS /bin/bash) misparses the case patterns in a
-# here-document inside a command substitution. read returns 1 at the end of input.
-IFS= read -r -d '' blackfireInstall <<'DOCKERFILE' || true
-RUN set -eu; \
-    arch=$(dpkg --print-architecture); \
-    case "$arch" in \
-        amd64) sha=@BLACKFIRE_AMD64_SHA256@ ;; \
-        arm64) sha=@BLACKFIRE_ARM64_SHA256@ ;; \
-        *) exit 1 ;; \
-    esac; \
-    curl -fsSL --retry 3 --connect-timeout 20 --max-time 180 \
-        "https://packages.blackfire.io/debian/pool/any/main/b/blackfire-php/blackfire-php_@BLACKFIRE_VERSION@_${arch}.deb" -o /tmp/blackfire.deb; \
-    echo "$sha  /tmp/blackfire.deb" | sha256sum -c -; \
-    dpkg-deb -x /tmp/blackfire.deb /tmp/blackfire; \
-    extensions=$(php-config --extension-dir); \
-    install -m 0644 "/tmp/blackfire/usr/lib/blackfire-php/$arch/blackfire-${extensions##*-}.so" "$extensions/blackfire.so"; \
-    php -d extension=blackfire.so --ri blackfire >/dev/null; \
-    rm -rf /tmp/blackfire /tmp/blackfire.deb
-DOCKERFILE
-[[ -n $blackfireInstall ]] || fail 'Could not read the Blackfire installation step.'
-blackfireInstall=${blackfireInstall%$'\n'}
-for pin in BLACKFIRE_VERSION BLACKFIRE_AMD64_SHA256 BLACKFIRE_ARM64_SHA256; do
-    blackfireInstall=${blackfireInstall//@$pin@/${!pin}}
-done
-export blackfireInstall
 awk -v expected="$expected" -v image="$PHP_IMAGE" -v composer="$COMPOSER_VERSION" \
     '
     $0 == expected { print "FROM " image " AS base"; next }
-    /^RUN version=.*PHP_MAJOR_VERSION.PHP_MINOR_VERSION/ { probe = 1 }
+    # PCOV collects coverage. Omit the upstream profiler download and its loader together.
+    /^RUN version=.*PHP_MAJOR_VERSION\.PHP_MINOR_VERSION/ { probe = 1 }
     probe {
-        if (/blackfire.io\/api\/v1\/releases\/probe/) probeUrl = 1
+        if (/blackfire\.io\/api\/v1\/releases\/probe\/php\//) probeUrl = 1
         if ($0 !~ /\\$/) {
-            if (!probeUrl || $0 !~ /rm -rf \/tmp\/blackfire \/tmp\/blackfire-probe.tar.gz$/) exit 1
-            print ENVIRON["blackfireInstall"]; probe = probeUrl = 0
+            if (!probeUrl || $0 !~ /rm -rf \/tmp\/blackfire \/tmp\/blackfire-probe\.tar\.gz$/) {
+                print "Unsupported upstream PHP probe installation recipe" > "/dev/stderr"
+                exit 1
+            }
+            probe = probeUrl = 0
         }
         next
     }
+    $0 == "COPY conf/blackfire.ini $PHP_INI_DIR/conf.d/blackfire.ini" { next }
+    /[Bb]lackfire/ { print "Unsupported upstream Blackfire recipe" > "/dev/stderr"; exit 1 }
     /--version=[0-9]+\.[0-9]+\.[0-9]+ --install-dir=\/usr\/local\/bin --filename=composer$/ {
         sub(/--version=[0-9]+\.[0-9]+\.[0-9]+/, "--version=" composer)
         composerInstallations++
@@ -65,24 +44,28 @@ awk -v expected="$expected" -v image="$PHP_IMAGE" -v composer="$COMPOSER_VERSION
     /^RUN pecl channel-update pecl.php.net && pecl install \\$/ {
         # PECL can return success for a batch when one package was not installed.
         # Check each pinned extension in the same layer, before it can be cached.
-        print "RUN pecl channel-update pecl.php.net \\"; extensions = 1; next
+        # Bound transfers of the release archives and the Imagick PHP-Parser
+        # dependency separately from compilation. Never retry pecl install.
+        print "RUN pecl channel-update pecl.php.net \\"
+        # Local archive installs do not create the cache expected by pecl clear-cache.
+        print "  && cacheDir=$(pecl config-get cache_dir) && mkdir -p \"$cacheDir\" \\"
+        print "  && curlHome=$(mktemp -d) \\"
+        print "  && printf \"%s\\n\" fail \"connect-timeout = 20\" \"max-time = 60\" \"retry = 4\" \"retry-max-time = 120\" > \"$curlHome/.curlrc\" \\"
+        extensions = 1; next
     }
     extensions && /^    [a-zA-Z0-9_]+-[0-9][^[:space:]]* \\$/ {
         name = $1; sub(/-[0-9].*$/, "", name)
-        if (name == "imagick") {
-            # gen_stub.php downloads PHP-Parser with curl -LO during make install.
-            # Bound that transfer without retrying compilation or changing the final image.
-            print "  && curlHome=$(mktemp -d) \\"
-            print "  && printf \"%s\\n\" fail \"connect-timeout = 20\" \"max-time = 60\" \"retry = 4\" \"retry-max-time = 120\" > \"$curlHome/.curlrc\" \\"
-            print "  && CURL_HOME=\"$curlHome\" pecl install " $1 " \\"
-            print "  && rm \"$curlHome/.curlrc\" && rmdir \"$curlHome\" \\"
-        } else {
-            print "  && pecl install " $1 " \\"
-        }
+        print "  && archive=\"$cacheDir/" $1 ".tgz\" \\"
+        print "  && CURL_HOME=\"$curlHome\" curl -sSL \"https://pecl.php.net/get/" $1 ".tgz\" -o \"$archive\" \\"
+        print "  && " (name == "imagick" ? "CURL_HOME=\"$curlHome\" " : "") "pecl install \"$archive\" \\"
         print "  && test -s \"$(php-config --extension-dir)/" name ".so\" \\"
+        print "  && rm \"$archive\" \\"
         next
     }
-    extensions && /^  && pecl clear-cache/ { extensions = 0 }
+    extensions && /^  && pecl clear-cache/ {
+        print "  && rm \"$curlHome/.curlrc\" && rmdir \"$curlHome\" \\"
+        extensions = 0
+    }
     extensions { print "Unsupported upstream PECL installation recipe" > "/dev/stderr"; exit 1 }
     { print }
     END {

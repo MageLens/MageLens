@@ -8,6 +8,7 @@
 declare(strict_types=1);
 require '/opt/report/vendor/autoload.php';
 require __DIR__ . '/manifest.php';
+require_once __DIR__ . '/coverage-validation.php';
 require __DIR__ . '/collection.php';
 require __DIR__ . '/report-data.php';
 stopCoverageCollection();
@@ -18,27 +19,22 @@ use SebastianBergmann\CodeCoverage\Report\Clover;
 $runData = json_decode(file_get_contents('/coverage/run.json'), true, flags: JSON_THROW_ON_ERROR);
 $run = $runData['id'];
 $state = json_decode(file_get_contents('/coverage/collector.json'), true, flags: JSON_THROW_ON_ERROR);
-$records = glob("/coverage/raw/php/$run/*.pcov");
-$errors = glob("/coverage/raw/php/$run/*.error");
-if (!$records || $errors) {
-    throw new RuntimeException('Missing or failed PHP collection. ' . coverageCollectionFailureSummary($errors)
-        . '. Inspect coverage/raw/php and PHP-FPM logs.');
-}
-$xmlErrors = glob("/coverage/raw/php/$run/*.xml-error");
-if ($xmlErrors) {
-    fwrite(STDERR, 'XML collection failed: ' . coverageCollectionFailureSummary($xmlErrors)
-        . ". Their PHP coverage is kept; the XML report will refuse this run.\n");
-}
-if (applicationIdentity()['identity']['id'] !== $state['identity']['id']) {
-    throw new RuntimeException('Deployment changed during the suite. Rerun coverage against stable sources and configuration.');
+$records = coverageReportRecords($runData, $state['records'] ?? null);
+$identity = applicationIdentity()['identity'];
+if ($identity['id'] !== $state['identity']['id']) {
+    $previous = $state['identity']['document'];
+    $current = $identity['document'];
+    $cause = $previous['runtime'] !== $current['runtime'] ? 'PHP/PCOV runtime'
+        : coverageDeploymentDifference($previous['deployment'], $current['deployment']);
+    coverageValidation($runData, 'php', "Deployment changed during the suite: $cause. Rerun coverage against stable sources and configuration.");
 }
 $merged = [];
 // Hits per test attempt (docs/coverage.md#test-attempts); 'unattributed' collects records without an attempt.
 $byAttempt = [];
 $requests = [];
 $commands = [];
-foreach ($records as $path) {
-    $metadata = json_decode(file_get_contents(substr($path, 0, -5) . '.json'), true, flags: JSON_THROW_ON_ERROR);
+foreach ($records as $name => $path) {
+    $metadata = json_decode(file_get_contents("/coverage/raw/php/$run/$name.json"), true, flags: JSON_THROW_ON_ERROR);
     if ($metadata['run'] !== $run || $metadata['pcov'] !== phpversion('pcov')) {
         throw new RuntimeException('Stale request or incorrect PCOV distribution');
     }
@@ -57,10 +53,9 @@ foreach ($records as $path) {
     unset($metadata['xml']);
     if (isset($metadata['commandId'])) {
         $id = $metadata['commandId'];
-        $name = basename($path, '.pcov');
         if (!preg_match('/^[a-f0-9]{32}$/D', $id)
             || !preg_match('/^' . $id . '(?:\.[1-9][0-9]*)?$/D', $name)
-            || !is_file(dirname($path) . '/' . $id . '.pcov')) {
+            || !isset($records[$id])) {
             throw new RuntimeException('CLI record identifier mismatch');
         }
         if ($name === $id) $commands[] = $metadata;
@@ -69,7 +64,7 @@ foreach ($records as $path) {
     }
 }
 if ($state['manifest']) {
-    $result = pcov_manifest_merge($state['manifest'], $records);
+    $result = pcov_manifest_merge($state['manifest'], array_values($records));
     if (!$result['coverage_complete']) {
         // Keep the immutable manifest and raw evidence, but fence it from reuse.
         file_put_contents($state['manifestTarget'] . '.invalid', 'Native full fallback requires fresh discovery');
@@ -84,7 +79,7 @@ if ($state['manifest']) {
     // reusable only once execution has discovered every file in its scope.
     if ($files === array_keys($state['scope'])) {
         // New immutable generations are published at unique paths, never overwritten.
-        pcov_manifest_bootstrap($state['manifestTarget'], $state['identity']['id'], $records);
+        pcov_manifest_bootstrap($state['manifestTarget'], $state['identity']['id'], array_values($records));
         if (pcov_record_load($state['manifestTarget'])['fingerprints'] !== $state['scope']) {
             throw new RuntimeException('Manifest fingerprints do not match the complete source inventory');
         }
@@ -139,4 +134,8 @@ foreach ($coverage->getData()->lineCoverage() as $file => $hits) {
     $lines[substr($file, strlen('/source/'))] = (object) array_map(static fn(?array $tests): int => $tests ? 1 : 0, $hits);
 }
 file_put_contents('/coverage/php/line-coverage.json', json_encode($lines, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR) . "\n");
+coverageValidation($runData, 'php', null);
+if (isset($runData['incomplete']['xmlCollection'])) {
+    fwrite(STDERR, "PHP coverage is kept. The XML report will refuse this run.\n");
+}
 printf("PHP: %d/%d lines (%.2f%%), %d HTTP and %d CLI records\n", $covered, $total, $total ? 100 * $covered / $total : 0, count($requests), count($commands));

@@ -22,10 +22,12 @@
 !/bin/build-browser-image
 !/bin/warden-coverage
 !/bin/ddev-coverage
+!/bin/adapter-arguments
 !/bin/application-compose
 !/bin/application-domain
 !/bin/badges.cjs
 !/bin/browser-navigation.cjs
+!/bin/check-coverage-inputs.cjs
 !/bin/cli-relay
 !/bin/combined-report/
 !/bin/common
@@ -34,6 +36,7 @@
 !/bin/compose-project
 !/bin/dependencies
 !/bin/deploy-production
+!/bin/production-deploy
 !/bin/environment
 !/bin/expose-tools
 !/bin/export-coverage
@@ -45,6 +48,7 @@
 !/bin/report-attribution.cjs
 !/bin/install
 !/bin/install-demo
+!/bin/install-markshust
 !/bin/image-inputs.cjs
 !/bin/prepare-images
 !/bin/sync-runner-dependencies
@@ -53,6 +57,7 @@
 !/bin/public-report.cjs
 !/bin/javascript-scope.cjs
 !/bin/report-browser.cjs
+!/bin/template-report.cjs
 !/bin/measure.cjs
 !/bin/report-database.cjs
 !/bin/report-schema.sql
@@ -82,6 +87,7 @@
 /node_modules/
 /.nyc_output/
 /coverage/
+/cypress/downloads/
 /cypress/screenshots/
 /cypress/videos/
 /.idea/

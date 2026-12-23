@@ -10,7 +10,8 @@ const os = require('node:os');
 const path = require('node:path');
 const {spawnSync} = require('node:child_process');
 const {syncDependencies} = require(projectFile('bin/sync-dependencies.cjs'));
-const versions = {CYPRESS_VERSION: '16.2.0', CYPRESS_GLOBBY_VERSION: '11.1.0', PLAYWRIGHT_VERSION: '1.64.1',
+const {source} = require('@magelens/core/browser-runner');
+const versions = {CYPRESS_GLOBBY_VERSION: '11.1.0', PLAYWRIGHT_VERSION: '1.64.1',
     ISTANBUL_LIB_REPORT_VERSION: '3.0.1', ISTANBUL_REPORTS_VERSION: '3.2.0',
     TEMPLATE_COVERAGE_VERSION: '1.1.2', CYPRESS_CODE_COVERAGE_VERSION: '4.0.3',
     ISTANBUL_LIB_COVERAGE_VERSION: '3.2.2', ISTANBUL_LIB_INSTRUMENT_VERSION: '6.0.3', NYC_VERSION: '18.0.0',
@@ -29,14 +30,14 @@ test('switching runners prunes only runner dependencies and preserves Globby bro
             'node_modules/globby': {version: '11.1.0'},
             ...Object.fromEntries(Object.entries(manifest.devDependencies).map(([name, version]) => [
                 `node_modules/${name}`, name === '@magelens/core'
-                    ? {version: versions.CORE_VERSION, resolved: version, integrity: 'sha512-' + Buffer.from(versions.CORE_SHA512, 'hex').toString('base64')}
+                    ? {peerDependencies: {cypress: source.version}, version: versions.CORE_VERSION, resolved: version, integrity: 'sha512-' + Buffer.from(versions.CORE_SHA512, 'hex').toString('base64')}
                     : name === '@magelens/cypress-globby' ? {name: 'globby', version: versions.CYPRESS_GLOBBY_VERSION}
                     : {version}
             ]))
         }}));
     };
     for (const runner of ['cypress', 'playwright', 'cypress']) {
-        syncDependencies(root, {...versions, MAGELENS_RUNNER: runner}, resolve);
+        syncDependencies(root, {...versions, MAGELENS_RUNNER: runner}, resolve, {cypressVersion: source.version});
         const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json')));
         const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json')));
         for (const name of ['cypress', '@cypress/code-coverage', '@playwright/test', '@magelens/cypress-globby']) {
@@ -67,7 +68,7 @@ test('unknown runners are rejected before modifying the installation', () => {
 function profileWorkspace(t, profile) {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-platform-'));
     t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
-    for (const file of ['bin/common', 'bin/compose-project', 'bin/dependencies', 'bin/environment', 'bin/install', 'bin/run-coverage', 'bin/coverage-cleanup', 'bin/application-compose', 'install.sh', 'dependencies.yaml']) {
+    for (const file of ['bin/common', 'bin/compose-project', 'bin/dependencies', 'bin/environment', 'bin/install', 'bin/run-coverage', 'bin/coverage-cleanup', 'bin/application-compose', 'bin/deploy-production', 'bin/production-deploy', 'install.sh', 'dependencies.yaml']) {
         fs.mkdirSync(path.dirname(path.join(directory, file)), {recursive: true});
         fs.copyFileSync(projectFile(file), path.join(directory, file));
     }
@@ -76,7 +77,7 @@ function profileWorkspace(t, profile) {
     return directory;
 }
 
-function rejectWithoutChanges(t, profile, command, error) {
+function rejectWithoutChanges(t, profile, command, error, environment = {}) {
     const directory = profileWorkspace(t, profile);
     const preserved = {
         '.runtime/install-profile': profile + '\n',
@@ -94,7 +95,7 @@ function rejectWithoutChanges(t, profile, command, error) {
     fs.mkdirSync(path.join(directory, 'commands'));
     fs.writeFileSync(path.join(directory, 'commands/docker'), '#!/bin/sh\ntouch docker-invoked\nexit 99\n', {mode: 0o755});
     const result = spawnSync('bash', command, {cwd: directory, encoding: 'utf8',
-        env: {...process.env, PATH: `${directory}/commands:${process.env.PATH}`}});
+        env: {...process.env, ...environment, PATH: `${directory}/commands:${process.env.PATH}`}});
     assert.equal(result.status, 1, result.stderr);
     if (error) {
         assert.match(result.stderr, error);
@@ -109,6 +110,11 @@ function rejectWithoutChanges(t, profile, command, error) {
     assert.equal(fs.existsSync(path.join(directory, 'docker-invoked')), false);
     assert.equal(fs.existsSync(path.join(directory, '.runtime/workflow.lock')), false);
 }
+
+test('demo installation rejects invalid record storage before changing the installation', t => {
+    rejectWithoutChanges(t, 'luma cypress magento 8.5 debug', ['install.sh', '--demo'],
+        /MAGELENS_RECORDS must be raw or compressed/, {MAGELENS_RECORDS: 'zip'});
+});
 
 for (const flag of ['--nocsp', '-nocsp']) {
     for (const args of [[flag], ['--hyva', flag], [flag, '--hyva', '--playwright']]) {
@@ -145,7 +151,17 @@ for (const [profile, platform, versionKey, phpSeries = '8.4'] of [
     });
 }
 
-for (const profile of ['luma cypress unknown', 'luma cypress mageos 8.6', 'luma cypress mageos 8.4 extra']) {
+for (const [profile, mode] of [['luma cypress mageos 8.4', 'debug'], ['luma cypress mageos 8.4 debug', 'debug'], ['luma cypress mageos 8.4 fast', 'fast']]) {
+    test(`profile ${profile} selects ${mode} mode; profiles before the mode selection were installed for development`, t => {
+        const directory = profileWorkspace(t, profile);
+        const result = spawnSync('bash', ['-c', 'source "$1/bin/common"; printf "%s\\n" "$MAGELENS_MODE"', 'test', directory],
+            {encoding: 'utf8', env: {...process.env, MAGELENS_MODE: 'stale'}});
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.stdout.trim(), mode);
+    });
+}
+
+for (const profile of ['luma cypress unknown', 'luma cypress mageos 8.6', 'luma cypress mageos 8.4 production', 'luma cypress mageos 8.4 fast extra']) {
     test(`invalid profile ${profile} fails before invoking Docker`, t => {
         const directory = profileWorkspace(t, profile);
         const result = spawnSync('bash', [path.join(directory, 'bin/common')], {encoding: 'utf8'});
@@ -209,7 +225,7 @@ for (const platform of ['magento', 'mageos']) {
         fs.writeFileSync(path.join(directory, '.runtime/installed'), '3\n');
         fs.mkdirSync(path.join(directory, 'commands'));
         fs.writeFileSync(path.join(directory, 'commands/docker'), '#!/bin/sh\nif [ "$*" = "compose version --short" ]; then echo 2.24.4; fi\n', {mode: 0o755});
-        const result = spawnSync('bash', ['bin/install', ...(platform === 'magento' ? ['--mageos'] : [])],
+        const result = spawnSync('bash', ['bin/install', platform === 'magento' ? '--mageos' : '--magento'],
             {cwd: directory, encoding: 'utf8', env: {...process.env, PATH: `${directory}/commands:${process.env.PATH}`}});
         assert.equal(result.status, 1);
         assert.match(result.stderr, /changing platforms in place is not supported/);
@@ -226,3 +242,28 @@ test('both installer entry points reject unsupported and missing PHP values befo
         }
     }
 });
+
+for (const [profile, saved] of [['luma cypress mageos 8.4 debug', 'luma cypress mageos 8.4 fast'], ['luma cypress mageos 8.4', 'luma cypress mageos 8.4 fast'],
+    ['luma cypress mageos 8.4 fast', 'luma cypress mageos 8.4 fast']]) {
+    for (const deployed of [true, false]) {
+        test(`deploy-production ${deployed ? 'switches' : 'keeps'} profile ${profile} ${deployed ? 'to Fast mode' : 'when the deployment fails'}`, t => {
+            const directory = profileWorkspace(t, profile);
+            fs.writeFileSync(path.join(directory, '.runtime/installed'), '6\n');
+            fs.writeFileSync(path.join(directory, '.env'), 'COMPOSE_PROJECT_NAME=existing-shop\n');
+            fs.writeFileSync(path.join(directory, '.runtime/compose-project-name'), 'existing-shop\n');
+            fs.mkdirSync(path.join(directory, 'commands'));
+            fs.writeFileSync(path.join(directory, 'commands/docker'), `#!/bin/bash
+case "$*" in
+    'compose version --short') echo 2.24.4 ;;
+    *deploy:mode:set*) [ "$DEPLOYED" = 1 ] ;;
+    *xml-compiled-provenance.php) printf '%064d\\n' 0 ;;
+esac
+`, {mode: 0o755});
+            const result = spawnSync('bash', ['bin/deploy-production'], {cwd: directory, encoding: 'utf8',
+                env: {...process.env, PATH: `${directory}/commands:${process.env.PATH}`, COMPOSE_PROJECT_NAME: '', DEPLOYED: deployed ? '1' : '0'}});
+            assert.equal(result.status, deployed ? 0 : 1, result.stderr);
+            assert.equal(fs.readFileSync(path.join(directory, '.runtime/install-profile'), 'utf8'), (deployed ? saved : profile) + '\n');
+            assert.equal(fs.existsSync(path.join(directory, '.runtime/workflow.lock')), false);
+        });
+    }
+}

@@ -7,6 +7,7 @@ set -euo pipefail
 export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true
 source "$(dirname "$0")/common.sh"
 source "$TESTS_ROOT/e2e-xml-proofs.sh"
+source "$TESTS_ROOT/e2e-volumes.sh"
 preflight
 [[ $# == 0 ]] || fail 'Usage: bash tests/e2e-isolated.sh (see tests/README.md for configuration)'
 theme=${MAGELENS_E2E_THEME:-luma}
@@ -14,18 +15,29 @@ runner=${MAGELENS_E2E_RUNNER:-cypress}
 platform=${MAGELENS_E2E_PLATFORM:-magento}
 mode=${MAGELENS_E2E_MODE:-developer}
 focus=${MAGELENS_E2E_FOCUS:-}
+if [[ "$focus" == default-coverage ]]; then mode=${MAGELENS_E2E_MODE:-production}; fi
 [[ "$theme" == luma || "$theme" == hyva ]] || fail 'MAGELENS_E2E_THEME must be luma or hyva (Hyva CSP).'
 [[ "$runner" == cypress || "$runner" == playwright ]] || fail 'MAGELENS_E2E_RUNNER must be cypress or playwright.'
 [[ "$platform" == magento || "$platform" == mageos ]] || fail 'MAGELENS_E2E_PLATFORM must be magento or mageos.'
 [[ "$mode" == developer || "$mode" == production ]] || fail 'MAGELENS_E2E_MODE must be developer or production.'
-if [[ -n "$focus" && ( "$focus" != default-coverage || "$platform/$theme/$runner/$mode" != magento/luma/cypress/developer ) ]]; then
+if [[ -n "$focus" && ( "$focus" != default-coverage || "$platform/$theme/$runner" != magento/luma/cypress ) ]]; then
     fail 'The default-coverage focus requires the default Magento Open Source, Luma and Cypress installation.'
 fi
 select_php "${MAGELENS_E2E_PHP:-8.5}"
+# The default-coverage check exercises the installer directly. The full harness needs
+# developer mode for its fixtures and proofs before deploying the Fast cases.
 install_options=()
+install_mode=fast
+if [[ "$focus" != default-coverage || "$mode" == developer ]]; then
+    install_options+=(--debug)
+    install_mode=debug
+fi
+# Cypress regressions use the Runner UI setting of the mode under test.
+cypress_ui=true
+[[ "$mode" != production ]] || cypress_ui=false
 [[ -z "${MAGELENS_E2E_PHP:-}" ]] || install_options+=(--php "$MAGELENS_E2E_PHP")
 [[ "${MAGELENS_BUILD_FROM_SOURCE:-0}" != 1 ]] || install_options+=(--build-from-source)
-[[ "$platform" != mageos ]] || install_options+=(--mageos)
+install_options+=("--$platform")
 [[ "$theme" != hyva ]] || install_options+=(--hyva)
 [[ "$runner" != playwright ]] || install_options+=(--playwright)
 
@@ -87,9 +99,11 @@ cleanup() {
     if [[ -d "$scratch/cypress/screenshots" ]]; then
         cp -a "$scratch/cypress/screenshots" "$artifacts/" || result=1
     fi
+    collect_e2e_anonymous_volumes "$project" || result=1
     if (( result != 0 )) && [[ "${MAGELENS_E2E_KEEP_ON_FAILURE:-0}" == 1 ]]; then
         printf 'Failed E2E workspace retained for debugging: %s\n' "$scratch" >&2
         printf 'Clean up with: cd %q && ./bin/application-compose --profile "*" down --volumes --remove-orphans\n' "$scratch" >&2
+        (( ${#e2e_anonymous_volumes[@]} == 0 )) || printf 'Then remove its anonymous volumes with: docker volume rm --force %s\n' "${e2e_anonymous_volumes[*]}" >&2
         printf 'Then remove its images with: docker image ls --filter %q --format "{{.Repository}}:{{.Tag}}" | grep . | xargs docker image rm\n' "reference=$project-*" >&2
         exit "$result"
     fi
@@ -102,6 +116,7 @@ cleanup() {
             exit 1
         fi
     fi
+    remove_e2e_anonymous_volumes || result=1
     # The credentials volume can exist even when installation fails before Compose starts.
     if docker volume inspect "${project}_composerdata" >/dev/null 2>&1; then
         docker volume rm "${project}_composerdata" >/dev/null || result=1
@@ -194,9 +209,9 @@ fi
     database=$(./bin/application-compose ps -q db)
     [[ "$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$database")" == "$project" ]]
     actual_php=$(./bin/application-compose exec -T phpfpm php -r 'echo PHP_VERSION;')
-    ./bin/runner node tests/verify-installation.cjs "$theme" "$runner" "$platform" "$MAGELENS_PHP_SERIES" "$actual_php"
+    ./bin/runner node tests/verify-installation.cjs "$theme" "$runner" "$platform" "$MAGELENS_PHP_SERIES" "$actual_php" "$install_mode"
     ./bin/runner env MAGELENS_REPORT_CHROME=chrome node --test tests/combined-report.test.cjs
-    ./bin/runner node tests/failure-snapshot-regressions.cjs "$runner"
+    ./bin/runner env MAGELENS_CYPRESS_RUNNER_UI="$cypress_ui" node tests/failure-snapshot-regressions.cjs "$runner"
     if [[ "$focus" == default-coverage ]]; then
         ./bin/n98-magerun2 --skip-core-commands --version | grep -F "$MAGERUN_VERSION"
         mkdir -p coverage
@@ -239,6 +254,7 @@ fi
     ./bin/application-compose exec -T -e MAGELENS_REPORT_DATA=/application/docker/php/report-data.php phpfpm \
         php -d pcov.directory=/tmp -d pcov.exclude= /application/docker/php/e2e/php-report.test.php
     ./bin/application-compose exec -T phpfpm php /var/www/html/app/code/Application/Blog/Test/Configuration/merge.test.php
+    if [[ "$runner" == playwright ]]; then ./bin/runner node tests/verify-block-loader.cjs; fi
     run_xml_proofs "$theme" "$platform" "$mode"
     if [[ "$runner" == playwright ]]; then prove_parallel_attempts; fi
     run_ui_component_proofs
@@ -252,6 +268,7 @@ fi
         ./bin/application-compose exec -T phpfpm php bin/magento deploy:mode:show | grep -F 'Current application mode: production'
         coverage_options+=(--refresh-assets)
     fi
+    prove_layout_getter_load
     # Prepare the pinned cache through the interactive entry point before coverage.
     ./bin/n98-magerun2 --skip-core-commands --version | grep -F "$MAGERUN_VERSION"
     # Run from the same host as Compose (WSL on Windows), before collection starts.
@@ -270,6 +287,12 @@ fi
     mkdir -p coverage
     printf 'obsolete report content\n' > coverage/obsolete-publication.txt
     MAGELENS_MAGERUN_OFFLINE=1 ./bin/run-coverage --include-machine-report ${coverage_options[@]+"${coverage_options[@]}"} | tee .runtime/coverage-run.log
+    # Fast mode stores PHP records compressed and Debug mode keeps them raw, unless MAGELENS_RECORDS selects one.
+    records=${MAGELENS_RECORDS:-$([[ "$mode" == production ]] && echo compressed || echo raw)}
+    stored=pcov other=pcov.gz
+    if [[ "$records" == compressed ]]; then stored=pcov.gz other=pcov; fi
+    [[ -n $(find coverage/raw/php -name "*.$stored" -print -quit) && -z $(find coverage/raw/php -name "*.$other" -print -quit) ]] \
+        || fail "The $mode run must store its PHP records only as .$stored files."
     if [[ "$theme/$runner" == hyva/playwright ]]; then
         ./bin/runner node --test tests/hyva-csp-no-observer.cjs
     fi
@@ -298,8 +321,8 @@ fi
         esac
     done
     if [[ "$runner" == cypress ]]; then
-        ./bin/runner node tests/cypress-runtime.cjs
-        ./bin/runner node tests/cypress-regressions.cjs
+        ./bin/runner env MAGELENS_CYPRESS_RUNNER_UI="$cypress_ui" node tests/cypress-runtime.cjs
+        ./bin/runner env MAGELENS_CYPRESS_RUNNER_UI="$cypress_ui" node /opt/magelens/regressions/run.cjs
     fi
     cp .runtime/e2e-installation.json coverage/installation.json
     mkdir -p "$artifacts/$runner"

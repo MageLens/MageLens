@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {checkValidation} = require('./check-coverage-inputs.cjs');
 const {writeXmlJson} = require('./xml-report/json.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const {startFamilyDeclaration, observeFamilyEffect, familyWarnings} = require('./xml-family-report.cjs');
+const {startFamilyDeclaration, observeFamilyEffect, finishFamilyDeclaration} = require('./xml-family-report.cjs');
 const {correlateBrowserEvidence, readXmlBrowserEvidence, browserEffects} = require('./xml-browser-evidence.cjs');
 const {createHash} = require('node:crypto');
 const {layoutEvents, layoutDecisions, layoutLimitations, countsAsLayoutCoverage} = require('./xml-report/layout/index.cjs');
@@ -278,7 +279,6 @@ function merge(manifest, records, sources, browserObservations = []) {
         if (file.reason) warnings.push({path: file.path, reason: file.reason});
         for (const item of file.declarations) {
             item.state = item.supported ? (item.hits ? 'covered' : 'uncovered') : 'unmeasured';
-            if (item.effects) warnings.push(...familyWarnings(item, file.path));
             if (item.family === 'layout') {
                 const decisions = new Set(item.evidence.map(event => layoutDecisions[event.type]).filter(Boolean));
                 if (item.state === 'uncovered' && ['page', 'generic'].includes(item.layout.fileType)) {
@@ -329,6 +329,7 @@ function merge(manifest, records, sources, browserObservations = []) {
                 if (!item.hits) item.state = 'unmeasured';
                 warnings.push({path: file.path, declaration: item.id, reason: item.reason});
             } else if (!item.supported) warnings.push({path: file.path, declaration: item.id, reason: item.reason});
+            if (item.effects) warnings.push(...finishFamilyDeclaration(item, file.path));
             for (let line = item.startLine; line <= (item.highlightEndLine ?? item.endLine); line++) {
                 const previous = file.lines[line];
                 const hits = (previous?.hits || 0) + item.hits;
@@ -356,7 +357,9 @@ function writeReport(result, sources, directory = 'coverage/xml') {
 function report() {
     const read = file => JSON.parse(fs.readFileSync(file));
     assert.equal(fs.existsSync('coverage/.active-run'), false, 'Stop and drain collection before XML reporting');
-    const run = read('coverage/run.json'), manifest = read('coverage/xml-manifest.json');
+    const run = read('coverage/run.json');
+    checkValidation(run);
+    const manifest = read('coverage/xml-manifest.json');
     assert.equal(run.id, manifest.run);
     const raw = `coverage/raw/php/${run.id}`;
     assert.ok(!fs.readdirSync(raw).some(file => file.endsWith('.error')), 'Failed PHP collection');

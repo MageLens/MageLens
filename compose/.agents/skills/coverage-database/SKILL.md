@@ -19,7 +19,7 @@ License: see LICENSE in the repository root.
 - Ask narrow questions. Filter by `module_name` or `file_path` and by metric, select only the columns you need, and add `LIMIT`. Do not dump `records` or load the file into context.
 - Read the views first: `metric_totals`, `module_totals`, `file_totals`, `uncovered_records`.
 - A metric is the pair `source_type` and `metric`: PHP `lines` and XML `lines` are different metrics, as are JavaScript and template `statements`. Always filter or group by both, and never add or compare different metrics. Total from `total` and `covered` counts, not from averaged percentages.
-- An empty result is not proof of full coverage. Before reading `uncovered_records` for a file, confirm the exact path in `file_totals`; a mistyped or unmeasured file also returns no rows.
+- An empty result is not proof of full coverage. Before reading `uncovered_records` for a file, confirm the exact path and a positive `total` for the metric in `file_totals`.
 - Paths are relative to the Magento root (`src/`). Line numbers refer to the original source.
 
 ## Check what was collected
@@ -27,7 +27,7 @@ License: see LICENSE in the repository root.
 Run this before drawing a conclusion from missing rows:
 
 ```sql
-SELECT collector, status, limitations FROM manifest;
+SELECT schema_version, collector, status, limitations FROM manifest;
 ```
 
 - `collected`: the data is complete for the run. A record without a hit is uncovered code.
@@ -36,6 +36,8 @@ SELECT collector, status, limitations FROM manifest;
 - `in_progress`: the run is still writing this collector. Only `measurements` uses it; finished stages are final.
 - `collector` equals `records.source_type`. `limitations` lists what the collector could not measure. Those units have no records, so they are neither covered nor uncovered. The exception is `alpine-late-markers`: those templates keep their records, but an evaluation can be missed. They are the templates with `measurementLimitations` in `templates/coverage-summary.json`; treat their uncovered records as possibly unmeasured.
 - `run_id` and `commit_sha` identify the run. If the sources changed since, rerun coverage before trusting line numbers.
+
+In schema version 2, `record_coverage.covered` is `1` for a hit, `0` for a measured miss and `NULL` for unmeasured inventory. Inventory-only rows have zero measured units and a `NULL` percentage in the totals views. They never appear in `uncovered_records`. In version 1, restrict all totals and miss queries to collectors with `status = 'collected'`.
 
 ## Example queries
 
@@ -75,7 +77,7 @@ Files of a module that no test reached at all:
 
 ```sql
 SELECT file_path FROM file_totals
-WHERE module_name = 'Application_Blog'
+WHERE module_name = 'Application_Blog' AND total > 0
 GROUP BY file_path HAVING MAX(covered) = 0;
 ```
 

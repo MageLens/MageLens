@@ -8,7 +8,9 @@ source "$ROOT/bin/coverage-cleanup"
 if [[ -n ${MAGELENS_STORE_ADAPTER:-} ]]; then
     [[ $MAGELENS_STORE_ADAPTER == warden || $MAGELENS_STORE_ADAPTER == ddev ]] || fail "Unknown store adapter: $MAGELENS_STORE_ADAPTER"
     source "$ROOT/docker/$MAGELENS_STORE_ADAPTER/adapter.sh"
-    export MAGELENS_RUNNER=playwright
+    MAGELENS_RUNNER=${MAGELENS_STORE_RUNNER:-playwright}
+    [[ $MAGELENS_RUNNER == playwright || $MAGELENS_RUNNER == cypress ]] || fail "Unknown browser runner: $MAGELENS_RUNNER"
+    export MAGELENS_RUNNER
 else
     source "$ROOT/bin/environment"
 fi
@@ -48,7 +50,7 @@ Run the selected browser suite and shared CLI tests, then create fresh coverage 
   --runner=cypress|playwright Assert the installed runner (defaults to saved selection)
   --help            Show this help
 
-Source edits and theme selections are picked up automatically. Options can be combined.
+In Debug mode source edits and theme selections are picked up automatically. In Fast mode run ./bin/deploy-production after code changes. Options can be combined.
 HELP
             exit 0 ;;
         *) fail "Unknown option: $option. Use --help for available refresh options." ;;
@@ -57,13 +59,16 @@ done
 (( !measure || ${#report_options[@]} )) \
     || fail '--measure requires --include-machine-report: measurements are stored in coverage/report.sqlite.'
 (( measure )) && report_options+=(--measure)
-[[ "$runner" == "${MAGELENS_RUNNER:-cypress}" ]] || fail 'This runner is not installed. Rerun ./install.sh with the required runner selection.'
+validate_record_storage
+reinstall='./install.sh'
+if [[ ${MAGELENS_MODE:-} == debug ]]; then reinstall+=' --debug'; fi
+[[ "$runner" == "${MAGELENS_RUNNER:-cypress}" ]] || fail "This runner is not installed. Rerun $reinstall with the required runner selection."
 preflight
 if [[ -z ${MAGELENS_STORE_ADAPTER:-} ]]; then
     [[ -f .runtime/installed ]] || fail 'Run ./install.sh first.'
     installed_runtime=$(cat .runtime/installed)
-    [[ "$installed_runtime" == 6 ]] \
-        || fail 'Rerun ./install.sh with your saved platform, theme and runner flags to install the current browser runner and PHP coverage hooks.'
+    [[ "$installed_runtime" == 7 ]] \
+        || fail "Rerun $reinstall with your saved platform, theme and runner flags to install the current browser runner and PHP coverage hooks."
 fi
 case ${MAGELENS_STORE_ADAPTER:-} in
     warden) [[ .runtime/workflow.lock -ef .runtime/warden-session/workflow.lock ||
@@ -112,7 +117,7 @@ if [[ -f .runtime/runner-suite ]]; then
 fi
 if [[ "$runner" == playwright ]]; then
     runner_exec node -e "require.resolve('@magelens/magento-template-coverage/playwright')" >/dev/null \
-        || fail 'Playwright coverage requires template coverage 1.2 or newer. Update dependencies.yaml and rerun ./install.sh --playwright.'
+        || fail "Playwright coverage requires template coverage 1.2 or newer. Update dependencies.yaml and rerun $reinstall --playwright."
 fi
 php_exec php /application/docker/php/collection.php stop || fail 'Cannot prepare PHP collection. If services are stopped, use --start.'
 report_ready=0
@@ -234,10 +239,23 @@ trap cleanup EXIT
 # An interrupted run publishes nothing, even when a suite exits normally after the signal.
 trap 'exit 130' INT
 cleanup_hooks
+mode=${MAGELENS_MODE:-debug}
+# An existing store keeps the mode its owner chose; MageLens only records it.
+[[ -z ${MAGELENS_STORE_ADAPTER:-} ]] || mode=
+magento_mode=$(php_exec php /application/docker/php/application-mode.php) \
+    || fail 'Cannot read the Magento application mode.'
+case "$mode:$magento_mode" in
+    :*) ;;
+    fast:production|debug:developer) ;;
+    fast:*) fail 'Magento is not in production mode. Run ./bin/deploy-production, or reinstall with --debug for Debug mode.' ;;
+    *) fail 'Magento is not in developer mode. Run ./bin/deploy-production for Fast mode, or reinstall with your saved flags and --debug.' ;;
+esac
+# Fast mode stores PHP records compressed; MAGELENS_RECORDS overrides it to compare both in one mode.
+records=${MAGELENS_RECORDS:-$([[ "$mode" == fast ]] && echo compressed || echo raw)}
 # Older running containers need the new report mount and static location.
 if [[ -n "$report_link" ]]; then
     web_exec sh -c 'test -d /var/www/coverage && grep -q "location ^~ /media/coverage/" /etc/nginx/conf.d/default.conf' \
-        || fail 'Rerun ./install.sh with your saved platform, theme and runner flags to enable report publication.'
+        || fail "Rerun $reinstall with your saved platform, theme and runner flags to enable report publication."
     mkdir -p src/pub/media
 fi
 if (( refresh_cache && !refresh_assets )); then
@@ -247,7 +265,7 @@ fi
 measure_event start preparation
 say 'Preparing fresh coverage'
 php_exec php /application/docker/php/theme-scope.php > .runtime/active-themes.json
-runner_exec -e MAGELENS_RUNNER="$runner" node bin/prepare.cjs --theme-roots .runtime/active-themes.json ${readme_options[@]+"${readme_options[@]}"}
+runner_exec -e MAGELENS_RUNNER="$runner" -e MAGELENS_MODE="$mode" -e MAGENTO_MODE="$magento_mode" -e MAGELENS_RECORDS="$records" node bin/prepare.cjs --theme-roots .runtime/active-themes.json ${readme_options[@]+"${readme_options[@]}"}
 measure_event prepared
 if (( refresh_assets )); then
     php_exec bash /application/docker/php/refresh-assets.sh
@@ -303,15 +321,36 @@ run_id=$(runner_exec node -p "require('./coverage/run.json').id") || run_id=''
 [[ "$run_id" =~ ^[0-9a-f]{32}$ ]] || fail 'Cannot read the current run ID from coverage/run.json.'
 printf '{"run":"%s","%s":%d,"cli":%d}\n' "$run_id" "$runner" "$browser_status" "$cli_status" > coverage/suite-status.json
 say 'Generating coverage reports'
-measure_event start php-report
-php_exec php /application/docker/php/report.php
-measure_event end php-report
-measure_event start xml-check
-php_exec php /application/docker/php/xml-manifest.php check
-measure_event end xml-check
+browser_report() {
+    local status=0
+    measure_event start browser-report
+    runner_exec node bin/report-browser.cjs ${report_options[@]+"${report_options[@]}"} || status=$?
+    measure_event end browser-report "$status"
+    (( status != 130 && status != 143 )) || exit "$status"
+    return "$status"
+}
+validate_report() {
+    local stage=$1 status=0
+    shift
+    measure_event start "$stage"
+    php_exec php "$@" || status=$?
+    measure_event end "$stage" "$status"
+    (( status == 0 )) && return 0
+    # coverage-validation.php returns 65 only after collection has stopped
+    # and the failed gate is recorded. Keep independent reports private.
+    if (( status == 65 )); then
+        stop_coverage_collection
+        browser_report || printf 'Some browser coverage could not be verified.\n' >&2
+        printf 'Coverage is incomplete. Verified reports and raw records remain in coverage/. No combined report was published.\n' >&2
+    fi
+    exit "$status"
+}
+validate_report php-report /application/docker/php/report.php
+validate_report xml-check /application/docker/php/xml-manifest.php check
 if (( measure )); then
     # Separate runner commands give each report step its own stage.
-    for step in browser-report:report-browser xml-report:report-xml attribution-report:report-attribution; do
+    browser_report
+    for step in xml-report:report-xml attribution-report:report-attribution; do
         measure_event start "${step%%:*}"
         runner_exec node "bin/${step#*:}.cjs"
         measure_event end "${step%%:*}"
@@ -320,6 +359,6 @@ if (( measure )); then
     runner_exec node bin/finalize.cjs ${readme_options[@]+"${readme_options[@]}"} "${report_options[@]}"
     measure_event end finalize
 else
-    runner_exec sh -c 'node bin/report-browser.cjs && node bin/report-xml.cjs && node bin/report-attribution.cjs && node bin/finalize.cjs "$@"' sh ${readme_options[@]+"${readme_options[@]}"} ${report_options[@]+"${report_options[@]}"}
+    runner_exec sh -c 'node bin/report-browser.cjs "$@" && node bin/report-xml.cjs && node bin/report-attribution.cjs && node bin/finalize.cjs "$@"' sh ${readme_options[@]+"${readme_options[@]}"} ${report_options[@]+"${report_options[@]}"}
 fi
 report_ready=1

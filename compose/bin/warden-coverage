@@ -6,10 +6,10 @@
 source "$(dirname "$0")/common"
 source "$ROOT/bin/coverage-cleanup"
 source "$ROOT/bin/host-process"
-usage='Usage: bin/warden-coverage /absolute/warden/project [--include-machine-report | --restore]'
-[[ ${1:-} != --help ]] || { echo "$usage"; exit 0; }
-[[ $# -ge 1 && $# -le 2 && $1 == /* ]] || fail "$usage"
-case ${2:-} in ''|--include-machine-report|--restore) ;; *) fail "$usage" ;; esac
+source "$ROOT/bin/adapter-arguments"
+parse_adapter_arguments 'Usage: bin/warden-coverage /absolute/warden/project ([--cypress] [--include-machine-report] | --restore)' "$@"
+set -- "${adapter_arguments[@]}"
+[[ ${2:-} == --restore ]] || validate_record_storage
 export MAGELENS_WARDEN_PROJECT
 MAGELENS_WARDEN_PROJECT=$(cd -P -- "$1" && pwd)
 shift
@@ -143,7 +143,8 @@ restore() {
         if [[ -s "$session/url" ]]; then url=$(cat "$session/url") || return 1
         else url=$(php_exec php < "$ROOT/docker/php/store-preflight.php") || return 1
         fi
-        php_exec bash -s -- "$url" Warden < "$ROOT/docker/php/storefront-ready.sh" || return 1
+        # Stock Warden may still be installing Node before PHP-FPM listens, even after Compose --wait.
+        php_exec bash -s -- "$url" Warden 120 < "$ROOT/docker/php/storefront-ready.sh" || return 1
     fi
     ids=$(runner_ids -aq) || return 1
     if [[ -n "$ids" ]]; then
@@ -236,8 +237,8 @@ exec 7<&- 8<&-
 mkdir "$session/workflow.lock"
 # Link into the parent directory so an existing workflow lock is never followed.
 ln -s "$session/workflow.lock" "$ROOT/.runtime/" || fail 'Another install or coverage workflow owns this workspace.'
-[[ ! -L .nyc_output ]] || fail 'The Warden JavaScript coverage directory .nyc_output must not be a symlink.'
-mkdir -p .runtime/pcov coverage .nyc_output
+prepare_output_directories
+mkdir -p .runtime/pcov
 mkdir -p "$session/assets/pub/static" "$session/assets/var/view_preprocessed"
 # Magento keeps its static deployment version and web server controls beside
 # generated assets. Preserve those inputs while regenerating the assets locally.
@@ -256,7 +257,7 @@ docker build -t "$php_image" -f docker/warden/Dockerfile --build-arg "WARDEN_PHP
     --build-arg PCOV_VERSION --build-arg OPENTELEMETRY_VERSION --build-arg OPENTELEMETRY_SHA256 \
     --build-arg MAGERUN_VERSION --build-arg MAGERUN_SHA256 .
 write_overlay() {
-    runner_node docker/warden/overlay.cjs "$ROOT" "$source_dir" "$runner_image" "$php_image" "$nginx_image" "$url" "$address" "$LOCAL_UID" "$LOCAL_GID" > "$session/next.json"
+    runner_node docker/warden/overlay.cjs "$ROOT" "$source_dir" "$runner_image" "$php_image" "$nginx_image" "$url" "$address" "$LOCAL_UID" "$LOCAL_GID" "$MAGELENS_STORE_RUNNER" > "$session/next.json"
     mv "$session/next.json" "$session/compose.json"
 }
 export MAGELENS_WARDEN_OVERLAY=$session/compose.json

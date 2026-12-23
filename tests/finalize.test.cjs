@@ -12,6 +12,7 @@ const path = require('node:path');
 const {spawnSync} = require('node:child_process');
 const {DatabaseSync} = require('node:sqlite');
 const {createManifest, merge} = require('@magelens/magento-template-coverage');
+const {writeTemplates} = require(projectFile('bin/report-views/collectors.cjs'));
 const {writeXmlJson} = require(projectFile('bin/xml-report/json.cjs'));
 const {createMeasurer} = require(projectFile('bin/measure.cjs'));
 
@@ -52,6 +53,13 @@ function reports(t, covered, runner = 'cypress') {
         return [source, createHash('sha256').update(content).digest('hex')];
     }));
     json('coverage/run.json', {id: 'fixture', runner, roots: ['app/code'], sources});
+    const id = 'a'.repeat(32);
+    fs.mkdirSync(path.join(root, 'coverage/raw/attempts'), {recursive: true});
+    json(`coverage/raw/attempts/${id}.json`, {run: 'fixture', id, runner, finishedAt: new Date().toISOString(), outcome: 'passed'});
+    if (runner === 'playwright') {
+        fs.mkdirSync(path.join(root, '.nyc_output'));
+        json(`.nyc_output/playwright-${id}.json`, {});
+    }
     json('coverage/php/coverage-summary.json', {run: 'fixture', covered, total: 1, percent, requests: [{uri: '/customer/', method: 'GET'}], commands: []});
     json('coverage/js/coverage-summary.json', {total: Object.fromEntries(['statements', 'functions', 'branches', 'lines'].map(name => [name, {covered, total: 1, pct: percent}]))});
     json('coverage/templates/coverage-summary.json', {schemaVersion: 2, records: 1, lines: {covered, total: 1, percent}, summary: {covered, eligible: 1, percent},
@@ -327,6 +335,16 @@ for (const runner of ['cypress', 'playwright']) {
         assert.ok(!fs.existsSync(`${fixture.root}/coverage/summary.json`));
         assert.ok(!fs.existsSync(`${fixture.root}/coverage/index.html`));
     });
+    test(`${runner}: a passing count alone cannot publish coverage`, t => {
+        const fixture = reports(t, 1, runner);
+        fs.rmSync(path.join(fixture.root, 'coverage/raw/attempts'), {recursive: true});
+        const result = fixture.run(['--include-machine-report']);
+        assert.notEqual(result.status, 0);
+        assert.match(result.stderr, new RegExp(`No ${label} test was executed`));
+        for (const file of ['summary.json', 'index.html', 'report.sqlite', 'badges']) {
+            assert.equal(fs.existsSync(path.join(fixture.root, 'coverage', file)), false);
+        }
+    });
     // A suite status that disagrees with its failed tests is a runner error, not a test failure.
     const counts = {run: 'fixture', totalTests: 2, totalPassed: 2, totalFailed: 0, totalPending: 0, totalSkipped: 0};
     for (const [name, results, exits] of [
@@ -367,7 +385,8 @@ for (const runner of ['cypress', 'playwright']) {
             assert.match(language, /href="\.\.\/templates\/index\.html">Open native Templates report/);
             assert.doesNotMatch(html, /N\/A%|width:null|width:N\/A/);
             assert.match(fs.readFileSync(`${fixture.root}/coverage/badges/templates.svg`, 'utf8'), /Template executable lines: N\/A/);
-            assert.equal(JSON.parse(fs.readFileSync(`${fixture.root}/coverage/summary.json`)).metrics.templates.percent, null);
+            const metric = JSON.parse(fs.readFileSync(`${fixture.root}/coverage/summary.json`)).metrics.templates;
+            assert.deepEqual([metric.status, metric.percent], ['collected', null]);
             assert.deepEqual(JSON.parse(fs.readFileSync(file)), templates);
             assert.ok(!fs.existsSync(`${fixture.root}/coverage/.active-run`));
             if (updateReadme) assert.match(fs.readFileSync(`${fixture.root}/README.md`, 'utf8'), /Template executable lines: N\/A\]/);
@@ -659,7 +678,7 @@ test('the manifest table tells collected data from data that is not collected', 
         [['js', 'collected'], ['php', 'collected'], ['template', 'collected'], ['test-attribution', 'not_collected'], ['xml', 'collected']]);
     assert.deepEqual(query("SELECT DISTINCT source_type FROM records WHERE source_type NOT IN (SELECT collector FROM manifest)"), []);
     for (const row of rows) {
-        assert.deepEqual([row.schema_version, row.run_id, row.generated_at, row.commit_sha], [1, 'fixture', summary.generatedAt, null], row.collector);
+        assert.deepEqual([row.schema_version, row.run_id, row.generated_at, row.commit_sha], [2, 'fixture', summary.generatedAt, null], row.collector);
         assert.ok(row.scope, row.collector);
     }
     const templatesRow = rows.find(row => row.collector === 'template');
@@ -724,16 +743,100 @@ test('finalization recovers from empty and partially initialized measurement dat
     }
 });
 
-test('a template export without observation records is an inventory, not a measurement', t => {
-    const fixture = reports(t, 0);
-    const file = `${fixture.root}/coverage/templates/coverage-summary.json`;
-    fs.writeFileSync(file, JSON.stringify({...JSON.parse(fs.readFileSync(file)), records: 0}));
-    assert.equal(fixture.run(['--include-machine-report']).status, 0);
+for (const [records, covered, status, percent, misses] of [
+    [0, 0, 'inventory_only', null, 0],
+    [1, 0, 'collected', 0, 5],
+    [1, 1, 'collected', 100, 0]
+]) test(`template reports agree for ${status} with ${covered} covered units per metric`, t => {
+    const measured = Number(status === 'collected');
+    const fixture = reports(t, covered);
+    const read = file => fs.readFileSync(path.join(fixture.root, 'coverage', file), 'utf8');
+    const templateFile = 'templates/coverage-summary.json';
+    fixture.json('coverage/' + templateFile, {...JSON.parse(read(templateFile)), records});
+    const result = fixture.run(['--include-machine-report', '--update-readme']);
+    assert.equal(result.status, 0, result.stderr);
     const query = database(t, fixture);
     assert.deepEqual(query('SELECT collector, status FROM manifest ORDER BY collector').map(row => [row.collector, row.status]),
-        [['js', 'collected'], ['php', 'collected'], ['template', 'inventory_only'], ['test-attribution', 'not_collected'], ['xml', 'collected']]);
-    assert.deepEqual(query("SELECT COUNT(*) AS records FROM records WHERE source_type = 'template'"), [{records: 5}], 'The inventory stays queryable');
-    assert.deepEqual(query("SELECT COUNT(*) AS hits FROM hits JOIN records USING (record_id) WHERE source_type = 'template'"), [{hits: 0}]);
+        [['js', 'collected'], ['php', 'collected'], ['template', status], ['test-attribution', 'not_collected'], ['xml', 'collected']]);
+    assert.deepEqual(query("SELECT COUNT(*) AS records FROM records WHERE source_type = 'template'"), [{records: 5}]);
+    assert.deepEqual(query("SELECT COUNT(*) AS hits FROM hits JOIN records USING (record_id) WHERE source_type = 'template'"), [{hits: covered * 5}]);
+    assert.deepEqual(query("SELECT COUNT(*) AS misses FROM uncovered_records WHERE source_type = 'template'"), [{misses}]);
+    assert.deepEqual(query("SELECT DISTINCT covered FROM record_coverage WHERE source_type = 'template'"), [{covered: records ? covered : null}]);
+    assert.deepEqual(query("SELECT DISTINCT files FROM module_totals WHERE source_type = 'template'"), [{files: measured}]);
+    const metrics = ['branches', 'dom-presence', 'executable-lines', 'functions', 'statements'];
+    for (const view of ['metric_totals', 'module_totals', 'file_totals']) {
+        assert.deepEqual(query("SELECT metric, covered, total, percent FROM " + view + " WHERE source_type = 'template' ORDER BY metric"),
+            metrics.map(metric => ({metric, covered, total: measured, percent})), view);
+    }
+    const label = percent === null ? 'N/A' : percent.toFixed(2) + '%';
+    const summary = JSON.parse(read('summary.json')).metrics.templates;
+    assert.deepEqual([summary.status, summary.percent], [status, percent]);
+    assert.ok(read('badges/templates.svg').includes('Template executable lines: ' + label));
+    assert.ok(read('../README.md').includes('Template executable lines: ' + label));
+    const row = read('index.html').split('>Template lines</a>')[1].split('</tr>')[0];
+    assert.ok(row.includes('>' + label + '</td>'));
+    assert.ok(row.includes('>' + covered + ' / ' + measured + '</td>'));
+    if (!records) {
+        for (const file of ['index.html', 'combined/index.html', 'combined/language-template.html', 'badges/templates.svg', '../README.md']) {
+            assert.match(read(file), /inventory only/i, file);
+        }
+        assert.match(result.stdout, /inventory_only/);
+    }
+});
+
+test('inventory-only bindings and inline scripts leave mixed PHTML coverage to PHP in run and test views', t => {
+    const fixture = reports(t, 0);
+    const read = file => fs.readFileSync(path.join(fixture.root, 'coverage', file), 'utf8');
+    const file = 'app/code/Acme/Shop/view/frontend/templates/cart.phtml';
+    const source = '<?php echo $cart; ?>\n<span data-bind="text: title"></span>\n<script>window.cart = true;</script>';
+    fs.writeFileSync(path.join(fixture.root, 'src', file), source);
+    const run = JSON.parse(read('run.json'));
+    run.sources['src/' + file] = createHash('sha256').update(source).digest('hex');
+    fixture.json('coverage/run.json', run);
+    const manifest = createManifest({source: path.join(fixture.root, 'src'), roots: run.roots});
+    const templates = merge(manifest, []);
+    assert.equal(templates.lines.total, 2);
+    const report = writeTemplates(path.join(fixture.root, 'coverage/templates'), templates);
+    assert.deepEqual(report.inventory, {'dom-presence': 1, 'executable-lines': 2, statements: 2, functions: 0, branches: 0});
+    fixture.json('coverage/templates/coverage-summary.json', report);
+    fixture.json('coverage/php/line-coverage.json', {[file]: {1: 1}});
+    const php = JSON.parse(read('php/coverage-summary.json'));
+    fixture.json('coverage/php/coverage-summary.json', {...php, covered: 1, percent: 100});
+    fs.mkdirSync(path.join(fixture.root, 'coverage/attribution'));
+    attribution(fixture, () => ({php: {[file]: {1: {0: 1}}}, javascript: {}, templates: {}, xml: {}}));
+    const result = fixture.run(['--include-machine-report']);
+    assert.equal(result.status, 0, result.stderr);
+    const query = database(t, fixture);
+    assert.deepEqual(query("SELECT covered, total FROM file_totals WHERE source_type = 'php' AND file_path LIKE '%.phtml'"), [{covered: 1, total: 1}]);
+    assert.deepEqual(query("SELECT metric FROM uncovered_records WHERE file_path LIKE '%.phtml'"), []);
+    for (const [page, total, covered] of [['combined/index.html', 1, 1], ['combined/language-js.html', 0, 0],
+        ['combined/language-template.html', 0, 0], ['tests/attempt-1.html', 1, 1]]) {
+        const html = read(page);
+        assert.match(html, /inventory only/i);
+        const data = JSON.parse(html.match(/id="coverage-data">([^<]+)/)[1]);
+        const entry = data.files.find(entry => entry.path === file);
+        assert.deepEqual([entry.total, entry.covered, entry.partial], [total, covered, 1], page);
+        const detail = read(path.join(path.dirname(page), entry.href));
+        assert.match(detail, /inventory only/i);
+        assert.match(detail, />N\/A<\/td>/);
+        assert.doesNotMatch(detail, /class="line uncovered"|>0\.00%<\/td>/);
+        if (covered) assert.match(detail, /id="L1" class="line covered"/);
+    }
+});
+
+test('the database checks inventory counts and zero hits before publishing', t => {
+    const fixture = reports(t, 0);
+    const file = 'coverage/templates/coverage-summary.json';
+    const report = JSON.parse(fs.readFileSync(path.join(fixture.root, file)));
+    report.records = 0;
+    for (const lines of [{}, {4: {hits: 1}}]) {
+        report.templates[0].lineHits = lines;
+        fixture.json(file, report);
+        const result = fixture.run(['--include-machine-report']);
+        assert.notEqual(result.status, 0);
+        assert.match(result.stderr, /Coverage database differs from the template executable-lines inventory/);
+        assert.ok(!fs.existsSync(path.join(fixture.root, 'coverage/report.sqlite')));
+    }
 });
 
 test('Alpine directives that can miss evaluations are listed as a template limitation', t => {
@@ -799,6 +902,9 @@ test('percentage views compute each source as its report does', () => {
     // and 23/160 for toFixed(2) of a binary fraction.
     const small = Array.from({length: 40}, (_, index) => index + 1).flatMap(total => Array.from({length: total + 1}, (_, covered) => [covered, total]));
     const cases = {js: [...small, [19999, 20000]], template: [...small, [19999, 20000], [23, 160]], xml: [...small, [23, 160], [41, 160]]};
+    for (const source of Object.keys(cases)) {
+        connection.prepare("INSERT INTO manifest VALUES (?, 2, 'fixture', 'now', NULL, 'collected', '', '[]', '[]')").run(source);
+    }
     for (const [source, pairs] of Object.entries(cases)) for (const [covered, total] of pairs) {
         const file = `${source}/${covered}/${total}`;
         expected[file] = reported[source](covered, total);
@@ -866,13 +972,13 @@ test('a coverage database that disagrees with a report blocks publication', t =>
     assert.deepEqual(fs.readdirSync(`${fixture.root}/coverage`).filter(file => /sqlite|schema|index\.html|summary/.test(file)), []);
 });
 
-test('the published schema matches the database and pins version 1', t => {
+test('the published schema matches the database and pins version 2', t => {
     const fixture = reports(t, 1);
     assert.equal(fixture.run(['--include-machine-report']).status, 0);
     const query = database(t, fixture);
     const schema = fs.readFileSync(`${fixture.root}/coverage/schema.sql`, 'utf8');
     assert.equal(schema, fs.readFileSync(projectFile('bin/report-schema.sql'), 'utf8'));
-    assert.deepEqual(query('PRAGMA user_version'), [{user_version: 1}]);
+    assert.deepEqual(query('PRAGMA user_version'), [{user_version: 2}]);
     // Removing or renaming any of these requires a new schema version.
     const columns = name => query(`SELECT name FROM pragma_table_info('${name}')`).map(row => row.name);
     assert.deepEqual(Object.fromEntries(query("SELECT name FROM sqlite_schema WHERE type IN ('table', 'view') ORDER BY name").map(row => [row.name, columns(row.name)])), {
@@ -881,6 +987,7 @@ test('the published schema matches the database and pins version 1', t => {
         manifest: ['collector', 'schema_version', 'run_id', 'generated_at', 'commit_sha', 'status', 'scope', 'limitations', 'export_paths'],
         metric_totals: ['source_type', 'metric', 'total', 'covered', 'percent'],
         module_totals: ['source_type', 'metric', 'module_name', 'files', 'total', 'covered', 'percent'],
+        record_coverage: ['record_id', 'record_type', 'source_type', 'metric', 'record_key', 'file_path', 'module_name', 'start_line', 'end_line', 'covered'],
         records: ['record_id', 'record_type', 'source_type', 'metric', 'record_key', 'file_path', 'module_name', 'start_line', 'end_line'],
         attempt_hits: ['attempt_id', 'record_id', 'hit_count'],
         attempts: ['attempt_id', 'attempt_key', 'runner', 'spec', 'title_path', 'test_name', 'retry', 'project', 'started_at', 'finished_at', 'outcome'],

@@ -39,6 +39,13 @@ project="$temporary/source/compose"
 # Releases published before the repository split have a flat project root.
 [[ -d "$project" ]] || project="$temporary/source"
 [[ -x "$project/install.sh" ]] || fail 'The release archive does not contain an executable install.sh.'
+# Preview directly from the unpacked release so the destination stays empty.
+for argument in "$@"; do
+    if [[ "$argument" == --dry-run ]]; then
+        MAGELENS_PREVIEW_DIRECTORY=$(pwd -P) "$project/install.sh" "$@"
+        exit 0
+    fi
+done
 cp -a "$project/." .
 rm -rf -- "$temporary"
 trap - EXIT

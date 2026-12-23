@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
-const {projectFile, projectRoot} = require('../project-path.cjs');
+const {projectRoot} = require('../project-path.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -11,7 +11,7 @@ const {browserTitles, cliTitles, verifyScenarios} = require('../verify-scenarios
 const {cases} = require('./cases.cjs');
 const {validateSnapshot, compareThemes} = require('./report-equivalence.cjs');
 const {snapshotFile, xmlFile, readProjection} = require('./report-artifact.cjs');
-const {provenance} = require(projectFile('docker/runner/cypress-source/provenance.cjs'));
+const {provenance, verifyRegressions} = require('@magelens/core/browser-runner');
 const {configuration: previewConfiguration, verifyEvidence: verifyPreviewEvidence} = require('./dependency-previews.cjs');
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 function verifyCase(entry, evidence, directory, context) {
@@ -33,6 +33,10 @@ function verifyCase(entry, evidence, directory, context) {
     const installation = read(path.join(directory, 'installation.json'));
     assert.ok(run.id);
     assert.equal(run.runner, entry.runner);
+    const mode = entry.debug ? {magelens: 'debug', magento: 'developer'} : {magelens: 'fast', magento: 'production'};
+    const label = entry.debug ? 'Debug' : 'Fast';
+    assert.equal(evidence.mode, mode.magento, `The case did not run in ${label} mode`);
+    assert.deepEqual(run.mode, mode, `The report was not collected in ${label} mode`);
     assert.equal(results.run, run.id);
     assert.equal(summary.run, run.id);
     for (const key of ['platform', 'theme', 'runner']) assert.equal(installation[key], entry[key]);
@@ -42,10 +46,9 @@ function verifyCase(entry, evidence, directory, context) {
     assert.deepEqual(evidence.browser, results.browser, 'Browser evidence differs');
     if (entry.runner === 'cypress') {
         assert.deepEqual(installation.runnerBuild, provenance(evidence.architecture), 'Wrong or missing Cypress source build');
-        const cookies = read(path.join(directory, 'cypress-runner-results.json'));
-        assert.deepEqual(cookies, {browserName: 'chrome-for-testing', browserVersion: pins.CHROME_VERSION,
-            cypressVersion: pins.CYPRESS_VERSION, totalTests: 11, totalPassed: 11, totalFailed: 0, totalSkipped: 0, totalPending: 0,
-            build: installation.runnerBuild}, 'Incomplete runner regressions or stale source build');
+        verifyRegressions(read(path.join(directory, 'cypress-runner-results.json')), {
+            chromeVersion: pins.CHROME_VERSION, architecture: evidence.architecture
+        });
     }
     const phpImage = pins[entry.php === '8.4' ? 'PHP_IMAGE_84' : 'PHP_IMAGE'];
     assert.equal(installation.phpVersion, phpImage.match(/^php:([^-]+)-fpm-bookworm/)[1], 'Wrong PHP runtime');
@@ -67,15 +70,17 @@ function gate() {
     const root = process.argv[2] || 'ci-artifacts';
     const needs = JSON.parse(process.env.CI_NEEDS);
     const errors = [];
-    for (const name of ['static', 'integration', 'copyright', 'e2e', 'magento', 'images', 'warden', 'ddev']) {
+    for (const name of ['static', 'integration', 'copyright', 'e2e', 'magento', 'debug', 'images', 'warden', 'ddev']) {
         if (needs[name]?.result !== 'success') errors.push(`${name}: ${needs[name]?.result || 'missing'}`);
     }
     const reports = [], themeReports = [], runIds = new Set();
     const previews = previewConfiguration();
     let previewProvenance;
-    for (const entry of cases) {
+    const debugCase = cases.find(entry => entry.id === 'ubuntu-latest-mageos-luma-playwright');
+    for (const entry of [...cases, {...debugCase, debug: true}]) {
+        const name = entry.debug ? `${entry.id}-debug` : entry.id;
         try {
-            const artifact = `case-${entry.id}-attempt-${process.env.GITHUB_RUN_ATTEMPT}`;
+            const artifact = `case-${name}-attempt-${process.env.GITHUB_RUN_ATTEMPT}`;
             const directory = path.join(root, artifact, 'coverage');
             const evidence = read(path.join(root, artifact, 'evidence.json'));
             const id = verifyCase(entry, evidence, directory,
@@ -83,10 +88,12 @@ function gate() {
             if (previewProvenance === undefined) previewProvenance = evidence.dependencyPreviews || {};
             else assert.deepEqual(evidence.dependencyPreviews || {}, previewProvenance, 'Cases tested different library sources or archives');
             assert.ok(!runIds.has(id), 'Duplicate collection run ID');
+            // Debug has its own mode-sensitive expectations and is outside the eight-way comparison.
+            if (entry.debug) continue;
             runIds.add(id);
             themeReports.push({...entry, snapshot: readProjection(directory, snapshotFile)});
             reports.push(directory);
-        } catch (error) { errors.push(`${entry.id}: ${error.message}`); }
+        } catch (error) { errors.push(`${name}: ${error.message}`); }
     }
     if (reports.length === cases.length) {
         try {

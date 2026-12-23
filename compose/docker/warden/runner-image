@@ -8,13 +8,15 @@ runner_node() {
     docker run --rm --user "$LOCAL_UID:$LOCAL_GID" -v "$ROOT:/workspace:ro" -w /workspace \
         --env WARDEN_PREPARED --entrypoint node "$PLAYWRIGHT_RUNNER_IMAGE" "$@"
 }
-runner_fingerprint=$(runner_node bin/image-inputs.cjs inputs runner-playwright)
+browser=${MAGELENS_STORE_RUNNER:-playwright}
+[[ "$browser" == playwright || "$browser" == cypress ]] || fail "Unknown browser runner: $browser"
+runner_fingerprint=$(runner_node bin/image-inputs.cjs inputs "runner-$browser")
 architecture=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')
 # Resolve the release before considering the local build cache.
 runner_image=$(runner_node -e '
     require("./bin/image-inputs.cjs").resolve(process.cwd(), {MAGELENS_IMAGE_PLATFORM: process.argv[1],
-        MAGELENS_RUNNER: "playwright", MAGELENS_PHP_SERIES: "8.4"})
-        .then(images => console.log(images["runner-playwright"]?.image || "")).catch(e => {console.error(e.message); process.exitCode = 1;})' "$architecture")
+        MAGELENS_RUNNER: process.argv[2], MAGELENS_PHP_SERIES: "8.4"})
+        .then(images => console.log(images["runner-" + process.argv[2]]?.image || "")).catch(e => {console.error(e.message); process.exitCode = 1;})' "$architecture" "$browser")
 if [[ -n "$runner_image" ]]; then
     if ! docker image inspect "$runner_image" >/dev/null 2>&1; then
         docker pull "$runner_image"
@@ -22,7 +24,7 @@ if [[ -n "$runner_image" ]]; then
 else
     runner_image="magelens-warden-runner:$runner_fingerprint"
     if ! docker image inspect "$runner_image" >/dev/null 2>&1; then
-        "$ROOT/bin/build-browser-image" playwright "$runner_image"
+        "$ROOT/bin/build-browser-image" "$browser" "$runner_image"
     fi
 fi
 [[ "$(docker image inspect --format '{{index .Config.Labels "org.magelens.inputs"}}' "$runner_image")" == "$runner_fingerprint" ]] || fail 'Browser image fingerprint differs from the selected release inputs.'

@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
-const browser = read('coverage/playwright-results.json');
+const browser = read(`coverage/${process.argv[3] || 'playwright'}-results.json`);
 assert.equal(browser.totalPassed, 1);
 assert.equal(browser.totalFailed, 0);
 const prefix = '/var/www/html/app/code/Vitalii/TodoList/';

@@ -4,6 +4,7 @@
 
 const {projectFile} = require('./project-path.cjs');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const {readXmlJson} = require(projectFile('bin/xml-report/json.cjs'));
 
 const theme = process.argv[3] || 'adminhtml/Magento/backend';
@@ -11,6 +12,12 @@ assert.ok(['adminhtml/Magento/backend', 'adminhtml/MageOS/m137-admin-theme'].inc
 const report = readXmlJson(process.argv[2] || 'coverage/xml/coverage.json', {omit: ['requests']});
 const screens = [['index', 'application.blog.manage']];
 if (theme === 'adminhtml/Magento/backend') screens.push(['edit', 'application.blog.edit']);
+else {
+    const roots = JSON.parse(fs.readFileSync('.runtime/stock-admin-themes.json'));
+    assert.deepEqual(roots.filter(root => root.startsWith('vendor/')),
+        ['vendor/mage-os/theme-adminhtml-backend', 'vendor/mage-os/theme-adminhtml-m137'],
+        'The measured vendor roots include the Admin request theme and its parent');
+}
 for (const [handle, block] of screens) {
     const path = `app/code/Application/Blog/view/adminhtml/layout/application_blog_manage_${handle}.xml`;
     const file = report.files.find(item => item.path === path);

@@ -168,6 +168,13 @@ try {
     check(file_get_contents("$unknown/app/code/Magento/Catalog/local-file.php") === 'unowned local file', 'Unowned core file deleted');
     echo "PASS: archive migration requires ownership and preserves unowned files\n";
 
+    $commerce = "$temporary/commerce";
+    put($commerce, 'composer.json', '{"name":"magento/project-enterprise-edition","require":{
+        "magento/product-community-edition":"2.4.8","magento/product-enterprise-edition":"2.4.8-p5"}}');
+    checkSourcePlatform($commerce, 'magento');
+    check(sourceVersion($commerce) === '2.4.8-p5', 'Adobe Commerce version was masked by the Community package');
+    echo "PASS: Adobe Commerce detection with both Magento products present\n";
+
     $mageosSource = "$temporary/mageos-source";
     $mageosTarget = "$temporary/mageos-target";
     foreach ([$mageosSource, $mageosTarget] as $root) {

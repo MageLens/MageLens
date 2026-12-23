@@ -55,7 +55,7 @@ jobs:
           grep -qx '# todo 0' "$RUNNER_TEMP/integration.tap"
       - name: PHP unit checks
         run: |
-          for file in tests/env.test.php tests/theme.test.php tests/source.test.php tests/report-url.test.php; do php "$file"; done
+          for file in tests/env.test.php tests/markshust.test.php tests/theme.test.php tests/source.test.php tests/report-url.test.php; do php "$file"; done
           # Collection test uses fixed container paths; this runner is disposable.
           sudo mkdir /coverage /pcov-state
           sudo chown "$(id -u):$(id -g)" /coverage /pcov-state
@@ -114,6 +114,7 @@ jobs:
       theme: ${{ matrix.theme }}
       runner: ${{ matrix.runner }}
       php: ${{ matrix.php }}
+      mode: production
       sha: ${{ github.sha }}
   magento:
     if: github.event.label.name == 'run-ci'
@@ -144,6 +145,19 @@ jobs:
       theme: ${{ matrix.theme }}
       runner: ${{ matrix.runner }}
       php: ${{ matrix.php }}
+      mode: production
+      sha: ${{ github.sha }}
+  debug:
+    if: github.event.label.name == 'run-ci'
+    name: Debug mode E2E
+    uses: ./.github/workflows/e2e-case.yml
+    with:
+      os: ubuntu-latest
+      platform: mageos
+      theme: luma
+      runner: playwright
+      php: '8.4'
+      mode: developer
       sha: ${{ github.sha }}
   images:
     if: github.event.label.name == 'run-ci'
@@ -163,13 +177,18 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - run: bash tests/ci/prepare-disk.sh
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Build and validate both PHP variants and both browser runner images without publishing
         run: bash tests/release/build-images.sh test
   warden:
     if: github.event.label.name == 'run-ci'
-    name: Warden · Mage-OS · Luma · Playwright
+    name: Warden · Mage-OS · Luma · ${{ matrix.runner == 'cypress' && 'Cypress' || 'Playwright' }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [playwright, cypress]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -183,6 +202,8 @@ jobs:
           persist-credentials: false
       - name: Run coverage on an existing Warden store
         shell: bash
+        env:
+          E2E_RUNNER: ${{ matrix.runner }}
         run: |
           set -euo pipefail
           fixture=$(mktemp -d)
@@ -197,13 +218,17 @@ jobs:
           sudo sysctl -w vm.max_map_count=262144
           sudo -Hu "$owner" env PATH="$fixture/.warden-cli/bin:$PATH" \
             WARDEN_HOME_DIR="$fixture/home" WARDEN_COMPOSER_DIR="$fixture/composer" \
-            bash "$fixture/tests/warden/e2e.sh"
+            bash "$fixture/tests/warden/e2e.sh" "$E2E_RUNNER"
 
   ddev:
     if: github.event.label.name == 'run-ci'
-    name: DDEV · Mage-OS · Luma · Playwright
+    name: DDEV · Mage-OS · Luma · ${{ matrix.runner == 'cypress' && 'Cypress' || 'Playwright' }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [playwright, cypress]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -224,17 +249,18 @@ jobs:
           DDEV_NO_INSTRUMENTATION: 'true'
           # ddev add-on get reads the add-on release through the GitHub API.
           DDEV_GITHUB_TOKEN: ${{ github.token }}
+          E2E_RUNNER: ${{ matrix.runner }}
         run: |
           set -euo pipefail
           sudo sysctl -w vm.max_map_count=262144
           mkcert -install
           ddev config global --instrumentation-opt-in=false
-          DDEV_E2E_DIR=$(mktemp -d) bash tests/ddev/e2e.sh
+          DDEV_E2E_DIR=$(mktemp -d) bash tests/ddev/e2e.sh "$E2E_RUNNER"
 
   gate:
     name: Required CI gate
     if: always() && github.event.label.name == 'run-ci'
-    needs: [static, integration, copyright, e2e, magento, images, warden, ddev]
+    needs: [static, integration, copyright, e2e, magento, debug, images, warden, ddev]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -249,7 +275,9 @@ jobs:
         with:
           pattern: case-*-attempt-${{ github.run_attempt }}
           path: ci-artifacts
-      - name: Verify eight cases, same-theme report equality and the complete matrix comparison
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        if: always()
+      - name: Verify the Debug report, eight Fast cases, same-theme report equality and the complete matrix comparison
         if: always()
         env:
           CI_NEEDS: ${{ toJSON(needs) }}

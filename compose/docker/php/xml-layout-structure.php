@@ -267,7 +267,7 @@ final class LayoutStructureCoverage
     private function conditionValues($xml, array $arguments): array
     {
         $nodes = [];
-        foreach ($xml->arguments->argument as $node) $nodes[(string) $node['name']] = $node;
+        foreach ($xml->xpath('./arguments/argument') as $node) $nodes[(string) $node['name']] = $node;
         $ids = [];
         foreach ($nodes as $name => $node) {
             if (array_key_exists($name, $arguments)) $ids = [...$ids, ...$this->conditionValue($node, $arguments[$name])];

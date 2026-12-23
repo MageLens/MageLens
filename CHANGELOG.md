@@ -6,7 +6,32 @@ License: see LICENSE in the repository root.
 
 # Release notes
 
-## 1.11.1 - Unreleased
+## 1.12.0 - Unreleased
+
+- Move the `--demo` installation to Mage-OS Blog 2.0.0 and SampleTests 3.0.0 on Luma and Hyvä CSP, and add Hyvä CSP to the published [demo reports](https://magelens.github.io/MageLens/). An installation with the previous Magefan Blog demo cannot be converted; use a separate MageLens project. ([#183](https://github.com/MageLens/MageLens/issues/183))
+- Identify configuration drift during PHP and XML validation, accept restored overrides with new row IDs or timestamps, and keep independent reports available when a run is incomplete. ([#229](https://github.com/MageLens/MageLens/issues/229))
+- Update Mage-OS to 4.2.0 and Mark Shust Docker Magento to 54.1.0 so fresh installs resolve supported predis dependencies without bypassing Composer security checks. The upstream stack also updates Mailcatcher for its dependency security fixes.
+- Remove the Blackfire profiler and its helper from the PHP installation. Source builds no longer depend on the Blackfire package server. PHP coverage continues to use PCOV.
+- Update HTML-validate to 11.30.0 to decode character references and compare enumerated attribute values case-insensitively, avoiding false findings on valid server-rendered form controls.
+- Show N/A for template execution and DOM presence when no observation records arrive. SQLite schema version 2 keeps the inventory queryable and excludes unmeasured units from coverage totals and missed code. ([#220](https://github.com/MageLens/MageLens/issues/220))
+- Update Cypress to 16.6.0 for per-command timeout resets, cross-origin parent-domain cookie visibility and native-network page-loading fixes. Retain the complete source patch, all eleven runner regressions and verified Electron packaging.
+- Update Composer to 2.11.4 and PIE to 1.5.9 for project-autoloader execution, VCS and archive path security fixes.
+- Update the PHP 8.5 and 8.4 FPM bases to 8.5.14 and 8.4.29 with verified multiarch digests for the December OPcache, MySQLnd, SOAP and request-cleanup security fixes.
+- Update Chrome for Testing to 159.0.8154.112 for the critical FileAPI use-after-free and other December security fixes, with verified amd64 and arm64 archives.
+- Update the Node.js 24 runner and Cypress build runtime to 24.24.0 for HTTP/2, TLS identity validation and proxy credential-redaction security fixes.
+- Update the locked glob, minimatch, semver and ws security fixes while preserving existing dependency major-version boundaries and coverage assertions.
+- Update Mark Shust Docker Magento to 54.0.0 for the supported Nginx 1.30 security line. The upstream service set also advances MariaDB to 11.8, OpenSearch to 3-1 and RabbitMQ to 4.3-0; back up existing databases before adopting the service upgrade. MageLens keeps its pinned PHP bases and Composer overrides.
+- Update MagentoTemplateCoverage to 2.1.7 for corrected optional-property and following-division parsing in template bindings. Keep both browser runners available to contributor checks during source previews.
+- Install in Fast mode by default with Magento in production mode and the Cypress Runner UI hidden. Use `./install.sh --debug` for development. Reinstalling without `--debug` switches existing installations to Fast mode. `./bin/run-coverage` checks the Magento mode against the saved selection and records both in `coverage/run.json`. ([#138](https://github.com/MageLens/MageLens/issues/138))
+- Fast mode now compresses PHP coverage records and reads them one at a time for reports. Debug mode keeps raw records. Set `MAGELENS_RECORDS=raw|compressed` to override the default. Existing installations must rerun `./install.sh` with their saved flags to rebuild the PHP image with the new collector. ([#138](https://github.com/MageLens/MageLens/issues/138))
+- Record REST handler entry when production mode resolves a service to its generated interceptor. Previously these calls were reported as displaced.
+- Run Cypress specs on an existing DDEV or Warden store with `--cypress`, for example `./bin/ddev-coverage /absolute/path/to/ddev-store --cypress`. Without the flag both adapters run Playwright as before. ([#172](https://github.com/MageLens/MageLens/issues/172))
+- `./bin/ddev-coverage` and `./bin/warden-coverage` now refuse to run when `coverage` is a symlink. Previously preparing a run deleted everything in the directory it pointed to.
+- Update MagentoTemplateCoverage to 2.1.6 so checkout loading masks clear and form controls work again when coverage includes the Magento UI templates. ([#185](https://github.com/MageLens/MageLens/issues/185))
+- Update Hyvä CSP to 1.5.7 and its order cancellation web API to 1.0.2 for the December 2026 security fixes. New `--hyva` installations failed because Composer blocks the previous versions (PKSA-8x6y-6bhb-xvvx, PKSA-dz4z-n5vm-jx7g). Existing installations must rerun `./install.sh` with their saved flags to update.
+- Install Mage-OS by default, so `./install.sh` and `./install.sh --demo` need no Magento Marketplace keys. Use `--magento` for a new Magento Open Source installation. Without a platform flag, existing installations keep their platform and a project copied into `src/` selects its own. Scripts that create Magento Open Source installations must add `--magento`. ([#192](https://github.com/MageLens/MageLens/issues/192))
+
+## 1.11.1 - 2026-12-14
 
 - Run `./install.sh --demo` to install SampleTests v2.1.0, run the tests and generate coverage in one command. Each test prepares its own data. Use `./bin/run-coverage` for subsequent runs. ([#175](https://github.com/MageLens/MageLens/pull/175))
 - Restore Playwright coverage in DDEV and Warden. Hide the viewer link when no viewer is configured and avoid a spurious command failure during normal DDEV runs. ([#182](https://github.com/MageLens/MageLens/pull/182))

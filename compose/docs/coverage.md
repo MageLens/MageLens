@@ -8,7 +8,7 @@ License: see LICENSE in the repository root.
 
 Run `./bin/run-coverage` from the installed project root, then open the report URL printed on success, or `coverage/index.html` locally. The command runs the full suite for the runner selected during installation and generates PHP, JavaScript, HTML/PHTML template and [XML configuration](#xml-configuration-coverage) reports. Cypress and Playwright both run in Docker, with a browser visible through the live viewer. See the [quick start](../README.md#quick-start) for installation.
 
-The local report uses the configured default storefront URL, including its protocol, port and base path where routing supports it. Each new run removes the previous report link until collection, report validation and cleanup succeed. Existing installations must rerun installation with their saved platform, theme and runner flags to enable the report mount and web-server configuration.
+The local report uses the configured default storefront URL, including its protocol, port and base path where routing supports it. Each new run removes the previous report link until collection, report validation and cleanup succeed. Existing installations must rerun installation with their saved platform, theme, runner and mode flags to enable the report mount and web-server configuration.
 
 ## Coverage report views
 
@@ -32,6 +32,8 @@ PHP executable lines, including PHP in `.phtml`, appear in the PHP report. Whole
 Coverage runs use disposable source copies and verify that your originals remain unchanged. Symlinked source files and directories are unsupported.
 
 ## Run lifecycle
+
+Before preparation, `./bin/run-coverage` checks Magento’s application mode against the saved installation profile. Profiles without a mode default to Debug. For Fast mode, run `./bin/deploy-production`. For Debug mode, reinstall with your usual flags and `--debug`. The run records both modes in `coverage/run.json`. Existing Warden and DDEV stores require Magento developer mode and have no MageLens installation mode.
 
 Each run replaces previous reports and starts fresh execution counters. Unchanged browser instrumentation is reused; source edits update the disposable runtime copies. Run installation and coverage commands one at a time.
 
@@ -62,7 +64,7 @@ Optional flags can be combined:
 | `--include-machine-report` | Also write the [coverage database](#coverage-database) for CI, scripts and AI-assisted analysis |
 | `--measure` | Also record [run measurements](#run-measurements) in that database; requires `--include-machine-report` |
 
-Installation merges [docker/php/env.php.sample](../docker/php/env.php.sample) into `src/app/etc/env.php`, preserving credentials, theme selections and unrelated settings. The fragment enables developer mode, disables full-page/block output caching and HTML/PHTML, JavaScript and CSS minification, and sets local URLs and Admin defaults. These settings also apply at website and store scope. HTML assets pass through unchanged; PHTML executes directly. CSS/LESS compilation remains available for themes. Edit the fragment and rerun installation to change these defaults.
+Installation merges [docker/php/env.php.sample](../docker/php/env.php.sample) into `src/app/etc/env.php`, preserving credentials, theme selections and unrelated settings. The fragment enables developer mode for setup, disables full-page/block output caching and HTML/PHTML, JavaScript and CSS minification, and sets local URLs and Admin defaults. Fast mode switches Magento to production at the end of installation. These settings also apply at website and store scope. HTML assets pass through unchanged; PHTML executes directly. CSS/LESS compilation remains available for themes. Edit the fragment and rerun installation to change these defaults.
 
 The combined report and badges are published after the coverage records and source checks succeed, also when tests fail. A failed browser test does not stop the CLI suite. The report shows the outcome of each suite apart from the coverage metrics and lists the failed tests; `coverage/summary.json` contains the same outcomes under `tests`. The runner badge counts passed tests out of executed tests and shows `Failed` when a test failed. Skipped and pending tests are not counted. After publishing, `./bin/run-coverage` exits with an error that names the failed suites. A suite that fails without a failed test, for example after a spec error, publishes nothing. An interrupted run publishes nothing and stops the suite that was running in the runner container. A run does not start while a process of an earlier suite still runs there; it names those processes, which `./bin/runner bash bin/runner-suite stop` ends. The README is unchanged unless you pass `--update-readme`. With that flag, its badge section is marked pending during preparation and updated after the reports are validated, including after failed tests. A run whose reports cannot be validated leaves the pending message.
 
@@ -72,7 +74,7 @@ If a process is forcibly terminated, check for active installation or coverage p
 
 Add standalone CLI specs named `*.test.cjs` under `cli/e2e/` or a module's `Test/Cli/` directory, including Composer modules listed in `vendorRoots`. These specs run after the Cypress or Playwright browser suite when you use `./bin/run-coverage`.
 
-Standalone CLI specs can import `test`, `magento` and `magerun` from `cli/support.cjs`. Both command helpers take an array of arguments and return `{code, stdout, stderr}`. Commands run in the Magento PHP container using the installed application's configuration. `magerun()` and `./bin/n98-magerun2` share a pinned, checksum-verified PHAR that downloads on first use. For a run without outbound access, prepare the PHAR with `./bin/n98-magerun2 --skip-core-commands --version` while online, then run `MAGELENS_MAGERUN_OFFLINE=1 ./bin/run-coverage` to require the verified cache. For an existing installation with an older wrapper, rerun `./install.sh` with your saved platform, theme and runner flags.
+Standalone CLI specs can import `test`, `magento` and `magerun` from `cli/support.cjs`. Both command helpers take an array of arguments and return `{code, stdout, stderr}`. Commands run in the Magento PHP container using the installed application's configuration. `magerun()` and `./bin/n98-magerun2` share a pinned, checksum-verified PHAR that downloads on first use. For a run without outbound access, prepare the PHAR with `./bin/n98-magerun2 --skip-core-commands --version` while online, then run `MAGELENS_MAGERUN_OFFLINE=1 ./bin/run-coverage` to require the verified cache. For an existing installation with an older wrapper, rerun `./install.sh` with your saved platform, theme, runner and mode flags.
 
 Use `sys:cron:run <job_code>` to execute one configured handler immediately. Use Magento's native `cron:run --group=<group>` to test scheduler behavior, such as processing a pending schedule when it becomes due. This example uses the compatibility module from the isolated acceptance suite.
 
@@ -145,9 +147,11 @@ Configure `coverage.config.json` independently from the package versions in `dep
 
 Paths are relative to `src/`. Vendor packages are opt-in; configured Composer themes participate only when selected as an active theme or ancestor. Exclusions require reasons and replacements must remain included. Missing configured JavaScript assets fail preparation, and required runtime assets must actually execute. Do not exclude unused application features simply to raise the percentage. `Test`, `Setup`, `node_modules`, and `tailwind` directories contain no eligible runtime coverage. The complete inventory and exclusion reasons are saved in `coverage/javascript-scope.json`. Remove `javascript.inline` from older configurations; template script coverage is provided by the template package.
 
-[examples/hyva.coverage.json](../examples/hyva.coverage.json) provides a configuration for Hyvä CSP 1.5.3, including Alpine CSP and its minified runtime build. Copy it to `coverage.config.json` before installation to opt into those vendor roots. Review the asset paths when changing Hyvä versions; exclusions are configuration choices, not automatic detection. Legacy non-CSP Hyvä is unsupported; see the [installation and migration guidance](../README.md#quick-start).
+[examples/hyva.coverage.json](../examples/hyva.coverage.json) provides a configuration for Hyvä CSP 1.5.7, including Alpine CSP and its minified runtime build. Copy it to `coverage.config.json` before installation to opt into those vendor roots. Review the asset paths when changing Hyvä versions; exclusions are configuration choices, not automatic detection. Legacy non-CSP Hyvä is unsupported; see the [installation and migration guidance](../README.md#quick-start).
 
-Files that are never loaded retain zero-hit counters from instrumentation. The report combines these with execution observed during the current suite.
+Files that are never loaded retain zero-hit counters from instrumentation. Before reporting, MageLens checks the instrumented files, JavaScript scope, template manifest and zero-hit baseline against the prepared run. Only browser execution can satisfy `requiredExecuted`.
+
+JavaScript coverage requires a browser attempt from the current run. Playwright also needs a coverage snapshot from that attempt, which can have zero hits. A browser startup failure leaves JavaScript coverage unavailable even if Playwright counts an expected failure as a pass. Tests that run and fail still contribute coverage.
 
 ## HTML template coverage
 
@@ -158,6 +162,17 @@ Hyvä template coverage supports both CSP and regular Alpine 3 evaluators, inclu
 The template badge measures **executable template lines**: starting lines of bindings, template expressions and inline script statements that execute. Static markup has no execution denominator. Inline script functions and branches have separate counters. The template report lists unsupported scripts and PHP-generated JavaScript without static source mappings; these gaps are never treated as covered. A Knockout event binding hit records binding evaluation; it does not prove that its handler ran.
 
 **DOM presence** is reported separately. Hidden elements count as present, while fetching HTML alone does not. Templates with unsupported execution syntax remain visible with an explanation of the available DOM coverage.
+
+If the run receives no template observation records, execution and DOM presence both show **N/A**. Check collection before adding tests. Inline scripts also drop out of JavaScript line totals, while PHP in the same PHTML files still counts.
+
+| Template observations | Execution | DOM presence |
+| --- | --- | --- |
+| No records (`inventory_only`) | N/A | N/A |
+| Records, no hits on eligible units (`collected`) | 0% | 0% |
+| Only inline scripts ran, no template entered the DOM (`collected`) | Based on executed lines | 0% |
+| Records, static markup only (`collected`) | N/A | Measured separately |
+
+Read `metrics.templates.status` in `coverage/summary.json` or `status` in `coverage/templates/coverage-summary.json`. Both use `null` for an unavailable percentage. For `inventory_only`, the detailed report keeps the unit counts in `inventory` and the source locations in `templates`. Measured totals and missed counts are zero. Once any record arrives, eligible templates with no hits count as uncovered.
 
 ## HTML validation
 
@@ -192,15 +207,15 @@ The call captures the page's HTML and returns no result. Captures are validated 
 
 [html-validate](https://html-validate.org/) checks the source with its `html-validate:standard` rules, which cover markup validity without style or accessibility conventions. The version is set by `HTML_VALIDATE_VERSION` in `dependencies.yaml`. The report contains no page source: findings show the rule, message, selector and position only, and Admin secret keys, form keys and session tokens are removed from recorded URLs.
 
-After a successful run, the combined report lists HTML validation in a separate **Reports** section and links to `coverage/html-validation/index.html`. That report shows every audit with its page, test and spec, and each finding's severity, rule, message, response line and column, or states that no issues were found. `coverage/html-validation/results.json` contains the same data. The captured responses stay in the private `coverage/raw/html-validation/` directory and are not published with the report. Existing installations must rerun installation with their saved platform, theme and runner flags to install the validator.
+After a successful run, the combined report lists HTML validation in a separate **Reports** section and links to `coverage/html-validation/index.html`. That report shows every audit with its page, test and spec, and each finding's severity, rule, message, response line and column, or states that no issues were found. `coverage/html-validation/results.json` contains the same data. The captured responses stay in the private `coverage/raw/html-validation/` directory and are not published with the report. Existing installations must rerun installation with their saved platform, theme, runner and mode flags to install the validator.
 
 ## Test attempts
 
 Each attempt of a test, including every retry, gets a random 32-character attempt ID when it starts: in the Cypress support file, the Playwright `context` fixture and the CLI suite. The runner writes the attempt's test identity once to `coverage/raw/attempts/<attempt ID>.json`: runner, spec, title path below the spec, retry number, Playwright project and worker, start and finish time, and the runner's outcome. A failed attempt keeps its record when a retry follows.
 
-Browser tests send the ID in the `application_coverage_attempt` cookie next to `application_coverage`; custom HTTP clients can send the `X-Application-Coverage-Attempt` header instead. Each browser context carries its own cookie, so tests running at the same time in parallel Playwright workers keep their own requests. CLI tests pass it to their commands. Each PHP request or command record stores the ID as `attempt`, with its start time as `startedAt`. Requests without an ID, such as shared setup in another browser context or a Cypress `after()` hook (the attempt cookie is cleared when each test finishes), are stored with `attempt: null` and stay unattributed. CLI commands keep the attempt of the test whose code requested them, also from `.then()` continuations that run after the test returned. Test files are named relative to the project root in every runner, whatever the Playwright `testDir` is. The JavaScript counters of each attempt's pages are also written, with only the statements, functions and branches that ran, to `coverage/raw/javascript-attempts/<attempt ID>.json`, keyed by Istanbul file path and not filtered by the report exclusions. Aggregate coverage is unchanged: it does not read attempt IDs or these counters. The two fields also appear in the request and command lists of the private `coverage/php/coverage-summary.json`.
+Browser tests send the ID in the `application_coverage_attempt` cookie next to `application_coverage`; custom HTTP clients can send the `X-Application-Coverage-Attempt` header instead. Each browser context carries its own cookie, so tests running at the same time in parallel Playwright workers keep their own requests. CLI tests pass it to their commands. Each PHP request or command record stores the ID as `attempt`, with its start time as `startedAt`. Requests without an ID, such as shared setup in another browser context or a Cypress `after()` hook (the attempt cookie is cleared when each test finishes), are stored with `attempt: null` and stay unattributed. CLI commands keep the attempt of the test whose code requested them, also from `.then()` continuations that run after the test returned. Test files are named relative to the project root in every runner, whatever the Playwright `testDir` is. The JavaScript counters of each attempt's pages are also written, with only the statements, functions and branches that ran, to `coverage/raw/javascript-attempts/<attempt ID>.json`, keyed by Istanbul file path and not filtered by the report exclusions. The JavaScript report excludes counters from skipped and pending attempts before checking `requiredExecuted`. Failed attempts still contribute. The two fields also appear in the request and command lists of the private `coverage/php/coverage-summary.json`.
 
-The PHP collector is part of the PHP image: an existing installation writes these two fields only after rerunning installation with its saved platform, theme and runner flags. These records are private run data under `coverage/raw/` and are not published with the reports.
+The PHP collector is part of the PHP image: an existing installation writes these two fields only after rerunning installation with its saved platform, theme, runner and mode flags. These records are private run data under `coverage/raw/` and are not published with the reports.
 
 ## Per-test attribution
 
@@ -216,6 +231,10 @@ The PHP collector is part of the PHP image: an existing installation writes thes
 
 The collector files map each file and unit to its owners: the position of an attempt in `index.json`, or `unattributed`, with hit counts. PHP lines count 1 per owner, because PCOV records whether a line ran, not how often. A unit can belong to several attempts and to unattributed work at the same time. Uncovered units are not listed.
 
+When `templates.json` has an empty `files` map, check `collectors.templates.status` in `index.json`. With `inventory_only`, the run received no template observations. With `collected`, the run received observations and recorded no template execution hits.
+
+The browser report and per-test attribution read `.mtc` files in `coverage/raw/templates/` and all its subdirectories. Identical copies with the same `recordId` count once. Conflicting copies stop publication.
+
 - Every attributed unit is checked against the aggregate report of its collector, and every covered unit has an owner. A difference stops the run before reports are published.
 - PHP lines are expanded per attempt exactly as in the PHP report. A request that starts after its attempt finished keeps the attempt and is counted as `lateRecords`.
 - Template records that carry their attempt ID are attributed to it; Cypress and Playwright pass the ID as the template package's record `metadata` where the installed package keeps it. The ID must belong to an attempt of the same spec, title path, retry and project. Other records are matched by spec, title path, retry and project. Two attempts with the same identity, such as Cypress tests with duplicate titles, cannot be told apart that way: their records are counted as `ambiguousRecords` and stay unattributed.
@@ -227,9 +246,9 @@ The collector files map each file and unit to its owners: the position of an att
 
 For a Cypress installation, follow the [source setup instructions](../README.md#work-with-the-source), then add scenarios in `cypress/e2e/**/*.cy.js` or a module's `Test/Cypress/**/*.cy.js`. All matching scenarios run with `./bin/run-coverage`.
 
-For Playwright, install with `./install.sh --playwright` (add `--hyva` for Hyvä and `--mageos` for Mage-OS), then add specs in `playwright/e2e/**/*.spec.{js,ts}` or a module’s `Test/Playwright/` directory. Import `test` and `expect` from the project’s `playwright/support.cjs` so all collectors run. `./bin/run-coverage` reads the saved platform and runner selection.
+For Playwright, install with `./install.sh --playwright` (add `--hyva` for Hyvä and `--magento` for Magento Open Source), then add specs in `playwright/e2e/**/*.spec.{js,ts}` or a module’s `Test/Playwright/` directory. Import `test` and `expect` from the project’s `playwright/support.cjs` so all collectors run. `./bin/run-coverage` reads the saved platform and runner selection.
 
-Rerun `./install.sh` with the same platform, theme and runner flags after adding modules or themes, changing setup code, or updating dependencies. Selecting another installed theme updates the next run's scope automatically. Coverage commands and report locations are the same on Magento Open Source and Mage-OS.
+Rerun `./install.sh` with the same platform, theme, runner and mode flags after adding modules or themes, changing setup code, or updating dependencies. Selecting another installed theme updates the next run's scope automatically. Coverage commands and report locations are the same on Magento Open Source and Mage-OS.
 
 ### Prepare browser fixtures
 
@@ -239,7 +258,7 @@ Keep fixture requests and commands separate from measured browser and CLI traffi
 
 For the Blog demo, `./install.sh --demo` runs the tests and generates the report. Use `./bin/run-coverage` to repeat the suite. SampleTests prepares each journey in the PHP container without browser coverage cookies or CLI collection flags. The HTML example creates its own article with a duplicate attribute. If the local Admin username differs from `application`, set `MAGENTO_ADMIN_USER` when running either command.
 
-The demo installer reads the exact SampleTests, Blog and Magefan companion revisions from [`docker/demo.lock.json`](../docker/demo.lock.json) and prints them during installation and coverage. The [MageLens demo qualification instructions](https://github.com/MageLens/MageLens/blob/HEAD/tests/README.md#qualify-a-demo-combination) describe how to qualify pin updates and reproduce a run.
+The demo installer reads the exact SampleTests, Mage-OS Blog and Blog Hyvä module revisions from [`docker/demo.lock.json`](../docker/demo.lock.json) and prints them during installation and coverage. The [MageLens demo qualification instructions](https://github.com/MageLens/MageLens/blob/HEAD/tests/README.md#qualify-a-demo-combination) describe how to qualify pin updates and reproduce a run.
 
 ### Optional legacy PHP fixture hooks
 
@@ -259,7 +278,7 @@ The result may include `warmupPaths`, an array of HTML page paths such as `["/ad
 
 Detailed HTML reports live in `coverage/php/`, `coverage/js/`, `coverage/templates/`, and `coverage/xml/`. `coverage/summary.json` records the schema version, run ID, generation time and displayed metrics. With `--include-machine-report`, [`coverage/report.sqlite`](#coverage-database) holds the results of all collectors as one queryable database.
 
-For collection details, inspect PHP records and their XML observations under `coverage/raw/php/<run-id>/`, browser XML evidence under `coverage/raw/xml-browser/<run-id>/`, template observations under `coverage/raw/templates/`, and JavaScript counters in `.nyc_output/out.json`. Each run creates fresh execution records.
+For collection details, inspect PHP records and their XML observations under `coverage/raw/php/<run-id>/` (Fast mode compresses the PHP records to `.pcov.gz`; `zcat` restores the native record), browser XML evidence under `coverage/raw/xml-browser/<run-id>/`, template observations under `coverage/raw/templates/`, and JavaScript counters in `.nyc_output/out.json`. The raw Cypress counters can include skipped and pending attempts. Use `coverage/js/coverage-final.json` for the verified JavaScript totals. Each run creates fresh execution records.
 
 After a successful run, use `./bin/export-coverage` and share only **`coverage/share.html`**. The standalone HTML file opens offline and includes coverage metrics, layout declaration totals, and project-relative file paths. If the recipient also needs the measured source code, run `./bin/export-coverage --include-source` and share **`coverage/share-with-source.html`** with them.
 
@@ -267,7 +286,7 @@ Keep the full `coverage/` directory private. It contains local debugging artifac
 
 ## XML configuration coverage
 
-Open `coverage/xml/index.html` and follow the original source directories down to a file. For an example, [open a report from the live demo](https://magelens.github.io/MageLens/). Existing installations must rerun `./install.sh` with their saved platform, theme and runner flags to install the OpenTelemetry PHP extension used for runtime observations.
+Open `coverage/xml/index.html` and follow the original source directories down to a file. For an example, [open a report from the live demo](https://magelens.github.io/MageLens/). Existing installations must rerun `./install.sh` with their saved platform, theme, runner and mode flags to install the OpenTelemetry PHP extension used for runtime observations.
 
 Line totals include every measured XML file, including layouts and DI. A line counts as covered when at least one declaration on it was observed. Amber highlights lines with both covered and missed declarations. Unmeasured lines are outside the percentage, and N/A means there are no measured lines. Open **Declaration details** below a file's source to inspect its outcomes. The XML index links to detailed coverage data and counts by declaration type where available.
 
@@ -275,11 +294,21 @@ Line totals include every measured XML file, including layouts and DI. A line co
 
 A supported `config.xml` leaf earns coverage when Magento’s serving configuration generation identifies it as the source. This applies to default, website and store scopes, including scopes created during collection. A read supplied by the database or deployment configuration earns no XML credit. Reads without source evidence are unmeasured for the declarations that could have supplied the value. A supported `system.xml` field earns coverage when Admin renders it. Unopened fields and unread values remain uncovered. Unsupported XML and ambiguous field origins appear as unmeasured.
 
-Tests may change stored configuration during collection if they restore it before collection stops. Finalization rejects changes to tracked stored configuration in scopes known at run start, including database overrides with the same value as XML. It also checks the deployment, theme selection and existing store and website records. Every active store must use a theme prepared for the run. An uncertain XML read leaves the independent PHP export available.
-
 Configuration coverage includes Backend value and flag reads and Magento's lowercase aliases for store codes. Explicit paths and subtrees requested through these accessors earn credit for their native values before plugins decorate the result. Internal storage reads and whole-configuration snapshots, including accessor calls without a path, grant no execution credit. Replacements that bypass the native getter provide no XML evidence. Empty-node conflicts and empty CDATA whose exact ownership cannot be preserved are shown as unmeasured.
 
 The XML report also shows synchronous `events.xml` observer execution for global, frontend, adminhtml, REST (`webapi_rest`), GraphQL (`graphql`), and the CLI cron area (`crontab`). An observer earns credit when Magento reaches its underlying `execute()` method. The report links each registration to its original lines and shows covered and uncovered outcomes by area, even for observers that share a PHP class. Disabled, overridden, ambiguous and unsupported registrations are outside the observer totals for the affected area. Browser warm-up contributes no observer hits. If the collector reports stale event configuration, rerun `./bin/run-coverage --refresh-cache`.
+
+### Tests that change configuration
+
+Restore tracked settings **before the suite ends**. Project cleanup runs after validation. Run fixture commands outside measured traffic and verify restoration even when a test fails.
+
+- Before `bin/magento config:set`, record whether an override exists at the exact scope and path. Restore its original value, including any null or empty value. If it was absent, remove only the override the test created. Writing the XML default back leaves a database override. Row IDs and update timestamps can change.
+- For `config:set --lock-env` followed by `bin/magento app:config:import --no-interaction`, restore the exact original `app/etc/env.php` bytes, repeat the import and verify the resulting database configuration. Keep backups private. The module configuration, theme selection and existing stores and websites must also match. Every active store must use a theme prepared for the run.
+- If tests need a different deployment or cannot reliably restore a setting, prepare it in an isolated installation before starting a fresh coverage run. Keep each run's reports separate. Refresh the configuration cache when switching settings. Reads served by an override earn no XML credit even after restoration.
+
+On configuration drift, the command names the changed deployment component, scope or tracked path and exits non-zero. Sensitive identifiers are redacted. The run stays incomplete. Raw records and independently validated reports remain private in `coverage/`, including PHP results when only XML validation fails. Browser reports require unchanged original and instrumented browser files. If a recheck fails, MageLens removes the rejected reports and marks their collectors as `not_collected` in the coverage database when present. Save the reports before the next run. No combined report or badges are published.
+
+A theme selection write during a measured request can invalidate its XML evidence even if you restore the setting. The shard check retains that failure. Make theme changes before starting a fresh run.
 
 ### Layout and page configuration
 
@@ -301,7 +330,7 @@ The schema inventory links each declaration and runtime boundary to the native c
 
 ### Dependency injection
 
-The XML report measures `di.xml` usage during developer and production HTTP requests and CLI tests in supported Magento areas. Run `./bin/deploy-production` to switch the local application to production, run Magento’s compiler and static deployment, and record the DI source and generated metadata fingerprints. Then run `./bin/run-coverage`. Redeploy when the DI sources or compiled metadata change. Use `--refresh-assets` to rebuild production static files from current instrumented sources without recompiling DI.
+The XML report measures `di.xml` usage during developer and production HTTP requests and CLI tests in supported Magento areas. Fast installation and `./bin/deploy-production` both compile code, deploy static files and record the DI source and generated metadata fingerprints. Redeploy with `./bin/deploy-production` when DI sources or compiled metadata change, then run `./bin/run-coverage`. Use `--refresh-assets` to rebuild production static files from current instrumented sources without recompiling DI.
 
 **Plugin execution** counts registered before, around or after callbacks that Magento reaches. Around callbacks earn credit when they short-circuit, as do enclosing after callbacks that run. The source view links inherited registrations to their unique sources and shows the effective subject, intercepted method, phase, and registration outcomes by area.
 
@@ -325,7 +354,9 @@ Custom routers, no-route fallbacks, SOAP, asynchronous and bulk REST, GraphQL an
 
 **Admin ACL and menus** report the decision on a native resource check and the individual menu entries rendered or followed. ACL declarations describe the resource hierarchy. Role assignments come from the database. Following an entry requires a browser navigation linked to that entry's emitted anchor and destination response.
 
-**Cron** separates evaluation of a literal `crontab.xml` schedule, entry into the configured handler and successful or failed completion. A pre-seeded due row and a direct MageRun job can exercise the handler. They supply schedule evidence only when Magento also evaluates that XML expression.
+**Cron** reports schedule evaluation, handler entry and handler completion separately. In `crontab.xml`, a literal `<schedule>` or a `<config_path>` earns coverage when Magento evaluates that job’s expression with `Schedule::trySchedule()`, even when the time does not match.
+
+For `<config_path>`, Magento must resolve the job’s store configuration path and evaluate the returned expression. A configuration read alone, a seeded due row or a direct MageRun call leaves the path uncovered. Missing or empty values and literal fallback also leave it uncovered. Changing only the fallback leaves the path eligible. Ambiguous or replaced paths are unmeasured, even when the replacement returns the same expression, has no value, or Magento skips generation because the interval has not elapsed. If a plugin substitutes a different expression during evaluation, that evaluation cannot credit the original path.
 
 ## Coverage database
 
@@ -335,12 +366,13 @@ Custom routers, no-route fallbacks, SOAP, asynchronous and bulk REST, GraphQL an
 | --- | --- |
 | `manifest` | One row per collector: `php`, `js`, `template` and `xml`, named as in `records.source_type`, and `test-attribution`. `measurements` has a row when the run used [`--measure`](#run-measurements). `status` is `collected`, `not_collected`, `inventory_only` or `in_progress`; `scope` says what is measured; `limitations` is a JSON array of `{id, count, description}` for what could not be measured; `export_paths` is a JSON array of the detailed exports. Every row repeats `schema_version`, `run_id`, `generated_at` and `commit_sha` (`NULL` when it cannot be read from the checkout). |
 | `records` | One eligible unit per row: `record_type`, `source_type`, `metric`, `record_key`, `file_path`, `module_name`, `start_line`, `end_line`. Uncovered units are included; unmeasurable code has no row. |
+| `record_coverage` | Every inventory record with a `covered` value of `1` for a hit, `0` for a measured miss or `NULL` for missing observations. |
 | `hits` | Positive observations only, by `record_id`. `hit_count` is the number of observations the collector counted: executions of a statement, function or branch, the sum over the units of a template or XML line, or the observations of a template in a document. It is `NULL` where the collector records only that the unit ran (PHP lines). |
 | `attempts` | One row per test attempt from [`coverage/attribution/`](#per-test-attribution): `attempt_key` (the recorded attempt ID), `runner`, `spec`, `title_path` (JSON), `test_name`, `retry`, `project`, `started_at`, `finished_at`, `outcome`. Empty while `test-attribution` is `not_collected`. |
 | `attempt_hits`, `unattributed_hits` | Which attempt reached which record, and execution outside any attempt, with `hit_count` as in `hits`. Template executable lines and DOM presence are not attributed; see the `test-attribution` limitations. |
 | `record_attempts` | View joining records, attempts and their hits, for questions such as which tests ran a file. |
 | `metric_totals`, `module_totals`, `file_totals` | Views with `total`, `covered` and `percent` per metric for the run, a module or a file, summed from counts. `percent` has two decimals and matches the source's report: JavaScript truncates as Istanbul does, PHP and templates round, XML is formatted as the XML report shows it. |
-| `uncovered_records` | View of eligible units without a hit. |
+| `uncovered_records` | View of measured misses only (`record_coverage.covered = 0`). |
 | `measurement_environment`, `measurement_stages`, `measurement_sizes` | [Run measurements](#run-measurements), only with `--measure`. |
 
 `file_path` is relative to the Magento root (`src/`). `module_name` is the name registered in the module's `etc/module.xml` for `app/code`, `design/<area>/<Vendor>/<theme>` for local themes and `vendor/<vendor>/<package>` for opted-in packages.
@@ -356,13 +388,21 @@ Custom routers, no-route fallbacks, SOAP, asynchronous and bulk REST, GraphQL an
 | `xml` | `observers`, `plugins`, `preferences`, `virtual-types`, `arguments`, `lifecycles` | A declaration in one eligible configuration area. |
 | `xml` | `layout` | A layout declaration whose effects are measured; its lines also count in XML `lines`. |
 
-A metric is the pair of `source_type` and `metric`: PHP `lines` and XML `lines` are different metrics. Metrics have different denominators, so never add or compare their totals. `record_key` identifies a unit within its file and metric for the sources of this run: a line number, the collector's statement, function or branch identifier, or `<declaration>@<area>` for XML declarations. Keys of a file can change when the file changes, so compare runs by file and line only for unchanged sources (`commit_sha`). A file or metric without eligible units has no rows. A collector with status `collected` and no hits has uncovered code; `not_collected` means there is no data, which is not 0%. `inventory_only` means the eligible units are listed without observations: the template collector found no observation records, so its records have no hits and are not measured as uncovered. `schema_version` and `PRAGMA user_version` increase when a table, column, view or documented value is removed, renamed or changes meaning; additions keep the version.
+A metric is the pair of `source_type` and `metric`: PHP `lines` and XML `lines` are different metrics. Metrics have different denominators, so never add or compare their totals. `record_key` identifies a unit within its file and metric for the sources of this run: a line number, the collector's statement, function or branch identifier, or `<declaration>@<area>` for XML declarations. Keys of a file can change when the file changes, so compare runs by file and line only for unchanged sources (`commit_sha`). A file or metric without eligible units has no rows.
+
+Check `manifest.status` before interpreting a zero. With `collected`, eligible units without hits are uncovered. With `not_collected`, there are no records. With `inventory_only`, the units remain in `records` and none appear in `uncovered_records`.
+
+If PHP collection, configuration validation or browser reporting fails, the private database keeps each verified PHP, JavaScript and template report independently. For example, an invalid template record leaves PHP and JavaScript results available. Unavailable collectors are marked `not_collected`.
+
+**SQLite schema version 2** counts only measured units in all three totals views. Inventory-only rows have `total = 0`, `covered = 0` and `percent IS NULL`. The module view also counts zero measured files. Use `total > 0` when ranking coverage or looking for files with zero hits. For version 1 databases, filter by `manifest.status = 'collected'` before using totals or missed units.
+
+`schema_version` and `PRAGMA user_version` increase when a table, column, view or documented value is removed, renamed or changes meaning. Additions keep the version.
 
 Query it read-only with any client based on SQLite 3.37 or newer, or with `node:sqlite` through `./bin/runner node`. For example, the least covered PHP files of a module and the uncovered lines of one file:
 
 ```bash
 sqlite3 -readonly coverage/report.sqlite "SELECT file_path, covered, total, percent FROM file_totals WHERE module_name = 'Application_Blog' AND source_type = 'php' ORDER BY percent LIMIT 5"
-sqlite3 -readonly coverage/report.sqlite "SELECT start_line FROM uncovered_records WHERE file_path = 'app/code/Magefan/Blog/Controller/Post/View.php' AND metric = 'lines'"
+sqlite3 -readonly coverage/report.sqlite "SELECT start_line FROM uncovered_records WHERE file_path = 'app/code/MageOS/Blog/Controller/Post/View.php' AND metric = 'lines'"
 ```
 
 The [coverage-database skill](../.agents/skills/coverage-database/SKILL.md) gives coding agents the access rules and more example queries.
@@ -373,8 +413,8 @@ The [coverage-database skill](../.agents/skills/coverage-database/SKILL.md) give
 
 | Table | Contents |
 | --- | --- |
-| `measurement_stages` | One row per stage in the order it started. `run` spans the whole run up to the generated reports and the cleanup that follows, without publication, and fails when the run fails, also in steps outside the other stages. Then `preparation`, `warm-up`, `browser-suite`, `cli-suite`, `php-report`, `xml-check`, `browser-report`, `xml-report`, `attribution-report`, `finalize`. `duration_ms` comes from a monotonic clock, `started_at` is wall time for reading only. `outcome` is `passed`, `failed`, `interrupted`, or `running` while the stage runs. A stage still running when the run fails or is interrupted ends before the cleanup, which counts only in `run`. Stages after a failure have no row. |
-| `measurement_environment` | `name`/`value` pairs: `commit`, `platform`, `theme`, `runner`, the architecture, CPUs and memory the runner container sees (`container-architecture`, `container-cpus`, `container-memory-bytes`) and the version pins of `dependencies.yaml`. |
+| `measurement_stages` | One row per stage in the order it started. `run` spans the whole run up to the generated reports and the cleanup that follows, without publication, and fails when the run fails, also in steps outside the other stages. Then `preparation`, `warm-up`, `browser-suite`, `cli-suite`, `php-report`, `xml-check`, `browser-report`, `xml-report`, `attribution-report`, `finalize`. `duration_ms` comes from a monotonic clock, `started_at` is wall time for reading only. `outcome` is `passed`, `failed`, `interrupted`, or `running` while the stage runs. A stage still running when the run fails or is interrupted ends before the cleanup, which counts only in `run`. Only stages that start have a row. The browser report can still run after PHP collection fails or a deployment or XML check fails. |
+| `measurement_environment` | `name`/`value` pairs: `commit`, `platform`, `theme`, `runner`, `php-records` (`raw` or `compressed`), the architecture, CPUs and memory the runner container sees (`container-architecture`, `container-cpus`, `container-memory-bytes`) and the version pins of `dependencies.yaml`. |
 | `measurement_sizes` | Bytes of `coverage/raw` (`raw-collection`) and of `coverage/` before web publication (`coverage`), excluding transient SQLite files. |
 
 A value that could not be measured is `NULL`, never 0. Request URIs, bodies, credentials and other environment variable values are not recorded. With `--measure` the four report steps run as separate runner commands so that each has its own stage; without it the run is unchanged.

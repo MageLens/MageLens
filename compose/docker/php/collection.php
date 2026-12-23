@@ -22,6 +22,7 @@ function coverageCollectionFailureSummary(array $files): string
         'Cannot attribute native XML family effect',
         'Layout evidence exceeded 32768 distinct events in one request',
         'Cannot record the XML collection failure',
+        'Unsupported Magento interceptor trait for plugin coverage',
         'Runtime Magento plugin registrations or chains differ from current XML provenance; use --refresh-cache',
         'Cannot bind native Magento plugin lookup to prepared provenance',
         'Cannot attribute native Magento plugin callback entry',
@@ -33,6 +34,7 @@ function coverageCollectionFailureSummary(array $files): string
         'Native plugin execution hooks failed their self-check',
         'Native PCOV export failed',
         'VitaliyBoyko PCOV native export is unavailable',
+        'Cannot compress the PHP coverage record',
     ];
     $reasons = [];
     $unknown = 0;
@@ -86,6 +88,42 @@ function startCoverageCollection(): void
     } finally {
         fclose($lock);
     }
+}
+
+function coverageRecordCompress(string $raw): string
+{
+    $compressed = $raw . '.gz';
+    $temporary = $compressed . '.tmp';
+    $data = @file_get_contents($raw);
+    $data = $data === false ? false : gzencode($data, 6);
+    // A plain write reports a full disk; gzclose on a gzopen stream always returns true and would hide it.
+    $written = $data !== false && @file_put_contents($temporary, $data) === strlen($data);
+    if (!$written || !chmod($temporary, 0644) || !rename($temporary, $compressed) || !unlink($raw)) {
+        if (is_file($temporary)) unlink($temporary);
+        throw new RuntimeException('Cannot compress the PHP coverage record');
+    }
+    return $compressed;
+}
+
+/** @return array<string, string> record name => path for pcov_record_load */
+function coverageRecords(string $directory, ?string $storage): array
+{
+    $compressed = $storage === 'compressed';
+    if (glob("$directory/*" . ($compressed ? '.pcov' : '.pcov.gz'))) {
+        throw new RuntimeException('PHP records do not match the run storage: ' . ($compressed
+            ? 'compressed (a raw record remains; a request may have been interrupted during compression)' : 'raw'));
+    }
+    $suffix = $compressed ? '.pcov.gz' : '.pcov';
+    $records = [];
+    foreach (glob("$directory/*$suffix") as $path) {
+        // The zlib wrapper passes plain files through unchanged. Require gzip with DEFLATE.
+        if ($compressed && @file_get_contents($path, false, null, 0, 3) !== "\x1f\x8b\x08") {
+            throw new RuntimeException('Invalid gzip header in PHP coverage record: ' . basename($path));
+        }
+        $records[basename($path, $suffix)] = ($compressed ? 'compress.zlib://' : '') . $path;
+    }
+    ksort($records, SORT_STRING);
+    return $records;
 }
 
 if (realpath($_SERVER['SCRIPT_FILENAME']) === __FILE__) {

@@ -1,6 +1,6 @@
 <?php
 /*
- * SPDX-FileCopyrightText: Private Entrepreneur Vitalii Boiko
+ * Copyright (c)  MageLens
  * SPDX-License-Identifier: Elastic-2.0
  * License: see LICENSE in the repository root.
  */
@@ -36,7 +36,8 @@ function applicationIdentity(): array
         'identity' => pcov_manifest_environment_identity([
             'application_revision' => hash_file('sha256', "$root/composer.json"),
             'dependency_lock' => hash_file('sha256', "$root/composer.lock"),
-            'modules_config' => $digest(["$root/app/etc/config.php", "$root/app/etc/env.php"]),
+            'modules_config' => $digest(["$root/app/etc/config.php"]),
+            'environment_config' => $digest(["$root/app/etc/env.php"]),
             // Developer mode creates factories/interceptors on first use. They are
             // outside coverage scope; only compiled DI metadata is a deployment input.
             'generated_code' => $digest(applicationFiles("$root/generated/metadata")),
@@ -70,6 +71,7 @@ if (realpath($_SERVER['SCRIPT_FILENAME']) === __FILE__) {
             throw new RuntimeException('Persistent PCOV manifest does not match the authoritative source inventory. Remove .runtime/pcov/*.pcov and rerun.');
         }
     }
+    $state['records'] = json_decode(file_get_contents('/coverage/run.json'), true, flags: JSON_THROW_ON_ERROR)['records'] ?? null;
     file_put_contents('/coverage/collector.json', json_encode($state, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
     echo $state['manifest'] ? "Reusing immutable PCOV manifest $manifest\n" : "Full discovery: this run will publish $manifest\n";
 }

@@ -5,8 +5,7 @@
 
 set -euo pipefail
 cd /var/www/html
-mode=$(php -r 'require "app/bootstrap.php"; echo Magento\Framework\App\Bootstrap::create(BP, $_SERVER)
-    ->getObjectManager()->get(Magento\Framework\App\State::class)->getMode();')
+mode=$(php /application/docker/php/application-mode.php)
 # Keep .htaccess and the deployment version in pub/static.
 rm -rf pub/static/frontend pub/static/adminhtml var/view_preprocessed
 if [[ "$mode" == production ]]; then

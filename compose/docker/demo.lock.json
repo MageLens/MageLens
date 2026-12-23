@@ -1,41 +1,27 @@
 {
-  "schema": 1,
+  "schema": 2,
   "qualificationPhp": "8.4",
   "samples": {
     "repository": "MageLens/SampleTests",
-    "tag": "v2.1.0",
-    "commit": "64023d02126464dde382976e3b1337689e9be95a"
+    "tag": "3.0.0",
+    "commit": "90e2f81c8e96561beb6b702aa480221061f18afe"
   },
   "blog": {
-    "repository": "magefan/module-blog",
-    "version": "2.12.4",
-    "commit": "82c1e1dc5421f7f65aa59c757d6f1e512cdbc439"
+    "repository": "mage-os-lab/module-blog",
+    "version": "2.0.0",
+    "commit": "2a35e73a90f336656aa3adb2627554b7973a2795"
   },
-  "companions": {
-    "magefan/module-admin-user-guide": {
-      "version": "2.0.8",
-      "commit": "d49f081170d7c2d218959d019a926f98d4ea7179"
-    },
-    "magefan/module-blog-graph-ql": {
-      "version": "2.3.1",
-      "commit": "5f7d3f4558556bd80b1e3c1fd1458dc7e0fdf973"
-    },
-    "magefan/module-community": {
-      "version": "2.4.18",
-      "commit": "5c713ea2a3838d123ba44a4adea6eb98dc219fbe"
-    },
-    "magefan/module-wysiwyg-advanced": {
-      "version": "2.0.19",
-      "commit": "608c38713535ab68bb1cdbbdb2d53e24807fec16"
-    }
+  "blogHyva": {
+    "repository": "mage-os-lab/module-blog-hyva",
+    "version": "1.0.0",
+    "commit": "64493a2cbb81be84c3e16c6de7d8ea5fd11de0f8"
   },
   "journeys": [
-    "draws the animated tag cloud for a published topic",
     "filters category articles and keeps unpublished content private",
     "lets a reader discover another published article through its tag",
-    "lets a reader find a published article in a monthly archive",
     "lets a reader find an article by its body text",
     "lets a reader open a published article from the blog",
+    "lets a reader open an author's published articles",
     "lets an editor find and open a draft that storefront readers cannot access",
     "lets an editor publish a draft and take it offline again",
     "offers an RSS feed with links to published articles",

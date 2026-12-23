@@ -1,0 +1,13 @@
+# Copyright (c)  MageLens
+# SPDX-License-Identifier: Elastic-2.0
+# License: see LICENSE in the repository root.
+
+# Magento writes deployment settings during setup and mode changes. Keep the
+# copied app/etc/env.php intact and expose this workspace's settings to PHP.
+services:
+  phpfpm:
+    volumes:
+      - type: bind
+        source: ./.runtime/markshust/env.php
+        target: /var/www/html/app/etc/env.php
+        bind: {create_host_path: false}

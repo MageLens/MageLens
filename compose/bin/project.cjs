@@ -104,7 +104,7 @@ function readSpecSelection(file, runner) {
 }
 
 function selectsDemo(runner, specs) {
-    const demo = 'src/app/code/Magefan/Blog';
+    const demo = 'src/app/code/MageOS/Blog';
     const [directory, suffix] = runner === 'playwright' ? ['Playwright', '.spec.js'] : ['Cypress', '.cy.js'];
     const samples = ['blog', 'blog-admin'].map(name => path.resolve(demo, 'Test', directory, name + suffix));
     return fs.existsSync(path.join(demo, '.magelens-demo')) && specs.some(file => samples.includes(path.resolve(file)));
@@ -156,7 +156,8 @@ function files(root) {
 
 function writeRuntime(project, mountRoots = project.roots) {
     fs.mkdirSync('.runtime', {recursive: true});
-    writeChanged('.runtime/project.json', JSON.stringify(project, null, 2));
+    // Theme discovery needs the configured vendor roots even if the previous run selected another theme.
+    writeChanged('.runtime/project.json', JSON.stringify({...project, mountRoots}, null, 2));
     const escape = value => value.replace(/[.*+?^${}()|[\]\\~]/g, '\\$&');
     // Keep PHP's startup filter stable. Each request exports only the selected
     // files, so changing themes does not require restarting PHP-FPM.

@@ -11,17 +11,20 @@ const {createHash} = require('node:crypto');
 // Run in the selected base image before building the browser runner image.
 // Resolve in a temporary directory: a registry failure must not corrupt the
 // project's current manifests or replace its installed node_modules.
-function syncDependencies(root, env = process.env, execute = execFileSync) {
+function syncDependencies(root, env = process.env, execute = execFileSync, {contributor = false, cypressVersion} = {}) {
     const runner = env.MAGELENS_RUNNER || 'cypress';
     if (!['cypress', 'playwright'].includes(runner)) throw new Error(`Unknown browser runner: ${runner}`);
+    const lockPath = path.join(root, 'package-lock.json');
+    const lock = fs.existsSync(lockPath) ? JSON.parse(fs.readFileSync(lockPath, 'utf8')) : null;
     const matcher = '@magelens/cypress-globby';
-    const excluded = runner === 'cypress' ? ['@playwright/test', 'playwright', 'playwright-core'] : ['cypress', '@cypress/code-coverage', matcher];
+    const excluded = contributor ? [] : runner === 'cypress' ? ['@playwright/test', 'playwright', 'playwright-core'] : ['cypress', '@cypress/code-coverage', matcher];
     const requested = {
-        ...(runner === 'cypress' ? {
-            cypress: env.CYPRESS_VERSION, '@cypress/code-coverage': env.CYPRESS_CODE_COVERAGE_VERSION,
+        ...(contributor || runner === 'cypress' ? {
+            cypress: cypressVersion ?? lock?.packages?.['node_modules/@magelens/core']?.peerDependencies?.cypress,
+            '@cypress/code-coverage': env.CYPRESS_CODE_COVERAGE_VERSION,
             [matcher]: env.CYPRESS_GLOBBY_VERSION
-        }
-            : {'@playwright/test': env.PLAYWRIGHT_VERSION}),
+        } : {}),
+        ...(contributor || runner === 'playwright' ? {'@playwright/test': env.PLAYWRIGHT_VERSION} : {}),
         '@magelens/magento-template-coverage': env.TEMPLATE_COVERAGE_VERSION,
         'istanbul-lib-coverage': env.ISTANBUL_LIB_COVERAGE_VERSION,
         'istanbul-lib-instrument': env.ISTANBUL_LIB_INSTRUMENT_VERSION,
@@ -36,7 +39,7 @@ function syncDependencies(root, env = process.env, execute = execFileSync) {
             throw new Error(`Missing or invalid configured version for ${name}`);
         }
     }
-    if (runner === 'cypress') requested[matcher] = 'npm:globby@' + requested[matcher];
+    if (contributor || runner === 'cypress') requested[matcher] = 'npm:globby@' + requested[matcher];
     const coreVersion = env.CORE_VERSION;
     if (!/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(coreVersion || '')) {
         throw new Error('Missing or invalid configured Core version');
@@ -53,14 +56,13 @@ function syncDependencies(root, env = process.env, execute = execFileSync) {
     const matchesPackage = (lock, name, version) => {
         const resolved = lock?.packages?.[`node_modules/${name}`];
         if (name === matcher) return resolved?.name === 'globby' && 'npm:globby@' + resolved.version === version;
-        if (name === core) return resolved?.resolved === version && resolved.version === coreVersion && resolved.integrity === coreIntegrity;
+        if (name === core) return resolved?.resolved === version && resolved.version === coreVersion && resolved.integrity === coreIntegrity &&
+            (!requested.cypress || resolved.peerDependencies?.cypress === requested.cypress);
         if (name === library && localPackage) return resolved?.integrity === integrity;
         return resolved?.version === version;
     };
     const manifestPath = path.join(root, 'package.json');
-    const lockPath = path.join(root, 'package-lock.json');
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    const lock = fs.existsSync(lockPath) ? JSON.parse(fs.readFileSync(lockPath, 'utf8')) : null;
     const matches = excluded.every(name => !manifest.devDependencies?.[name] && !manifest.dependencies?.[name] && !lock?.packages?.[`node_modules/${name}`]) && Object.entries(requested).every(([name, version]) =>
         manifest.devDependencies?.[name] === version &&
         lock?.packages?.['']?.devDependencies?.[name] === version &&
@@ -103,9 +105,29 @@ function syncDependencies(root, env = process.env, execute = execFileSync) {
     }
 }
 
-if (require.main === module) {
-    console.log(syncDependencies(process.cwd())
-        ? 'Updated package.json and package-lock.json from dependencies.yaml.'
-        : 'Browser dependency locks already match dependencies.yaml.');
+// Installation starts without node_modules. Verify the archive before reading
+// the Dockerfile or deriving the CLI version, including on a runner switch.
+async function stageCore(root, env, request = fetch) {
+    const {CORE_VERSION: version, CORE_SHA512: digest} = env;
+    const response = await request('https://codeload.github.com/MageLens/Core/tar.gz/refs/tags/v' + version,
+        {signal: AbortSignal.timeout(60000)});
+    if (!response.ok) throw new Error(`Core download failed (HTTP ${response.status})`);
+    const archive = Buffer.from(await response.arrayBuffer());
+    if (createHash('sha512').update(archive).digest('hex') !== digest) throw new Error('Core archive checksum mismatch');
+    const target = path.join(root, '.runtime/core');
+    fs.rmSync(target, {recursive: true, force: true});
+    fs.mkdirSync(target, {recursive: true});
+    execFileSync('tar', ['xzf', '-', '--strip-components=1', '-C', target], {input: archive});
+    const manifest = JSON.parse(fs.readFileSync(path.join(target, 'package.json')));
+    if (manifest.name !== '@magelens/core' || manifest.version !== version) throw new Error('Unexpected Core package');
+    return manifest.peerDependencies.cypress;
 }
-module.exports = {syncDependencies};
+
+if (require.main === module) {
+    stageCore(process.cwd(), process.env).then(cypressVersion => {
+        console.log(syncDependencies(process.cwd(), process.env, execFileSync, {cypressVersion})
+            ? 'Updated package.json and package-lock.json from dependencies.yaml.'
+            : 'Browser dependency locks already match dependencies.yaml.');
+    }).catch(error => {console.error(error); process.exitCode = 1;});
+}
+module.exports = {syncDependencies, stageCore};

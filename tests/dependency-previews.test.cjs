@@ -57,7 +57,7 @@ test('PCOV source previews preserve every unrelated PHP recipe installation', ()
             assert.ok(preview.includes(block), 'Unrelated PHP recipe blocks must be preserved');
         }
     }
-    assert.ok(preview.includes('pecl install /tmp/opentelemetry.tgz'));
+    assert.ok(preview.includes('OPENTELEMETRY_SHA256'));
     assert.ok(preview.includes('COPY docker/php/dependency-preview-pcov /tmp/pcov-preview'));
     assert.ok(preview.includes('cp -a /tmp/pcov-preview/tools/. /opt/pcov-tools/'));
     assert.ok(!preview.includes('pie install "magelens/pcov:'));

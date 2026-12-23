@@ -30,6 +30,22 @@ layout_cases() {
     for variant in "$@"; do layout_proof "$name" "$variant"; done
 }
 
+prove_layout_getter_load() (
+    cleanup_getter_load() {
+        local result=$?
+        ./bin/application-compose exec -T phpfpm php /application/docker/php/collection.php stop || result=1
+        find coverage -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + || result=1
+        exit "$result"
+    }
+    trap cleanup_getter_load EXIT
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/theme-scope.php > .runtime/active-themes.json
+    ./bin/runner node bin/prepare.cjs --theme-roots .runtime/active-themes.json
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/xml-manifest.php
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/manifest.php
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/collection.php start
+    xml_proof xml-layout-getter-load-client.php
+)
+
 prove_blog_controllers() {
     local action
     for action in index view; do
@@ -47,6 +63,11 @@ prove_stock_admin_layout() (
     }
     trap cleanup_stock_admin EXIT
     ./bin/application-compose exec -T phpfpm php bin/magento cache:clean config
+    # Probe configured vendor themes without adding them to the shared cross-platform report.
+    printf '%s\n' '{"roots":["vendor/mage-os/theme-adminhtml-backend"],"mountRoots":["vendor/mage-os/theme-adminhtml-backend","vendor/mage-os/theme-adminhtml-m137"]}' \
+        > .runtime/stock-admin-project.json
+    ./bin/application-compose run -T --rm --no-deps -v "$PWD/.runtime/stock-admin-project.json:/application/project.json:ro" \
+        phpfpm php /application/docker/php/theme-scope.php > .runtime/stock-admin-themes.json
     ./bin/application-compose exec -T phpfpm php /application/docker/php/theme-scope.php > .runtime/active-themes.json
     ./bin/runner node bin/prepare.cjs --theme-roots .runtime/active-themes.json
     ./bin/application-compose exec -T phpfpm php /application/docker/php/xml-manifest.php
@@ -56,6 +77,7 @@ prove_stock_admin_layout() (
         node --test --test-name-pattern='Blog Admin route' tests/verify-routing-native.cjs
     ./bin/application-compose exec -T phpfpm php /application/docker/php/collection.php stop
     ./bin/application-compose exec -T phpfpm php /application/docker/php/xml-manifest.php check
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/report.php
     ./bin/runner node bin/report-xml.cjs
     cp coverage/xml/coverage.json "$artifacts/stock-admin-xml.json"
     ./bin/runner node tests/verify-layout-admin.cjs coverage/xml/coverage.json adminhtml/MageOS/m137-admin-theme
@@ -119,6 +141,16 @@ prove_xml_failure_keeps_php_coverage() (
     report=$(./bin/application-compose exec -T phpfpm php /application/docker/php/report.php 2>&1) || { printf '%s\n' "$report" >&2; return 1; }
     grep -qF 'XML collection failed: 1 failed request records: Configuration changed during collection' <<< "$report" \
         || { printf 'Unexpected PHP report output:\n%s\n' "$report" >&2; return 1; }
+    # A stable manifest cannot repair the request that failed XML collection.
+    sql "DELETE FROM core_config_data WHERE $row"
+    ./bin/application-compose exec -T phpfpm php bin/magento cache:clean config
+    ./bin/application-compose exec -T phpfpm php /application/docker/php/xml-manifest.php check
+    if report=$(./bin/runner node bin/check-coverage-inputs.cjs coverage 2>&1); then
+        printf 'The shard check accepted a run with failed XML collection.\n' >&2
+        return 1
+    fi
+    grep -qF 'Configuration changed during collection' <<< "$report"
+    [[ "$report" != *summary.json* ]]
     if report=$(./bin/runner node bin/report-xml.cjs 2>&1); then
         printf 'The XML report accepted a run with failed XML collection.\n' >&2
         return 1
@@ -269,6 +301,7 @@ run_xml_proofs() {
     printf 'Verified identical native asset output and getter calls with collection off and on.\n'
     layout_cases equal-mutation block offset-set offset-unset-restore
     xml_proof xml-layout-cache-scope.test.php
+    xml_proof xml-layout-runtime-hooks.test.php receiver
 
     for internal_bridge_mode in early late-closure late-property limit callback-error; do
         xml_proof xml-layout-internal-bridge.test.php "$internal_bridge_mode"
@@ -281,6 +314,7 @@ run_xml_proofs() {
     done
     xml_proof xml-observers.test.php
     xml_proof xml-plugins.test.php
+    xml_proof xml-plugins.test.php stale-trait
     for di_usage_case in proof collector collector-stale collector-gaps; do
         xml_proof xml-di-usage-hook-proof.php /var/www/html/vendor "$di_usage_case"
     done
@@ -648,6 +682,7 @@ run_xml_proofs() {
     )
     prove_xml_failure_keeps_php_coverage
     prove_native_configuration_cache
+    if [[ $mode == developer ]]; then bash tests/e2e-config-drift.sh; fi
 }
 
 run_ui_component_proofs() (

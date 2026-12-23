@@ -20,7 +20,7 @@ MageLens provides a local Magento Open Source or Mage-OS environment with Cypres
 4. Inspect coverage and measurement warnings. Add assertions and scenarios for meaningful uncovered behavior; coverage percentages alone do not prove correctness.
 5. Run the application suite in this project's own CI and retain the test results and reports, including diagnostics from failed runs.
 
-Use Magento developer mode for LLM-to-TDD so code changes are visible during the red/green loop. Use the production deployment workflow for fast runs; follow the commands in [README.md](README.md).
+Install with `./install.sh --debug` for LLM-to-TDD so code changes are visible during the red/green loop. In Fast mode, run `./bin/deploy-production` after changing code.
 
 ## Choose an installation
 
@@ -28,30 +28,32 @@ Run commands from the installed project root. Docker with Compose 2.24.4+, Git, 
 
 | Selection | Installer option |
 | --- | --- |
-| Magento Open Source | Default |
-| Mage-OS | `--mageos` |
+| Mage-OS for new installations | Default |
+| Magento Open Source | `--magento` |
 | Luma | Default |
 | Hyvä CSP | `--hyva` |
 | PHP 8.5 for new installations | Default |
 | PHP 8.4 | `--php 8.4` |
 | Cypress | Default |
 | Playwright | `--playwright` |
-| Magefan Blog and the selected browser sample suite | `--demo` |
+| Fast mode (Magento production) | Default |
+| Debug mode (Magento developer) | `--debug` |
+| Mage-OS Blog and the selected browser sample suite | `--demo` |
 | Automated setup without host DNS or certificate changes | `--container-only [domain]` |
 
 Combine options as needed. For Mage-OS with Playwright:
 
 ```bash
-./install.sh --mageos --playwright --demo
+./install.sh --playwright --demo --debug
 ```
 
 Open `coverage/index.html` when installation finishes. Run `./bin/run-coverage` for subsequent runs.
 
-Before reinstalling an existing environment, read its saved selection in `.runtime/install-profile` and repeat the platform, theme and runner flags. Older profiles containing only a theme and runner use Magento Open Source. Omitting flags selects Magento Open Source/Luma/Cypress. The installer keeps the saved PHP series unless you pass `--php 8.4` or `--php 8.5`. For older profiles, MageLens checks the installed container and saved build inputs, with PHP 8.4 as the fallback. Coverage and service commands automatically use the saved selection.
+Before reinstalling an existing environment, read its saved selection in `.runtime/install-profile` and repeat the theme, runner and mode flags. Without a platform flag, the installer keeps the saved platform. Older profiles without a mode are treated as Debug until reinstallation. Older profiles containing only a theme and runner use Magento Open Source. Omitting the other flags selects Luma/Cypress in Fast mode. The installer keeps the saved PHP series unless you pass `--php 8.4` or `--php 8.5`. For older profiles, MageLens checks the installed container and saved build inputs, with PHP 8.4 as the fallback. Coverage and service commands automatically use the saved selection.
 
 Legacy non-CSP Hyvä is unsupported. `--nocsp` and saved `hyva-legacy` profiles fail before changes. Back up the application and database, then migrate customizations to CSP in a separate checkout with the same platform and a different Docker project, domain and ports. Keep the old profile and data unchanged; manage that installation with the previous MageLens release.
 
-`--mageos` creates a Mage-OS installation; it does not migrate an existing Magento project. Use a separate directory, Docker project, domain and ports for another platform. Keep an existing `COMPOSE_PROJECT_NAME` unchanged when reusing its database.
+`--mageos` and `--magento` select the platform of a new installation; they do not migrate an existing project. Use a separate directory, Docker project, domain and ports for another platform. Keep an existing `COMPOSE_PROJECT_NAME` unchanged when reusing its database.
 
 Installation updates application setup, dependencies, configuration and services. Normal installation also configures host DNS and local certificate trust. Use isolated E2E checks when validating the tooling without changing the user's environment.
 
@@ -59,7 +61,7 @@ Installation updates application setup, dependencies, configuration and services
 
 Application modules belong in `src/app/code/`; local themes belong in `src/app/design/frontend/` or `src/app/design/adminhtml/`. Read any scoped `AGENTS.md` before changing a module.
 
-To use a complete existing project, copy its `composer.json`, `composer.lock`, `bin/magento`, `app/bootstrap.php` and other application files into `src/` before installation. Use `--mageos` for a Mage-OS project. The copied project's Composer lock controls its dependencies. Supply credentials for its private packages separately, without printing or committing them.
+To use a complete existing project, copy its `composer.json`, `composer.lock`, `bin/magento`, `app/bootstrap.php` and other application files into `src/` before installation. The installer detects the platform from `composer.json`. The copied project's Composer lock controls its dependencies. Supply credentials for its private packages separately, without printing or committing them.
 
 For a new local database, omit copied `app/etc/env.php`. For an imported database, point `env.php` at this checkout's local `db` service before running setup. Do not connect setup or test fixtures to a remote shop.
 
