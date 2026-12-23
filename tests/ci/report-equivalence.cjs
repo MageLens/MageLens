@@ -79,6 +79,12 @@ function template(value) {
                 targets: sort(array(fragment.targets).map(target => fileKey(target.path)))})))})))
     };
 }
+function templateSnapshot(templates) {
+    return {
+        totals: Object.fromEntries(['summary', 'lines', 'statements', 'functions', 'branches'].map(key => [key, totals(templates[key])])),
+        files: files(array(templates.templates).map(entry => [entry.path, entry]), template)
+    };
+}
 function pluginIdentity({subject, method, phase}) {
     return [digest(subject), digest(method), phase];
 }
@@ -204,8 +210,7 @@ function snapshot(directory) {
                     return [digest(branch.type), location(branch.loc), hits.map((hits, index) => [location(branch.locations[index]), hit(hits)])];
                 })
             }))},
-        templates: {totals: Object.fromEntries(['summary', 'lines', 'statements', 'functions', 'branches'].map(key => [key, totals(templates[key])])),
-            files: files(array(templates.templates).map(entry => [entry.path, entry]), template)}
+        templates: templateSnapshot(templates)
     };
     validateSnapshot(result, run.id, summary);
     return result;
@@ -452,4 +457,4 @@ function details(left, right) {
     visit(left, right, '');
     return {totalDifferences: total, changes};
 }
-module.exports = {snapshot, validateSnapshot, compareThemes};
+module.exports = {snapshot, templateSnapshot, validateSnapshot, compareThemes};

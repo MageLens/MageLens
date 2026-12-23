@@ -47,7 +47,13 @@ function discover(source = 'src') {
         if (!moduleName) throw new Error(`Missing Magento module name: ${definition}`);
         return [{name: moduleName, root: directory}];
     }));
-    for (const root of readCoverageConfig().vendorRoots || []) {
+    const vendorRoots = readCoverageConfig().vendorRoots || [];
+    const header = 'vendor/hyva-themes/magento2-default-theme-csp/Magento_Customer/templates/header';
+    if (process.env.MAGELENS_THEME === 'hyva' && fs.existsSync(`${source}/app/code/MageOS/BlogHyva/.magelens-demo`)
+        && !vendorRoots.some(root => root === header || header.startsWith(root + '/'))) {
+        vendorRoots.push(header);
+    }
+    for (const root of vendorRoots) {
         if (typeof root !== 'string' || !/^vendor\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(root)
             || root.split('/').some(part => part === '.' || part === '..') || roots.some(existing => root === existing || root.startsWith(existing + '/') || existing.startsWith(root + '/'))) {
             throw new Error(`Invalid or overlapping vendor coverage root: ${root}`);
