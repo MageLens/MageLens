@@ -41,6 +41,14 @@ if (scenario !== 'locked' && scenario !== 'source') {
     const report = read('coverage/xml/coverage.json');
     assert.equal(report.run, run.id);
     assert.equal(report.complete, true);
-    const item = report.files.flatMap(file => file.declarations).find(item => item.id === heading.id);
+    const file = report.files.find(file => file.declarations.some(item => item.id === heading.id));
+    const item = file.declarations.find(entry => entry.id === heading.id);
+    if (scenario === 'revealed') {
+        assert.equal(item.effectiveAtStart, false);
+        assert.equal(item.effective, true);
+        assert.equal(item.state, 'covered');
+        const html = fs.readFileSync('coverage/xml/' + file.path + '.html', 'utf8');
+        assert.match(html, /Initially overridden or shadowed\. Observed as the XML source during collection\./);
+    }
     assert.equal(item.hits, hits.reduce((sum, event) => sum + event.hits, 0));
 }

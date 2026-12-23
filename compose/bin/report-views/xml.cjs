@@ -35,6 +35,15 @@ function preferences(item, files, file, action) {
     });
 }
 
+function configurationNotes(item) {
+    const notes = [item.reason].filter(Boolean);
+    if (item.hits) notes.push(item.effectiveAtStart === false
+        ? 'Initially overridden or shadowed. Observed as the XML source during collection.'
+        : 'Observed as the XML source during collection.');
+    else if (item.supported) notes.push(item.effectiveAtStart ? 'Effective at the start' : 'Shadowed or externally overridden at the start');
+    return notes;
+}
+
 function declarationRow(item, files, file, diFamilies) {
     const href = '#L' + item.startLine;
     const note = 'Original ' + lineLabel(item);
@@ -66,7 +75,8 @@ function declarationRow(item, files, file, diFamilies) {
         return [areaText(area, outcome.status === 'eligible' ? outcome.state : outcome.status, outcome.reason),
             ...callbacks.map(callback => areaText(`${callback.subject}::${callback.method}`, callback.phase, callback.state,
                 callback.ambiguousEntry && 'entry could not be confirmed for a TypeError', callback.reason))];
-    }) : [item.reason || (item.effective ? 'effective' : 'shadowed or externally overridden')];
+    }) : item.family === 'config' ? configurationNotes(item)
+        : [item.reason || (item.effective ? 'effective' : 'shadowed or externally overridden')];
     const type = {events: 'Observer execution', plugins: 'Plugin execution'}[item.family] || item.state;
     return {cells: [{...name, note: `${item.declaredScope.type} ${item.declaredScope.code} · lines ${item.startLine}–${item.endLine}`},
         {text: type, html: localTemplate('xml-declaration', {notes})}]};

@@ -279,6 +279,10 @@ function merge(manifest, records, sources, browserObservations = []) {
         if (file.reason) warnings.push({path: file.path, reason: file.reason});
         for (const item of file.declarations) {
             item.state = item.supported ? (item.hits ? 'covered' : 'uncovered') : 'unmeasured';
+            if (item.family === 'config') {
+                item.effectiveAtStart = item.effective;
+                if (item.hits) item.effective = true;
+            }
             if (item.family === 'layout') {
                 const decisions = new Set(item.evidence.map(event => layoutDecisions[event.type]).filter(Boolean));
                 if (item.state === 'uncovered' && ['page', 'generic'].includes(item.layout.fileType)) {
