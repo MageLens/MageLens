@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const {validateCoverage, validateJourneys, validateRevisions} = require('./coverage.cjs');
+const {verifyTemplates} = require('./templates.cjs');
 
 function readReports(directory, commit, attempt, matrixResult) {
     assert.match(commit, /^[a-f0-9]{40}$/);
@@ -31,6 +32,9 @@ function readReports(directory, commit, attempt, matrixResult) {
         const missing = expected.filter(name => !reports.has(name));
         assert.equal(missing.length, 0,
             'Successful demo matrix is missing reports from attempt ' + attempt + ': ' + missing.join(', ') + '. Re-run all jobs.');
+        const cypress = verifyTemplates(reports.get('hyva-cypress').source);
+        const playwright = verifyTemplates(reports.get('hyva-playwright').source);
+        assert.deepEqual(cypress, playwright, 'Hyvä template coverage differs between Cypress and Playwright');
     }
     assert.ok(reports.size, 'No validated demo reports are available for this commit and attempt');
     return reports;

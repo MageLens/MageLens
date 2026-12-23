@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {controllerFiles, validateCoverage, validateJourneys, validateRevisions} = require('./coverage.cjs');
+const {verifyTemplates} = require('./templates.cjs');
 
 const [coverage, output, runner, theme, commit, coverageOutcome, receipt] = process.argv.slice(2);
 assert.ok(['success', 'failure'].includes(coverageOutcome), 'Expected the coverage step outcome');
@@ -39,6 +40,10 @@ assert.equal(results.totalPassed, results.tests.filter(test => test.status === '
 validateJourneys(results.tests, coverageOutcome === 'failure');
 validateCoverage(coverageResult);
 if (coverageOutcome === 'success') {
+    if (theme === 'hyva') {
+        assert.ok(run.sources, 'Missing original demo sources');
+        verifyTemplates(path.join(coverage, '.site'), run.sources);
+    }
     const validation = read('html-validation/results.json');
     assert.equal(validation.run, run.id, 'The HTML audit must belong to this run');
     assert.ok(validation.audits.some(audit => !audit.notValidated && audit.test.includes('duplicate HTML attribute') &&

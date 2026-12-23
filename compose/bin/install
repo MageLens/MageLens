@@ -220,6 +220,7 @@ if [[ "$MAGELENS_THEME" == hyva && $migrated == 0 ]]; then
         dc run --rm --no-deps phpfpm php /application/docker/php/install-hyva.php
         dc run --rm --no-deps phpfpm composer update 'hyva-themes/*' --with-dependencies --prefer-dist --no-interaction --no-progress
     fi
+    if (( demo )); then install_demo_menu; fi
 fi
 dc run --rm --no-deps runner node bin/prepare.cjs --plain
 if (( demo )); then record_demo_revisions; fi
