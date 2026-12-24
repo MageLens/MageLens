@@ -294,7 +294,8 @@ for (const failure of ['xml-drift', 'finalize', 'interrupt', 'terminate', 'resto
             fs.appendFileSync(path.join(directory, 'docker/demo/run.sh'), [
                 'case "$2" in',
                 '    --restore-show-author) [[ "$TEST_FAILURE" != restore ]] ;;',
-                '    bin/*) case "$TEST_FAILURE" in interrupt) exit 130 ;; terminate) exit 143 ;; esac ;;',
+                '    bin/*) mkdir -p src/var; touch src/var/sample-tests-show-author.json',
+                '        case "$TEST_FAILURE" in interrupt) exit 130 ;; terminate) exit 143 ;; esac ;;',
                 'esac'
             ].join('\n'));
         });
@@ -313,10 +314,22 @@ for (const spec of ['blog', 'blog-admin', 'store/appStateMutation']) {
             const target = path.join(module, 'Test', file);
             fs.mkdirSync(path.dirname(target), {recursive: true});
             fs.writeFileSync(target, '');
+            if (spec === 'store/appStateMutation') {
+                fs.appendFileSync(path.join(directory, 'docker/demo/run.sh'),
+                    'if [[ "$2" == bin/* ]]; then mkdir -p src/var; touch src/var/sample-tests-show-author.json; fi\n');
+            } else {
+                // A changed storefront URL would fail shop verification on an unnecessary cleanup.
+                fs.appendFileSync(path.join(directory, 'docker/demo/run.sh'), '[[ "$2" != --restore-show-author ]]\n');
+            }
         });
         assert.equal(result.status, 0, result.stderr);
         assert.match(result.calls, /demo (Cypress|Playwright) --configure-store[\s\S]*xml-manifest\.php[\s\S]*collection\.php start[\s\S]*demo \1 bin\/run-(browser|playwright)\.cjs/);
-        assert.match(result.calls, /xml-manifest\.php check[\s\S]*finalize\.cjs[\s\S]*--restore-show-author[\s\S]*public-report\.cjs/);
+        if (spec === 'store/appStateMutation') {
+            assert.match(result.calls, /xml-manifest\.php check[\s\S]*finalize\.cjs[\s\S]*--restore-show-author[\s\S]*public-report\.cjs/);
+        } else {
+            assert.doesNotMatch(result.calls, /--restore-show-author/);
+            assert.match(result.calls, /finalize\.cjs[\s\S]*public-report\.cjs/);
+        }
         assert.doesNotMatch(result.calls, /demo-fixtures|--write\b(?!-selection)/);
         assert.equal(fs.existsSync(path.join(result.directory, '.runtime/demo-fixtures.json')), false);
     });

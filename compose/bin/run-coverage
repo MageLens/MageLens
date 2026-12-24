@@ -201,7 +201,8 @@ cleanup() {
     else
         cleanup_coverage || result=1
     fi
-    if [[ -n "$demo_variant" ]]; then
+    # Only a pending SampleTests receipt requires shop verification and restoration.
+    if [[ -n "$demo_variant" && -e src/var/sample-tests-show-author.json ]]; then
         bash "$ROOT/docker/demo/run.sh" "$demo_variant" --restore-show-author || result=1
     fi
     trap 'exit 130' INT
