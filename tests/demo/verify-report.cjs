@@ -22,6 +22,30 @@ assert.equal(run.runner, runner);
 assert.equal(report.run, run.id, 'The published report must belong to this run');
 assert.equal(results.run, run.id, 'The browser results must belong to this run');
 
+function verifyByline() {
+    const xml = read('xml/coverage.json');
+    assert.ok(xml.complete && xml.run === run.id, 'Missing current XML report');
+    const setting = 'mageos_blog/general/show_author';
+    const item = xml.files.flatMap(file => file.declarations).find(entry => entry.family === 'config'
+        && entry.path === setting && entry.declaredScope.type === 'default');
+    assert.ok(item?.hits > 0, 'Missing Show Author XML default');
+    const records = directory => fs.readdirSync(path.join(coverage, directory))
+        .filter(file => file.endsWith('.json')).map(file => ({id: path.basename(file, '.json'), ...read(path.join(directory, file))}));
+    const attempt = records('raw/attempts').find(entry => entry.run === run.id && entry.outcome === 'passed'
+        && entry.spec.includes('/store/appStateMutation.') && entry.test.at(-1).includes('hides the byline'));
+    assert.ok(attempt, 'Missing the standalone Show Author attempt');
+    const visits = records('raw/php/' + run.id).filter(entry => entry.run === run.id && entry.attempt === attempt.id
+        && entry.method === 'GET' && entry.status === 200 && entry.uri.split('?')[0] === '/blog/magelens-demo-read-a-trail-map')
+        .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+    assert.equal(visits.length, 2, 'Expected two visits to the same published post');
+    const [before, after] = visits;
+    const credited = visit => item.evidence.some(event => event.request === visit.id && event.requestedScope.type === 'stores');
+    assert.ok(credited(before), 'The inherited byline must read the XML default');
+    assert.ok(after.xml.externalReads?.some(entry => entry.path === setting && entry.scope.type === 'stores'),
+        'The reload must read the store override');
+    assert.ok(!credited(after), 'A store override must not earn XML credit');
+}
+
 const lines = read('php/line-coverage.json');
 const controllers = controllerFiles.map(file => {
     const counters = Object.values(lines[file] ?? {});
@@ -48,6 +72,7 @@ if (coverageOutcome === 'success') {
     assert.equal(validation.run, run.id, 'The HTML audit must belong to this run');
     assert.ok(validation.audits.some(audit => !audit.notValidated && audit.test.includes('duplicate HTML attribute') &&
         audit.messages.some(message => message.rule === 'no-dup-attr')), 'Missing the demo duplicate attribute finding');
+    verifyByline();
 }
 fs.writeFileSync(resultFile, JSON.stringify({
     commit, theme, runner, run: run.id, browser: results.browser, revisions,

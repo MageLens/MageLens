@@ -42,6 +42,31 @@ try {
     restore_error_handler();
 }
 
+// Changing one stored URL changes the native expansion of another XML path.
+// Keep both URLs local to this reader so the shop's connections stay intact.
+$urls = new class implements \Magento\Framework\App\Config\ConfigSourceInterface {
+    public string $base = 'https://first.example.test/';
+    public function get($path = '') {
+        return ['default' => ['web' => ['unsecure' => [
+            'base_url' => $this->base, 'base_link_url' => '{{unsecure_base_url}}links/'
+        ]]]];
+    }
+};
+$system = $objects->create(\Magento\Config\App\Config\Type\System\Reader::class, ['source' => $urls]);
+$placeholder = $objects->get(\Magento\Store\Model\Config\Processor\Placeholder::class);
+$link = 'default/web/unsecure/base_link_url';
+$origins = [$link => 'link'];
+[$before] = xmlConfigurationSnapshot($system, $origins);
+$expanded = static fn() => Xml::leaves($placeholder->process($system->read()))[$link];
+if ($expanded() !== $urls->base . 'links/') throw new RuntimeException('Initial URL placeholder did not expand');
+$urls->base = 'https://second.example.test/';
+[$after] = xmlConfigurationSnapshot($system, $origins);
+if ($expanded() !== $urls->base . 'links/' || $before !== $after
+    || $before[$link] !== hash('sha256', json_encode('{{unsecure_base_url}}links/'))) {
+    throw new RuntimeException('A derived base link changed the XML source fingerprint');
+}
+echo "Verified native URL placeholder expansion preserves the XML input fingerprint.\n";
+
 $files = [['declarations' => [['family' => 'config', 'supported' => true, 'path' => 'magelens_test/display/title']]]];
 $resource = $objects->get(\Magento\Framework\App\ResourceConnection::class);
 $db = $resource->getConnection();

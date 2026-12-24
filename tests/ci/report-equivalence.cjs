@@ -142,6 +142,7 @@ function snapshot(directory) {
                 declarations: sort(array(file.declarations).map(item => ({
                     id: item.id, path: digest(item.path), scope: [item.declaredScope.type, digest(item.declaredScope.code)],
                     range: [item.startLine, item.endLine], supported: item.supported, effective: item.effective,
+                    effectiveAtStart: item.effectiveAtStart,
                     state: item.state, reason: digest(item.reason || ''),
                     ...(item.family === 'layout' ? {
                         layout: [item.layout.kind, item.layout.fileType, item.layout.ordinal, digest(item.layout.element),

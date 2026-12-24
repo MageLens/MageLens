@@ -287,17 +287,49 @@ test(`${runner}: demo install with only a custom spec runs without sample data`,
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, 'coverage/project-fixtures.json'))), {});
 });
 
-for (const adminOnly of [false, true]) {
-    test(`${runner}: ${adminOnly ? 'Admin-only' : 'storefront'} sample runs without pre-seeded data`, t => {
+for (const failure of ['xml-drift', 'finalize', 'interrupt', 'terminate', 'restore']) {
+    test(runner + ' cleans up Show Author on ' + failure + ' and blocks publication on cleanup failure', t => {
+        const result = workflow(t, ['--start'], failure, false, runner, '7', directory => {
+            demoInstallation(directory, runner);
+            fs.appendFileSync(path.join(directory, 'docker/demo/run.sh'), [
+                'case "$2" in',
+                '    --restore-show-author) [[ "$TEST_FAILURE" != restore ]] ;;',
+                '    bin/*) mkdir -p src/var; touch src/var/sample-tests-show-author.json',
+                '        case "$TEST_FAILURE" in interrupt) exit 130 ;; terminate) exit 143 ;; esac ;;',
+                'esac'
+            ].join('\n'));
+        });
+        assert.notEqual(result.status, 0);
+        if (failure === 'interrupt' || failure === 'terminate') assert.equal(result.status, failure === 'interrupt' ? 130 : 143);
+        assert.match(result.calls, /demo (Cypress|Playwright) bin\/run-[\s\S]*collection\.php stop[\s\S]*demo \1 --restore-show-author/);
+        assert.doesNotMatch(result.calls, /public-report\.cjs/);
+    });
+}
+
+for (const spec of ['blog', 'blog-admin', 'store/appStateMutation']) {
+    test(`${runner}: ${spec} alone runs without pre-seeded data`, t => {
         const result = workflow(t, ['--start'], '', false, runner, '7', directory => {
-            const module = demoInstallation(directory, runner, !adminOnly);
-            if (adminOnly) {
-                const admin = runner === 'playwright' ? 'Playwright/blog-admin.spec.js' : 'Cypress/blog-admin.cy.js';
-                fs.writeFileSync(path.join(module, 'Test', admin), '');
+            const module = demoInstallation(directory, runner, false);
+            const file = runner === 'playwright' ? `Playwright/${spec}.spec.js` : `Cypress/${spec}.cy.js`;
+            const target = path.join(module, 'Test', file);
+            fs.mkdirSync(path.dirname(target), {recursive: true});
+            fs.writeFileSync(target, '');
+            if (spec === 'store/appStateMutation') {
+                fs.appendFileSync(path.join(directory, 'docker/demo/run.sh'),
+                    'if [[ "$2" == bin/* ]]; then mkdir -p src/var; touch src/var/sample-tests-show-author.json; fi\n');
+            } else {
+                // A changed storefront URL would fail shop verification on an unnecessary cleanup.
+                fs.appendFileSync(path.join(directory, 'docker/demo/run.sh'), '[[ "$2" != --restore-show-author ]]\n');
             }
         });
         assert.equal(result.status, 0, result.stderr);
         assert.match(result.calls, /demo (Cypress|Playwright) --configure-store[\s\S]*xml-manifest\.php[\s\S]*collection\.php start[\s\S]*demo \1 bin\/run-(browser|playwright)\.cjs/);
+        if (spec === 'store/appStateMutation') {
+            assert.match(result.calls, /xml-manifest\.php check[\s\S]*finalize\.cjs[\s\S]*--restore-show-author[\s\S]*public-report\.cjs/);
+        } else {
+            assert.doesNotMatch(result.calls, /--restore-show-author/);
+            assert.match(result.calls, /finalize\.cjs[\s\S]*public-report\.cjs/);
+        }
         assert.doesNotMatch(result.calls, /demo-fixtures|--write\b(?!-selection)/);
         assert.equal(fs.existsSync(path.join(result.directory, '.runtime/demo-fixtures.json')), false);
     });

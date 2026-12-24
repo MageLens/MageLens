@@ -32,6 +32,23 @@ test('XML line unions preserve uncovered declarations and neutral/unsupported li
     assert.equal(result.files[0].lines[1], undefined);
     assert.equal(result.files[0].declarations[0].evidence[0].requestedScope.code, 'reading');
 });
+test('A read after removing an override distinguishes initial and observed XML ownership', t => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-xml-revealed-'));
+    t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+    const {manifest, record, sources} = fixture();
+    const file = manifest.files[0];
+    file.declarations[0].effective = false;
+    const report = merge(manifest, [record], sources);
+    const item = report.files[0].declarations[0];
+    assert.equal(file.declarations[0].effective, false);
+    assert.equal(item.effectiveAtStart, false);
+    assert.equal(item.effective, true);
+    assert.equal(item.state, 'covered');
+    writeReport(report, sources, root);
+    const html = fs.readFileSync(path.join(root, file.path + '.html'), 'utf8');
+    assert.match(html, /Initially overridden or shadowed\. Observed as the XML source during collection\./);
+});
+
 test('An uncertain read leaves only the affected scope candidates unmeasured', () => {
     const {manifest, record, sources} = fixture();
     const leaf = 'blog/display/second';

@@ -22,7 +22,7 @@ const records = fs.readdirSync(raw).filter(file => file.endsWith('.json')).map(f
 assert.equal(records.length, 3);
 assert.equal(records.filter(record => record.commandId).length, 1);
 const hits = records.flatMap(record => record.xml.events).filter(event => event.id === heading.id);
-const xmlOwned = scenario === 'control' || scenario === 'source';
+const xmlOwned = ['control', 'source', 'revealed'].includes(scenario);
 assert.equal(hits.length > 0, xmlOwned);
 if (!xmlOwned) assert.ok(records.some(record =>
     record.xml.externalReads?.some(entry => entry.path === heading.path && entry.scope.type === 'default')));
@@ -38,11 +38,17 @@ if (scenario !== 'locked' && scenario !== 'source') {
         file.endsWith('/Controller/Index/Configuration.php') && Object.values(hits).includes(1)));
     if (control) assert.ok(isDeepStrictEqual(lines, control.lines), 'PHP hits differ from the stable control');
     else fs.writeFileSync(baseline, JSON.stringify({inventory, lines}));
-}
-if (!['added', 'locked', 'source'].includes(scenario)) {
     const report = read('coverage/xml/coverage.json');
     assert.equal(report.run, run.id);
     assert.equal(report.complete, true);
-    const item = report.files.flatMap(file => file.declarations).find(item => item.id === heading.id);
+    const file = report.files.find(file => file.declarations.some(item => item.id === heading.id));
+    const item = file.declarations.find(entry => entry.id === heading.id);
+    if (scenario === 'revealed') {
+        assert.equal(item.effectiveAtStart, false);
+        assert.equal(item.effective, true);
+        assert.equal(item.state, 'covered');
+        const html = fs.readFileSync('coverage/xml/' + file.path + '.html', 'utf8');
+        assert.match(html, /Initially overridden or shadowed\. Observed as the XML source during collection\./);
+    }
     assert.equal(item.hits, hits.reduce((sum, event) => sum + event.hits, 0));
 }

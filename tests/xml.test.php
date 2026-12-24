@@ -200,7 +200,7 @@ $start = ['id' => 'start', 'run' => 'test', 'scopes' => ['default' => ['' => '']
         ['family' => 'system', 'id' => 'system-id', 'effective' => true]]]],
     'configuration' => ['deployment' => 'deployment', 'theme' => ['default/0' => 'default-theme', 'stores/1' => 'store-theme'], 'themes' => ['1', '2'],
         'scopes' => ['store' => ['1' => 'store-row'], 'store_website' => ['1' => 'website-row']],
-        'values' => ['websites/1' => 'existing-override']]];
+        'values' => ['websites/1' => ['leaf' => 'existing-override']]]];
 $added = array_replace_recursive($start, ['id' => 'now', 'scopes' => ['stores' => ['2' => 'added'], 'websites' => ['2' => 'new_website']],
     'storeWebsites' => ['2' => '2'],
     'scopeCodes' => ['stores' => ['added' => true]], 'origins' => ["stores/added/$path" => 'default-id', "stores/2/$path" => 'default-id', "websites/2/$path" => 'default-id'],
@@ -221,10 +221,6 @@ foreach ([
     'theme an active store selects' => static function (array &$m) { $m['configuration']['themes'][] = '3'; },
     'run-start store' => static function (array &$m) { $m['configuration']['scopes']['store']['1'] = 'moved'; },
     'removed run-start website' => static function (array &$m) { unset($m['configuration']['scopes']['store_website']['1']); },
-    'default override with the same value hash' => static function (array &$m) { $m['configuration']['values']['default/0'] = 'equal-value-override'; },
-    'run-start store override' => static function (array &$m) { $m['configuration']['values']['stores/1'] = 'new-override'; },
-    'run-start website override' => static function (array &$m) { $m['configuration']['values']['websites/1'] = 'changed-override'; },
-    'removed run-start website override' => static function (array &$m) { unset($m['configuration']['values']['websites/1']); },
     'run-start store XML origin' => static function (array &$m) use ($path) { unset($m['origins']["stores/default/$path"]); },
     'run-start default value hash' => static function (array &$m) use ($path) { $m['valueHashes']["default/$path"] = 'different'; },
     'Admin field' => static function (array &$m) { $m['files'][0]['declarations'][1]['effective'] = false; },
@@ -256,18 +252,40 @@ $overrides = $configured([$row, $other]);
 checkXml(xmlManifestUnchanged($overrides, $configured([$other, ['config_id' => 99, 'updated_at' => 'later'] + $row])),
     'Recreating an override with a different ID, timestamp and row order restores the same provenance');
 foreach ([
-    [[], [$row], "added default/0 $path"],
-    [[$row], [], "removed default/0 $path"],
-    [[$other], [['value' => 'Journal'] + $other], "changed stores/1 $path"],
-    [[$row], [['value' => null] + $row], "changed default/0 $path"],
-    [[['value' => null] + $row], [['value' => ''] + $row], "changed default/0 $path"],
-    [[], [['path' => "$path/private-identifier"] + $row], 'added default/0 [redacted]'],
-    [[], [['path' => 'design/theme/theme_id'] + $row], 'added default/0 design/theme/theme_id'],
-] as [$beforeRows, $afterRows, $reason]) {
-    $difference = xmlManifestDifference($configured($beforeRows), $configured($afterRows));
-    checkXml(str_contains($difference ?? '', $reason) && !str_contains($difference, 'private-')
-        && !str_contains($difference, 'Journal'), "Identify the changed override without values: $reason");
+    [[], [$row]],
+    [[$row], []],
+    [[$other], [['value' => 'Journal'] + $other]],
+    [[$row], [['value' => null] + $row]],
+    [[['value' => null] + $row], [['value' => ''] + $row]],
+] as [$beforeRows, $afterRows]) {
+    checkXml(xmlManifestUnchanged($configured($beforeRows), $configured($afterRows)),
+        'Adding, updating or removing a runtime override does not invalidate collection');
 }
+$inherited = $configured([]);
+$inherited['origins']["stores/1/$path"] = 'default-id';
+$inherited['valueHashes']["stores/1/$path"] = 'default-hash';
+foreach ([$other, ['scope' => 'websites'] + $other, $row, ['path' => dirname($path)] + $other,
+    ['path' => "$path/private-identifier"] + $other] as $override) {
+    $masked = $configured([$override]);
+    unset($masked['origins']["stores/default/$path"], $masked['valueHashes']["stores/default/$path"]);
+    checkXml(xmlManifestUnchanged($inherited, $masked) && xmlManifestUnchanged($masked, $inherited),
+        'An override can hide and reveal inherited XML for numeric and code aliases');
+}
+$unrelated = $masked;
+$unrelated['origins']['stores/default/another/path'] = 'other-id';
+checkXml(!xmlManifestUnchanged($inherited, $unrelated), 'A runtime override cannot excuse another path in the same store');
+$masked['valueHashes']["default/$path"] = 'unrelated-change';
+checkXml(!xmlManifestUnchanged($inherited, $masked), 'A store override cannot excuse default scope drift');
+foreach (['providers', 'modularOrigins', 'fieldHashes'] as $field) {
+    $changed = $inherited;
+    $changed['configuration'] = $configured([$other])['configuration'];
+    $changed[$field] = ['private-identifier' => 'private-value'];
+    $difference = xmlManifestDifference($inherited, $changed);
+    checkXml($difference !== null && !str_contains($difference, 'private-'), 'Provider changes remain fatal and private');
+}
+$theme = $configured([['path' => 'design/theme/theme_id'] + $row]);
+checkXml(xmlManifestDifference($configured([]), $theme) === 'theme selection added default/0 design/theme/theme_id',
+    'Theme overrides remain guarded');
 $changedScope = $start;
 $changedScope['configuration']['scopes']['store'][1] = 'private-store';
 checkXml(xmlManifestDifference($start, $changedScope) === 'scope changed stores/1', 'Identify the affected scope by ID');

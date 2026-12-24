@@ -275,6 +275,20 @@ test('a failed journey with zero coverage can be staged and published for the cu
     write('html-validation/results.json', {run: 'demo', audits: [
         {test: 'opens a published article with a duplicate HTML attribute', messages: [{rule: 'no-dup-attr'}]}
     ]});
+    const setting = 'mageos_blog/general/show_author';
+    write('raw/attempts/demo.json', {id: 'demo', run: 'demo', outcome: 'passed', spec: 'Playwright/store/appStateMutation.spec.js',
+        test: ['hides the byline when Show Author is disabled for the store view']});
+    const post = {run: 'demo', attempt: 'demo', method: 'GET', status: 200, uri: '/blog/magelens-demo-read-a-trail-map'};
+    write('raw/php/demo/a.json', {...post, startedAt: '10:00'});
+    write('raw/php/demo/b.json', {...post, startedAt: '10:01',
+        xml: {externalReads: [{path: setting, scope: {type: 'stores'}}]}});
+    const xmlReport = requests => write('xml/coverage.json', {complete: true, run: 'demo', files: [{declarations: [{
+        family: 'config', path: setting, declaredScope: {type: 'default'}, hits: requests.length,
+        evidence: requests.map(request => ({request, requestedScope: {type: 'stores'}}))
+    }]}]});
+    xmlReport(['a', 'b']);
+    assert.match(verify(noHits).stderr, /A store override must not earn XML credit/);
+    xmlReport(['a']);
     const passingJourney = verify(noHits);
     assert.equal(passingJourney.status, 0, passingJourney.stderr);
 
@@ -487,6 +501,9 @@ const { openBlog, seePageNotFound } = require('./helpers/blog/home');
         await seeArticle(page, invalidMarkup);
     });
 `],
+        ['Test/Playwright/store/appStateMutation.spec.js', imports.replace('./fixtures', '../fixtures') + `
+const { seeArticle } = require('../helpers/blog/article');
+`],
         ['Test/Playwright/playwright.config.cjs', 'sample config'],
         ['Test/Playwright/package.json', '{}'],
         ['Test/Playwright/package-lock.json', '{}'],
@@ -553,6 +570,7 @@ test('demo reinstall restores a removed spec and preserves existing user files',
     const installed = fs.readFileSync(spec, 'utf8');
     assert.match(installed, /playwright\/support\.cjs/);
     assert.match(installed, /await mageLensValidateHtml\(page\)/);
+    assert.match(fs.readFileSync(path.join(module, 'Test/Playwright/store/appStateMutation.spec.js'), 'utf8'), /demo\/runner\.cjs/);
     assert.match(fs.readFileSync(path.join(module, 'Test/Playwright/blog-admin.spec.js'), 'utf8'), /demo\/runner\.cjs/);
     fs.rmSync(spec);
     const reinstall = install();
@@ -699,6 +717,10 @@ web_exec() { echo test-ca; }
 php_exec() {
     if [[ "$1" == bash ]]; then echo https://shop.test/; return; fi
     [[ -e prepared && "$*" == *"MAGENTO_BASE_URL=https://shop.test/ -e MAGENTO_DB_HOST=db -e MAGENTO_ADMIN_USER=application"* ]] || return 1
+    if [[ "\${@: -1}" == --restore-show-author ]]; then
+        echo restored >> requests
+        return
+    fi
     if [[ "\${@: -1}" == Playwright ]]; then
         [[ "$*" != *MAGENTO_CA_FILE* ]] || return 1
         echo configured >> requests
@@ -729,8 +751,10 @@ const assert = require('node:assert/strict');
     assert.equal(setup.status, 0, setup.stderr);
     const result = run('suite.cjs');
     assert.equal(result.status, 23, result.stderr);
+    const cleanup = run('--restore-show-author');
+    assert.equal(cleanup.status, 0, cleanup.stderr);
     assert.doesNotMatch(result.stdout + result.stderr, /private-result/);
     assert.equal(fs.readFileSync(path.join(directory, 'requests'), 'utf8'),
-        'configured\nPlaywright article\nPlaywright invalid\nPlaywright htmlAudit\n');
+        'configured\nPlaywright article\nPlaywright invalid\nPlaywright htmlAudit\nrestored\n');
     assert.ok(!fs.readdirSync(directory).some(file => file.startsWith('magelens-demo.')));
 });
