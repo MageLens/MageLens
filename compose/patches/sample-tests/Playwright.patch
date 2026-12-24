@@ -2,7 +2,7 @@ Copyright (c)  MageLens
 SPDX-License-Identifier: Elastic-2.0
 License: see LICENSE in the repository root.
 
-Connect SampleTests 3.2.0 to MageLens Playwright coverage and HTML validation.
+Connect SampleTests 3.2.1 to MageLens Playwright coverage and HTML validation.
 
 diff --git a/blog-admin.spec.js b/blog-admin.spec.js
 index ca75cf3..9bb96d2 100644
