@@ -258,7 +258,7 @@ Keep fixture requests and commands separate from measured browser and CLI traffi
 
 For the Blog demo, `./install.sh --demo` runs the tests and generates the report. Use `./bin/run-coverage` to repeat the suite. SampleTests prepares each journey in the PHP container without browser coverage cookies or CLI collection flags.
 
-On Luma, open **By language → Template** in either runner’s report. Look under `app/code/MageLens/BlogLuma/view/frontend/` for these two journeys.
+On Luma, open **By language → Template lines** in either runner’s report. Look under `app/code/MageLens/BlogLuma/view/frontend/` for these two journeys.
 
 | Storefront action | Source to inspect |
 | --- | --- |

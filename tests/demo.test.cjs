@@ -101,6 +101,16 @@ test('Luma requires the original Knockout and jQuery tmpl statements, even with 
     }
 });
 
+test('the two Luma journeys are required only on Luma', () => {
+    const {validateJourneys} = require('./demo/coverage.cjs');
+    assert.throws(() => validateJourneys(journeys('luma'), 'hyva', false));
+    for (const title of pins.lumaJourneys) {
+        const incomplete = journeys('luma').filter(test => test.title !== title);
+        assert.throws(() => validateJourneys(incomplete, 'luma', false));
+        assert.throws(() => validateJourneys(incomplete, 'luma', true));
+    }
+});
+
 test('both Luma reports must match, including measurement warnings', t => {
     const directory = workspace(t);
     for (const name of cases) report(directory, name, 2);
@@ -710,6 +720,18 @@ test('the Luma demo verifies its engine, restores the native template and protec
     write(template, 'custom');
     assert.match(install().stderr, /differs from the demo/);
     assert.equal(fs.readFileSync(template, 'utf8'), 'custom');
+});
+
+test('the Luma demo refuses to copy templates through a symlink', t => {
+    const {directory, install, write} = demoProject(t);
+    const target = path.join(directory, 'elsewhere');
+    fs.mkdirSync(target);
+    write('src/app/code/MageLens/BlogLuma/.magelens-demo', pins.jqueryTmpl.commit + '\n');
+    fs.symlinkSync(target, path.join(directory, 'src/app/code/MageLens/BlogLuma/view'));
+    const result = install();
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /contains symlinks/);
+    assert.deepEqual(contents(target), {});
 });
 
 test('the Hyvä demo restores a missing menu and preserves local edits', t => {
