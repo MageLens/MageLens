@@ -18,7 +18,7 @@ License: see LICENSE in the repository root.
 
 Run the installer, run the tests, and open one report to see which parts of your application executed. PHP, Composer, Node, the selected browser runner, and reporting tools run in containers.
 
-To try Mage-OS Blog and SampleTests locally, [install the demo](#docker-compose) with `./install.sh --demo`. The command runs the tests and prints the coverage report URL. See the [MageLens demo qualification instructions](https://github.com/MageLens/MageLens/blob/HEAD/tests/README.md#qualify-a-demo-combination) to reproduce an exact combination.
+To try Mage-OS Blog and SampleTests locally, [install the demo](#docker-compose) with `./install.sh --demo`. The command runs the tests and prints the coverage report URL. [Trace the demo actions to their template lines](docs/coverage.md#prepare-browser-fixtures). See the [MageLens demo qualification instructions](https://github.com/MageLens/MageLens/blob/HEAD/tests/README.md#qualify-a-demo-combination) to reproduce an exact combination.
 
 <!-- coverage-badges:start -->
 <!-- coverage-badges:end -->

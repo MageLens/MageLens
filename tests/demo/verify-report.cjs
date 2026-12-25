@@ -46,6 +46,14 @@ function verifyByline() {
     assert.ok(!credited(after), 'A store override must not earn XML credit');
 }
 
+function lumaAttribution() {
+    const index = read('attribution/index.json');
+    const templates = read('attribution/templates.json');
+    assert.equal(index.run, run.id, 'Stale demo attempts');
+    assert.equal(templates.run, run.id, 'Stale demo template attribution');
+    return {attempts: index.attempts, files: templates.files};
+}
+
 const lines = read('php/line-coverage.json');
 const controllers = controllerFiles.map(file => {
     const counters = Object.values(lines[file] ?? {});
@@ -61,13 +69,11 @@ const coverageResult = {covered, total, percent, controllers};
 console.log(`${theme}/${runner}: ${results.totalPassed}/${results.totalTests} tests passed, ${covered}/${total} targeted PHP lines (${percent ?? 'unmeasured'}%).`);
 assert.equal(results.totalTests, results.tests.length);
 assert.equal(results.totalPassed, results.tests.filter(test => test.status === 'passed').length);
-validateJourneys(results.tests, coverageOutcome === 'failure');
+validateJourneys(results.tests, theme, coverageOutcome === 'failure');
 validateCoverage(coverageResult);
 if (coverageOutcome === 'success') {
-    if (theme === 'hyva') {
-        assert.ok(run.sources, 'Missing original demo sources');
-        verifyTemplates(path.join(coverage, '.site'), run.sources);
-    }
+    assert.ok(run.sources, 'Missing original demo sources');
+    verifyTemplates(path.join(coverage, '.site'), theme, run.sources, theme === 'luma' ? lumaAttribution() : undefined);
     const validation = read('html-validation/results.json');
     assert.equal(validation.run, run.id, 'The HTML audit must belong to this run');
     assert.ok(validation.audits.some(audit => !audit.notValidated && audit.test.includes('duplicate HTML attribute') &&

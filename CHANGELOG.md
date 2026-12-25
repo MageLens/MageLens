@@ -8,6 +8,7 @@ License: see LICENSE in the repository root.
 
 ## 1.12.1 - Unreleased
 
+- Trace Luma’s Show Password checkbox and the demo article reading list to executed Knockout and jQuery tmpl expressions in both browser reports. ([#240](https://github.com/MageLens/MageLens/issues/240))
 - Measure Hyvä CSP template execution in the Blog demo. SampleTests 3.1.0 opens and closes My Account while reading a published article. The Cypress and Playwright reports now show which Alpine bindings ran in the original customer menu template. ([#234](https://github.com/MageLens/MageLens/issues/234))
 
 ## 1.12.0 - Prerelease

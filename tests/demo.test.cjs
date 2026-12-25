@@ -20,8 +20,9 @@ const cases = ['luma-cypress', 'luma-playwright', 'hyva-cypress', 'hyva-playwrig
 const pins = require(projectFile('docker/demo.lock.json'));
 const revisions = {magelens: {repository: 'MageLens/MageLens', commit}, pins};
 
-function journeys(status = 'passed') {
-    return pins.journeys.map((title, index) => ({title, status: index === 1 ? status : 'passed'}));
+function journeys(theme, status = 'passed') {
+    const titles = theme === 'luma' ? [...pins.journeys, ...pins.lumaJourneys].sort() : pins.journeys;
+    return titles.map((title, index) => ({title, status: index === 1 ? status : 'passed'}));
 }
 
 function workspace(t) {
@@ -45,6 +46,22 @@ function templateReport(directory, clicks = 2, show = 3) {
         hits: {[id]: {0: clicks, 1: show}}}]), status: 'collected'};
 }
 
+const frontend = 'app/code/MageLens/BlogLuma/view/frontend';
+const password = frontend + '/web/template/show-password.html';
+const readingList = frontend + '/templates/reading-list.phtml';
+
+function lumaReport(directory) {
+    const {createManifest, merge} = require('@magelens/magento-template-coverage');
+    for (const file of [password, readingList]) fs.mkdirSync(path.join(directory, path.dirname(file)), {recursive: true});
+    fs.writeFileSync(path.join(directory, password),
+        '<input type="checkbox" ko-checked="isPasswordVisible">\n<script>window.ready = true;</script>');
+    fs.copyFileSync(projectFile('docker/demo/luma/view/frontend/templates/reading-list.phtml'), path.join(directory, readingList));
+    const manifest = createManifest({source: directory, roots: [frontend]});
+    const hits = Object.fromEntries(manifest.templates.map(({id, statements}) =>
+        [id, Object.fromEntries(statements.map(item => [item.id, 2]))]));
+    return {...merge(manifest, [{recordId: 'reader', schemaVersion: 2, ids: Object.keys(hits), hits}]), status: 'collected'};
+}
+
 function writeTemplates(directory, data, covered = 2) {
     fs.mkdirSync(path.join(directory, 'templates'), {recursive: true});
     fs.mkdirSync(path.join(directory, 'combined'), {recursive: true});
@@ -53,6 +70,45 @@ function writeTemplates(directory, data, covered = 2) {
     fs.writeFileSync(path.join(directory, 'combined/language-template.html'),
         '<script type="application/json" id="coverage-data">' + JSON.stringify(tree) + '</script>');
 }
+
+test('Luma requires the original Knockout and jQuery tmpl statements, even with DOM and script hits', t => {
+    const {verifyTemplates} = require('./demo/templates.cjs');
+    const directory = workspace(t);
+    const data = lumaReport(directory);
+    const sources = Object.fromEntries(data.templates.map(entry => ['src/' + entry.path, entry.digest]));
+    writeTemplates(directory, data);
+    verifyTemplates(directory, 'luma', sources);
+    for (const file of [password, readingList]) {
+        assert.throws(() => verifyTemplates(directory, 'luma', {...sources, ['src/' + file]: 'stale'}), /measured source/);
+        writeTemplates(directory, {...data, templates: data.templates.filter(entry => entry.path !== file)});
+        assert.throws(() => verifyTemplates(directory, 'luma', sources), /Missing/);
+        writeTemplates(directory, data);
+    }
+    for (const binding of ['checked', 'if', 'interpolate', 'else']) {
+        for (const change of [
+            (entry, statement) => { statement.hits = 0; },
+            (entry, statement) => { entry.lineHits[statement.start.line].hits = 0; },
+            (entry, statement) => { statement.syntax = 'inline-script'; },
+            (entry, statement) => { statement.start.column++; }
+        ]) {
+            const altered = structuredClone(data);
+            const file = binding === 'checked' ? password : readingList;
+            const entry = altered.templates.find(template => template.path === file);
+            change(entry, entry.statements.find(item => item.binding === binding));
+            writeTemplates(directory, altered);
+            assert.throws(() => verifyTemplates(directory, 'luma', sources), /Missing execution/, binding + ': ' + change);
+        }
+    }
+});
+
+test('both Luma reports must match, including measurement warnings', t => {
+    const directory = workspace(t);
+    for (const name of cases) report(directory, name, 2);
+    const data = lumaReport(directory);
+    data.templates[0].measurementLimitations.push('Unresolved expression');
+    writeTemplates(path.join(directory, 'demo-report-luma-playwright-attempt-2'), data);
+    assert.match(assemble(directory).stderr, /Luma template coverage differs/);
+});
 
 test('Hyvä reports must agree on measurement limitations regardless of warning order', t => {
     const directory = workspace(t);
@@ -111,12 +167,12 @@ function report(directory, name, attempt, status = 'passed') {
     const source = path.join(directory, `demo-report-${name}-attempt-${attempt}`);
     fs.mkdirSync(source, {recursive: true});
     writeStyles(source);
-    if (theme === 'hyva') writeTemplates(source, templateReport(directory));
+    writeTemplates(source, theme === 'hyva' ? templateReport(directory) : lumaReport(directory));
     fs.writeFileSync(path.join(source, 'index.html'), '<h1>Coverage</h1>');
     const coverage = {covered: 0, total: 8, percent: '0.00',
         controllers: controllerFiles.map(file => ({file, covered: 0, total: 4}))};
     fs.writeFileSync(path.join(source, 'demo-result.json'), JSON.stringify({commit, theme, runner, run: name,
-        browser: 'chrome', coverage, revisions, tests: journeys(status)}));
+        browser: 'chrome', coverage, revisions, tests: journeys(theme, status)}));
     fs.writeFileSync(path.join(source, 'summary.json'), JSON.stringify({run: name}));
     return source;
 }
@@ -228,7 +284,7 @@ test('a qualification retry records the same pinned release using only the new a
     const manifest = JSON.parse(original);
     assert.deepEqual(manifest, {...revisions, qualification: {run: '42', attempt: 1, cases: cases.map(name => {
         const [theme, runner] = name.split('-');
-        return {theme, runner, browser: 'chrome', passed: pins.journeys.length};
+        return {theme, runner, browser: 'chrome', passed: journeys(theme).length};
     })}});
 
     for (const name of cases.slice(0, -1)) report(directory, name, 2);
@@ -254,13 +310,20 @@ test('a failed journey with zero coverage can be staged and published for the cu
         fs.mkdirSync(path.dirname(target), {recursive: true});
         fs.writeFileSync(target, JSON.stringify(value));
     }
-    write('run.json', {id: 'demo', runner: 'playwright'});
+    const luma = lumaReport(directory);
+    writeTemplates(path.join(coverage, '.site'), luma);
+    const attempts = pins.lumaJourneys.map(title => ({test: [title], outcome: 'passed'}));
+    const files = Object.fromEntries(luma.templates.map(entry => [entry.path,
+        Object.fromEntries(entry.statements.map(item => [item.id, {[entry.path === readingList ? 0 : 1]: 2}]))]));
+    write('attribution/templates.json', {run: 'demo', files});
+    write('run.json', {id: 'demo', runner: 'playwright',
+        sources: Object.fromEntries(luma.templates.map(entry => ['src/' + entry.path, entry.digest]))});
     write('.site/summary.json', {run: 'demo'});
     const receipt = path.join(directory, 'demo-install.json');
     fs.writeFileSync(receipt, JSON.stringify(revisions));
     function verify(counters, status = 'passed', coverageOutcome = 'success', theme = 'luma') {
-        write('playwright-results.json', {run: 'demo', totalPassed: pins.journeys.length - Number(status !== 'passed'),
-            totalTests: pins.journeys.length, tests: journeys(status)});
+        write('playwright-results.json', {run: 'demo', totalPassed: journeys(theme).length - Number(status !== 'passed'),
+            totalTests: journeys(theme).length, tests: journeys(theme, status)});
         write('php/line-coverage.json', Object.fromEntries(controllerFiles.map(file => [file, counters])));
         return spawnSync(process.execPath, [
             path.join(__dirname, 'demo/verify-report.cjs'), coverage, output, 'playwright', theme, commit, coverageOutcome, receipt
@@ -269,6 +332,9 @@ test('a failed journey with zero coverage can be staged and published for the cu
     const resultFile = path.join(output, 'demo-result.json');
     const noHits = [0, 0, 0, 0];
     write('html-validation/results.json', {run: 'demo', audits: []});
+    write('attribution/index.json', {run: 'demo', attempts: [...attempts].reverse()});
+    assert.match(verify(noHits).stderr, /Missing execution of ko-checked.* by/);
+    write('attribution/index.json', {run: 'demo', attempts});
     const missingAudit = verify(noHits);
     assert.notEqual(missingAudit.status, 0);
     assert.match(missingAudit.stderr, /Missing the demo duplicate attribute finding/);
@@ -500,6 +566,9 @@ const { openBlog, seePageNotFound } = require('./helpers/blog/home');
 
         await seeArticle(page, invalidMarkup);
     });
+
+if (process.env.SAMPLE_LUMA_READING_LIST === '1') {
+    const { expect } = require('@playwright/test');
 `],
         ['Test/Playwright/store/appStateMutation.spec.js', imports.replace('./fixtures', '../fixtures') + `
 const { seeArticle } = require('../helpers/blog/article');
@@ -512,9 +581,12 @@ const { seeArticle } = require('../helpers/blog/article');
     ]);
     pack('module-blog', [['registration.php', 'blog registration'], ['composer.json', '{}']]);
     pack('module-blog-hyva', [['registration.php', 'hyva registration'], ['composer.json', '{}']]);
+    write('src/vendor/mage-os/module-customer/view/frontend/web/template/show-password.html', 'original checkbox');
+    write('archives/jquery.tmpl.js', 'test engine');
     write('commands/wget', `#!/bin/sh
 url=$3
 echo "$url" >> "$ARCHIVES/downloads"
+if [ "\${url##*/}" = jquery.tmpl.js ]; then cp "$ARCHIVES/jquery.tmpl.js" "$2"; exit; fi
 name=\${url%/tar.gz/*}
 cp "$ARCHIVES/\${name##*/}.tar.gz" "$2"
 `, {mode: 0o755});
@@ -540,8 +612,9 @@ cp "$ARCHIVES/\${name##*/}.tar.gz" "$2"
         ${setup}
     `, 'bash', projectFile('bin/install')], {
         cwd: directory, encoding: 'utf8',
-        env: {...process.env, MAGELENS_RUNNER: 'playwright', MAGELENS_THEME: theme, ARCHIVES: archives,
-            PINS: [samples.commit, blog.commit, blog.version, blogHyva.commit, blogHyva.version].join(' '),
+        env: {...process.env, MAGELENS_PLATFORM: 'mageos', MAGELENS_RUNNER: 'playwright', MAGELENS_THEME: theme, ARCHIVES: archives,
+            PINS: [samples.commit, blog.commit, blog.version, blogHyva.commit, blogHyva.version, pins.jqueryTmpl.commit,
+                require('node:crypto').createHash('sha256').update('test engine').digest('hex')].join(' '),
             PATH: `${directory}/commands:${process.env.PATH}`}
     });
     const downloads = () => {
@@ -617,8 +690,26 @@ test('a Luma demo reinstalled with Hyva adds the Hyva blog module and leaves the
     const url = (repository, {commit}) => `https://codeload.github.com/${repository}/tar.gz/${commit}`;
     assert.deepEqual(downloads(), [
         url('MageLens/SampleTests', pins.samples), url('mage-os-lab/module-blog', pins.blog),
+        `https://raw.githubusercontent.com/BorisMoore/jquery-tmpl/${pins.jqueryTmpl.commit}/jquery.tmpl.js`,
         url('MageLens/SampleTests', pins.samples), url('mage-os-lab/module-blog-hyva', pins.blogHyva)
     ]);
+});
+
+test('the Luma demo verifies its engine, restores the native template and protects edits', t => {
+    const {directory, install, write} = demoProject(t);
+    const template = path.join(directory, 'src', password);
+    write('archives/jquery.tmpl.js', 'changed');
+    assert.match(install().stderr, /does not match the demo pin/);
+    assert.equal(fs.existsSync(template), false);
+    write('archives/jquery.tmpl.js', 'test engine');
+    assert.equal(install().status, 0);
+    assert.equal(fs.readFileSync(template, 'utf8'), 'original checkbox');
+    fs.unlinkSync(template);
+    assert.equal(install().status, 0);
+    assert.equal(fs.readFileSync(template, 'utf8'), 'original checkbox');
+    write(template, 'custom');
+    assert.match(install().stderr, /differs from the demo/);
+    assert.equal(fs.readFileSync(template, 'utf8'), 'custom');
 });
 
 test('the Hyvä demo restores a missing menu and preserves local edits', t => {
@@ -658,12 +749,12 @@ for (const occupied of ['src/app/code/MageOS/Blog', 'src/app/code/MageOS/BlogHyv
     test(`demo installation refuses an existing ${occupied}`, t => {
         const {directory, write, install, downloads} = demoProject(t);
         write(path.join(occupied, 'registration.php'), 'user module');
+        const before = contents(path.join(directory, 'src'));
         const result = install('hyva');
         assert.notEqual(result.status, 0);
         assert.match(result.stderr, /Use a separate MageLens project/);
         assert.deepEqual(downloads(), []);
-        assert.deepEqual(contents(path.join(directory, 'src')),
-            {[path.join(path.relative('src', occupied), 'registration.php')]: 'user module'});
+        assert.deepEqual(contents(path.join(directory, 'src')), before);
     });
 }
 
@@ -684,7 +775,7 @@ test('the installer records the pinned demo revisions', t => {
     const helper = projectFile('docker/php/demo-pins.php');
     const printed = spawnSync('php', [helper, '--pins'], {encoding: 'utf8'});
     assert.equal(printed.stdout,
-        `${samples.commit} ${blog.commit} ${blog.version} ${blogHyva.commit} ${blogHyva.version}\n`, printed.stderr);
+        `${samples.commit} ${blog.commit} ${blog.version} ${blogHyva.commit} ${blogHyva.version} ${pins.jqueryTmpl.commit} ${pins.jqueryTmpl.sha256}\n`, printed.stderr);
     const result = spawnSync('bash', ['-euc', `
         ROOT=$(dirname "$(dirname "$1")")
         source "$1"

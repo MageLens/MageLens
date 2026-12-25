@@ -23,8 +23,10 @@ function validateCoverage(coverage) {
     assert.equal(percent, (100 * covered / total).toFixed(2));
 }
 
-function validateJourneys(tests, allowFailures) {
-    assert.deepEqual(tests.map(test => test.title).sort(), pins.journeys);
+function validateJourneys(tests, theme, allowFailures) {
+    assert.ok(['luma', 'hyva'].includes(theme), 'Unknown demo theme');
+    const expected = theme === 'luma' ? [...pins.journeys, ...pins.lumaJourneys].sort() : pins.journeys;
+    assert.deepEqual(tests.map(test => test.title).sort(), expected);
     assert.ok(tests.every(test => ['passed', 'failed', 'skipped', 'pending'].includes(test.status)),
         'Demo journey results must have a recognized status');
     if (!allowFailures) assert.ok(tests.every(test => test.status === 'passed'), 'All demo journeys must pass');

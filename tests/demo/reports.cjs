@@ -24,7 +24,7 @@ function readReports(directory, commit, attempt, matrixResult) {
         validateRevisions(result.revisions, commit);
         assert.equal(`${result.theme}-${result.runner}`, name);
         assert.equal(result.run, summary.run);
-        validateJourneys(result.tests, matrixResult === 'failure');
+        validateJourneys(result.tests, result.theme, matrixResult === 'failure');
         validateCoverage(result.coverage);
         reports.set(name, {source, result});
     }
@@ -32,9 +32,11 @@ function readReports(directory, commit, attempt, matrixResult) {
         const missing = expected.filter(name => !reports.has(name));
         assert.equal(missing.length, 0,
             'Successful demo matrix is missing reports from attempt ' + attempt + ': ' + missing.join(', ') + '. Re-run all jobs.');
-        const cypress = verifyTemplates(reports.get('hyva-cypress').source);
-        const playwright = verifyTemplates(reports.get('hyva-playwright').source);
-        assert.deepEqual(cypress, playwright, 'Hyvä template coverage differs between Cypress and Playwright');
+        for (const [theme, label] of [['hyva', 'Hyvä'], ['luma', 'Luma']]) {
+            const cypress = verifyTemplates(reports.get(theme + '-cypress').source, theme);
+            const playwright = verifyTemplates(reports.get(theme + '-playwright').source, theme);
+            assert.deepEqual(cypress, playwright, label + ' template coverage differs between Cypress and Playwright');
+        }
     }
     assert.ok(reports.size, 'No validated demo reports are available for this commit and attempt');
     return reports;
