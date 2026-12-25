@@ -8,34 +8,27 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {templateSnapshot} = require('../ci/report-equivalence.cjs');
 
-const luma = 'app/code/MageLens/BlogLuma/view/frontend';
-const examples = {
-    luma: [
-        {
-            file: luma + '/web/template/show-password.html',
-            journey: 'lets a shopper check and correct a password before signing in',
-            statements: [['checked', 'magento-attribute:ko-checked', 'ko-checked="isPasswordVisible"']]
-        },
-        {
-            file: luma + '/templates/reading-list.phtml',
-            journey: 'lets a reader save an article for later and remove it after reading',
-            statements: [
-                ['if', 'jquery-tmpl:if', '{{if articles.length}}'],
-                ['each', 'jquery-tmpl:each', '{{each articles}}'],
-                ['interpolate', 'jquery-tmpl:=', '${$value.path}'],
-                ['interpolate', 'jquery-tmpl:=', '${$value.title}'],
-                ['else', 'jquery-tmpl:else', '{{else}}']
-            ]
-        }
-    ],
-    hyva: [{
-        file: 'app/code/MageOS/BlogHyva/view/frontend/templates/header/customer-menu.phtml',
-        statements: [
-            ['@click', 'alpine:on', '@click="toggleOpen"'],
-            ['x-show', 'alpine:show', 'x-show="open"']
+const features = [
+    {
+        directory: 'Magento_Wishlist/templates',
+        journey: 'lets a shopper remove one saved product and keep the other for later',
+        luma: [['foreach', 'data-bind', 'foreach: wishlist().items'], ['text', 'data-bind', 'text: product_name']],
+        hyva: [
+            ['x-for', 'alpine:for', 'x-for="product in wishlistItems"'],
+            ['@click.prevent', 'alpine:on', '@click.prevent="removeFromWishlist"']
         ]
-    }]
-};
+    },
+    {
+        directory: 'Magento_Catalog/templates/product/compare',
+        journey: 'lets a guest reconsider a removal before clearing their comparison list',
+        luma: [['foreach', 'data-bind', 'foreach: compareProducts().items'], ['html', 'data-bind', 'html: name']],
+        hyva: [
+            ['x-for', 'alpine:for', 'x-for="product in compareItems"'],
+            ['@click.prevent', 'alpine:on', '@click.prevent="removeFromCompare"'],
+            ['@click.prevent', 'alpine:on', '@click.prevent="clearCompare"']
+        ]
+    }
+];
 const positive = value => Number.isSafeInteger(value) && value > 0;
 
 function verifyExpressions(report, sources, {file, journey, statements}, attribution) {
@@ -64,15 +57,31 @@ function verifyTemplates(site, theme, sources, attribution) {
     const html = fs.readFileSync(path.join(site, 'combined/language-template.html'), 'utf8');
     const data = html.match(/<script type="application\/json" id="coverage-data">([^<]+)/);
     assert.ok(data, 'Missing Template lines report');
-    const {directories: [lines]} = JSON.parse(data[1]);
+    const {directories: [lines], files} = JSON.parse(data[1]);
     const report = JSON.parse(fs.readFileSync(path.join(site, 'templates/coverage-summary.json'), 'utf8'));
     assert.ok(report.status === 'collected' && positive(report.records), 'Missing template observations');
     for (const {covered, total} of [lines, report.lines]) {
         assert.ok(positive(covered) && positive(total) && covered <= total, 'Expected covered template lines');
     }
 
-    for (const example of examples[theme]) {
-        verifyExpressions(report, sources, example, attribution);
+    for (const feature of features) {
+        const root = `app/design/frontend/Shopping/${theme}/${feature.directory}/`;
+        verifyExpressions(report, sources, {
+            file: root + 'sidebar.phtml', journey: feature.journey, statements: feature[theme]
+        }, attribution);
+        const inventory = files.filter(file => file.path.startsWith(root));
+        assert.deepEqual(inventory.map(file => file.path).sort(),
+            report.templates.filter(entry => entry.path.startsWith(root)).map(entry => entry.path).sort(),
+            'Incomplete template line inventory for ' + root);
+        for (const file of inventory) {
+            assert.ok(Number.isSafeInteger(file.total) && Number.isSafeInteger(file.covered) &&
+                file.covered >= 0 && file.covered <= file.total, 'Invalid template lines for ' + file.path);
+        }
+        const total = inventory.reduce((sum, file) => sum + file.total, 0);
+        const covered = inventory.reduce((sum, file) => sum + file.covered, 0);
+        assert.ok(positive(total) && positive(covered) && covered <= total, 'Missing template lines for ' + root);
+        console.log(`${root} ${covered}/${total} template lines (${(100 * covered / total).toFixed(2)}%)`);
+        assert.ok(covered * 100 >= 40 * total, 'Expected at least 40% template line coverage for ' + root);
     }
     return {covered: lines.covered, total: lines.total, templates: templateSnapshot(report)};
 }

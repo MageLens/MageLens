@@ -306,27 +306,9 @@ for (const failure of ['xml-drift', 'finalize', 'interrupt', 'terminate', 'resto
     });
 }
 
-const lumaSpecs = ['blog/reading-list', 'customer/sign-in'];
-
-test(`${runner}: a Hyvä demo still runs the original Blog specs after switching from Luma`, t => {
-    const result = workflow(t, ['--start'], '', false, runner, '7', directory => {
-        const module = demoInstallation(directory, runner);
-        for (const spec of lumaSpecs) {
-            const file = runner === 'playwright' ? `Playwright/${spec}.spec.js` : `Cypress/${spec}.cy.js`;
-            const target = path.join(module, 'Test', file);
-            fs.mkdirSync(path.dirname(target), {recursive: true});
-            fs.writeFileSync(target, '');
-        }
-    });
-    assert.equal(result.status, 0, result.stderr);
-    const selection = JSON.parse(fs.readFileSync(path.join(result.directory, '.runtime/browser-spec-selection.json')));
-    assert.deepEqual(selection.specs.map(file => path.basename(file)), [runner === 'playwright' ? 'blog.spec.js' : 'blog.cy.js']);
-});
-
-for (const spec of ['blog', 'blog-admin', 'store/appStateMutation', ...lumaSpecs]) {
+for (const spec of ['blog', 'blog-admin', 'shopping/wishlist', 'shopping/compare', 'store/appStateMutation']) {
     test(`${runner}: ${spec} alone runs without pre-seeded data`, t => {
         const result = workflow(t, ['--start'], '', false, runner, '7', directory => {
-            if (lumaSpecs.includes(spec)) fs.appendFileSync(path.join(directory, 'bin/common'), 'MAGELENS_THEME=luma\n');
             const module = demoInstallation(directory, runner, false);
             const file = runner === 'playwright' ? `Playwright/${spec}.spec.js` : `Cypress/${spec}.cy.js`;
             const target = path.join(module, 'Test', file);

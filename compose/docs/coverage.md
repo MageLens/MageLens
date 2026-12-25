@@ -258,18 +258,16 @@ Keep fixture requests and commands separate from measured browser and CLI traffi
 
 For the Blog demo, `./install.sh --demo` runs the tests and generates the report. Use `./bin/run-coverage` to repeat the suite. SampleTests prepares each journey in the PHP container without browser coverage cookies or CLI collection flags.
 
-On Luma, open **By language → Template lines** in either runner’s report. Look under `app/code/MageLens/BlogLuma/view/frontend/` for these two journeys.
+Open **By language → Template lines** and follow `app/design/frontend/Shopping/luma` or `app/design/frontend/Shopping/hyva`. The installer copies the original Wishlist and Compare Products template directories from the installed packages into a local child theme. Blog and the selected SampleTests suite live in `app/code/MageOS/Blog`.
 
-| Storefront action | Source to inspect |
-| --- | --- |
-| From the home page, follow **Sign In**. Reveal a mistyped password, correct it and hide it again. | `web/template/show-password.html` line 8. Knockout evaluates `ko-checked="isPasswordVisible"` in an unchanged copy of the installed customer template. The test checks that hiding the password keeps the correction. It never submits the form. |
-| Select **Save article**, return to the blog and open the saved link. After reading, select **Remove article** and check the list again on the blog. | `templates/reading-list.phtml` lines 13, 15, 17 and 22. jQuery tmpl checks `{{if articles.length}}`, loops over saved articles with `{{each articles}}`, renders each link and title, and enters `{{else}}` for the empty list. The list lasts for the current tab. |
-
-On Hyvä CSP, the demo copies the installed theme’s `customer-menu.phtml` unchanged into `app/code/MageOS/BlogHyva/view/frontend/templates/header/`. Blog articles use this override so the normal application coverage includes the menu. The published article journey opens and closes My Account so you can inspect the `@click` and `x-show` hits in `customer-menu.phtml`.
+| Shopper action | Luma Knockout | Hyvä CSP Alpine |
+| --- | --- | --- |
+| Save two products and remove one. Check that the other stays in the wish list after reload. | `Magento_Wishlist/templates/sidebar.phtml` lines 25 and 34 render the list and each product name. | The same path at lines 127 and 165 renders the list and handles removal. |
+| Compare two products, cancel removal, then remove one and clear the list. | `Magento_Catalog/templates/product/compare/sidebar.phtml` lines 18 and 22 render the items and their names. | The same path at lines 145, 164 and 182 renders the items and handles removal and clearing. |
 
 The HTML example creates its own article with a duplicate attribute. The last storefront test disables **Show Author** for the default store view and reloads the same article. The override stays in place through report generation. Cleanup restores inheritance before publication and also runs on failure or interruption. If the local Admin username differs from `application`, set `MAGENTO_ADMIN_USER` when running either command.
 
-The demo installer reads the exact SampleTests, Mage-OS Blog, Blog Hyvä and jQuery tmpl revisions from [`docker/demo.lock.json`](../docker/demo.lock.json) and prints them during installation and coverage. The [MageLens demo qualification instructions](https://github.com/MageLens/MageLens/blob/HEAD/tests/README.md#qualify-a-demo-combination) describe how to qualify pin updates and reproduce a run.
+The demo installer reads the exact SampleTests, Mage-OS Blog and Blog Hyvä revisions from [`docker/demo.lock.json`](../docker/demo.lock.json) and prints them during installation and coverage. The [MageLens demo qualification instructions](https://github.com/MageLens/MageLens/blob/HEAD/tests/README.md#qualify-a-demo-combination) describe how to qualify pin updates and reproduce a run.
 
 ### Optional legacy PHP fixture hooks
 

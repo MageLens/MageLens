@@ -24,7 +24,7 @@ function readReports(directory, commit, attempt, matrixResult) {
         validateRevisions(result.revisions, commit);
         assert.equal(`${result.theme}-${result.runner}`, name);
         assert.equal(result.run, summary.run);
-        validateJourneys(result.tests, result.theme, matrixResult === 'failure');
+        validateJourneys(result.tests, matrixResult === 'failure');
         validateCoverage(result.coverage);
         reports.set(name, {source, result});
     }

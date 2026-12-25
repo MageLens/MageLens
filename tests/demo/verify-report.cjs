@@ -46,7 +46,7 @@ function verifyByline() {
     assert.ok(!credited(after), 'A store override must not earn XML credit');
 }
 
-function lumaAttribution() {
+function shoppingAttribution() {
     const index = read('attribution/index.json');
     const templates = read('attribution/templates.json');
     assert.equal(index.run, run.id, 'Stale demo attempts');
@@ -69,11 +69,11 @@ const coverageResult = {covered, total, percent, controllers};
 console.log(`${theme}/${runner}: ${results.totalPassed}/${results.totalTests} tests passed, ${covered}/${total} targeted PHP lines (${percent ?? 'unmeasured'}%).`);
 assert.equal(results.totalTests, results.tests.length);
 assert.equal(results.totalPassed, results.tests.filter(test => test.status === 'passed').length);
-validateJourneys(results.tests, theme, coverageOutcome === 'failure');
+validateJourneys(results.tests, coverageOutcome === 'failure');
 validateCoverage(coverageResult);
 if (coverageOutcome === 'success') {
     assert.ok(run.sources, 'Missing original demo sources');
-    verifyTemplates(path.join(coverage, '.site'), theme, run.sources, theme === 'luma' ? lumaAttribution() : undefined);
+    verifyTemplates(path.join(coverage, '.site'), theme, run.sources, shoppingAttribution());
     const validation = read('html-validation/results.json');
     assert.equal(validation.run, run.id, 'The HTML audit must belong to this run');
     assert.ok(validation.audits.some(audit => !audit.notValidated && audit.test.includes('duplicate HTML attribute') &&
