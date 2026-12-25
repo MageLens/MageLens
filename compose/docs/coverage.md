@@ -262,8 +262,8 @@ On Luma, open **By language → Template lines** in either runner’s report. Lo
 
 | Storefront action | Source to inspect |
 | --- | --- |
-| From an article, follow **Sign In**. Enter sample text and toggle **Show Password** on and off. | `web/template/show-password.html` line 8. Knockout evaluates `ko-checked="isPasswordVisible"` in an unchanged copy of the installed customer template. The test checks that the field reveals and masks the same text without submitting the form. |
-| Select **Save article** and then **Remove article** on a published post. | `templates/reading-list.phtml` lines 13–15. jQuery tmpl evaluates `{{if saved}}`, inserts the article title with `${title}` and enters `{{else}}` for the empty list. The list resets on reload. |
+| From the home page, follow **Sign In**. Reveal a mistyped password, correct it and hide it again. | `web/template/show-password.html` line 8. Knockout evaluates `ko-checked="isPasswordVisible"` in an unchanged copy of the installed customer template. The test checks that hiding the password keeps the correction. It never submits the form. |
+| Select **Save article**, return to the blog and open the saved link. After reading, select **Remove article** and check the list again on the blog. | `templates/reading-list.phtml` lines 13, 15, 17 and 22. jQuery tmpl checks `{{if articles.length}}`, loops over saved articles with `{{each articles}}`, renders each link and title, and enters `{{else}}` for the empty list. The list lasts for the current tab. |
 
 On Hyvä CSP, the demo copies the installed theme’s `customer-menu.phtml` unchanged into `app/code/MageOS/BlogHyva/view/frontend/templates/header/`. Blog articles use this override so the normal application coverage includes the menu. The published article journey opens and closes My Account so you can inspect the `@click` and `x-show` hits in `customer-menu.phtml`.
 
