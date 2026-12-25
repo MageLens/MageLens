@@ -1,0 +1,19 @@
+<?php
+/*
+ * Copyright (c)  MageLens
+ * SPDX-License-Identifier: Elastic-2.0
+ * License: see LICENSE in the repository root.
+ */
+?>
+<section aria-label="Reading list" data-mage-init='{"MageLens_BlogLuma/js/reading-list":{}}'>
+    <h2>Reading list</h2>
+    <p role="status"></p>
+    <button type="button" disabled>Save article</button>
+    <script type="text/x-jquery-tmpl">
+        {{if saved}}
+            <span>${title}</span>
+        {{else}}
+            <span>Your reading list is empty.</span>
+        {{/if}}
+    </script>
+</section>

@@ -15,6 +15,10 @@ $pins = json_decode($contents, true, flags: JSON_THROW_ON_ERROR);
 $samples = $pins['samples'];
 $blog = $pins['blog'];
 $hyva = $pins['blogHyva'];
+$tmpl = $pins['jqueryTmpl'];
+if (!preg_match('/^[a-f0-9]{40}$/D', $tmpl['commit']) || !preg_match('/^[a-f0-9]{64}$/D', $tmpl['sha256'])) {
+    throw new RuntimeException('Invalid jQuery tmpl pin in docker/demo.lock.json.');
+}
 if ($pins['schema'] !== 2 || $samples['repository'] !== 'MageLens/SampleTests'
     || !preg_match('/^v?[0-9]+\.[0-9]+\.[0-9]+$/D', $samples['tag'])
     || !preg_match('/^[a-f0-9]{40}$/D', $samples['commit'])) {
@@ -29,7 +33,8 @@ foreach (['mage-os-lab/module-blog' => $blog, 'mage-os-lab/module-blog-hyva' => 
 
 $mode = $argv[1];
 if ($mode === '--pins') {
-    printf("%s %s %s %s %s\n", $samples['commit'], $blog['commit'], $blog['version'], $hyva['commit'], $hyva['version']);
+    printf("%s %s %s %s %s %s %s\n", $samples['commit'], $blog['commit'], $blog['version'], $hyva['commit'], $hyva['version'],
+        $tmpl['commit'], $tmpl['sha256']);
     exit;
 }
 if ($mode !== '--record') {

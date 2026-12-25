@@ -2,7 +2,7 @@ Copyright (c)  MageLens
 SPDX-License-Identifier: Elastic-2.0
 License: see LICENSE in the repository root.
 
-Connect SampleTests 3.2.1 to MageLens Playwright coverage and HTML validation.
+Connect SampleTests to MageLens Playwright coverage and HTML validation.
 
 diff --git a/blog-admin.spec.js b/blog-admin.spec.js
 index ca75cf3..9bb96d2 100644
@@ -41,6 +41,11 @@ index 5c46af6..8edd0c6 100644
          await seeArticle(page, invalidMarkup);
 +        await mageLensValidateHtml(page);
      });
+@@ -101,3 +102,3 @@
+
+-if (process.env.SAMPLE_LUMA_READING_LIST === '1') {
++if (process.env.MAGELENS_THEME === 'luma') {
+     const { expect } = require('@playwright/test');
 
 diff --git a/store/appStateMutation.spec.js b/store/appStateMutation.spec.js
 --- a/store/appStateMutation.spec.js

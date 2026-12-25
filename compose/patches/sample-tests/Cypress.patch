@@ -2,7 +2,7 @@ Copyright (c)  MageLens
 SPDX-License-Identifier: Elastic-2.0
 License: see LICENSE in the repository root.
 
-Connect SampleTests 3.2.1 to MageLens Cypress coverage and HTML validation.
+Connect SampleTests to MageLens Cypress coverage and HTML validation.
 
 diff --git a/blog-admin.cy.js b/blog-admin.cy.js
 index 77118dc..8e42c50 100644
@@ -22,3 +22,8 @@ index c63c5aa..0a8e4d4 100644
          seeArticle(invalidMarkup);
 +        cy.mageLensValidateHtml();
      }));
+@@ -88,3 +89,3 @@
+
+-if (Cypress.expose('lumaReadingList')) {
++if (!Cypress.expose('hyvaCsp')) {
+     describe('Luma article tools', () => {

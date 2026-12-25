@@ -30,10 +30,43 @@ copy_demo_file() {
     fi
 }
 
+install_luma_demo() {
+    local target=src/app/code/MageLens/BlogLuma customer=magento file digest
+    [[ "$MAGELENS_PLATFORM" != mageos ]] || customer=mage-os
+    [[ ! -L src/app/code/MageLens && ! -L "$target" ]] ||
+        fail 'Cannot install the Luma demo through a symlink.'
+    if [[ -e "$target" ]]; then
+        [[ -f "$target/.magelens-demo" && ! -L "$target/.magelens-demo" &&
+           -z "$(find "$target" -type l -print -quit)" ]] ||
+            fail "$target is occupied or contains symlinks. Use a separate project."
+    fi
+
+    local luma="$stage/luma" web="$stage/luma/view/frontend/web"
+    cp -R "$ROOT/docker/demo/luma" "$luma"
+    mkdir -p "$web/template"
+    # Serve the installed customer's unchanged Knockout template from the measured module.
+    cp "src/vendor/$customer/module-customer/view/frontend/web/template/show-password.html" "$web/template/"
+    file="$web/js/jquery.tmpl.js"
+    download_with_retry wget -qO "$file" "https://raw.githubusercontent.com/BorisMoore/jquery-tmpl/$tmpl_sha/jquery.tmpl.js" ||
+        fail 'Cannot fetch the pinned jQuery tmpl engine.'
+    if command -v sha256sum >/dev/null; then
+        digest=$(sha256sum "$file")
+    else
+        digest=$(shasum -a 256 "$file")
+    fi
+    [[ "${digest%% *}" == "$tmpl_digest" ]] || fail 'The jQuery tmpl engine does not match the demo pin.'
+    printf '%s\n' "$tmpl_sha" > "$luma/.magelens-demo"
+    while IFS= read -r -d '' file; do
+        local directory="$target/${file#"$luma/"}"
+        mkdir -p "${directory%/*}"
+        copy_demo_file "$file" "${directory%/*}"
+    done < <(find "$luma" -type f -print0)
+}
+
 install_demo() (
-    local pins samples_sha blog_sha blog_version hyva_sha hyva_version
+    local pins samples_sha blog_sha blog_version hyva_sha hyva_version tmpl_sha tmpl_digest
     pins=$(dc run --rm --no-deps -T phpfpm php /application/docker/php/demo-pins.php --pins)
-    read -r samples_sha blog_sha blog_version hyva_sha hyva_version <<< "$pins"
+    read -r samples_sha blog_sha blog_version hyva_sha hyva_version tmpl_sha tmpl_digest <<< "$pins"
     say "Installing pinned SampleTests $samples_sha and Mage-OS Blog $blog_version ($blog_sha)"
     local stage module=src/app/code/MageOS/Blog hyva=src/app/code/MageOS/BlogHyva engine suite spec config relative
     if [[ -e src/app/code/Magefan/Blog/.magelens-demo ]]; then
@@ -98,6 +131,8 @@ install_demo() (
         done
         mkdir -p "$view/layout" "$view/templates/header"
         copy_demo_file "$layout" "$view/layout"
+    else
+        install_luma_demo
     fi
 
     mkdir -p "$module/Test"
