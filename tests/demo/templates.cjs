@@ -13,15 +13,17 @@ const examples = {
     luma: [
         {
             file: luma + '/web/template/show-password.html',
-            journey: 'reveals and masks the sign-in password from a published article',
+            journey: 'lets a shopper check and correct a password before signing in',
             statements: [['checked', 'magento-attribute:ko-checked', 'ko-checked="isPasswordVisible"']]
         },
         {
             file: luma + '/templates/reading-list.phtml',
-            journey: 'adds a published article to the reading list and removes it',
+            journey: 'lets a reader save an article for later and remove it after reading',
             statements: [
-                ['if', 'jquery-tmpl:if', '{{if saved}}'],
-                ['interpolate', 'jquery-tmpl:=', '${title}'],
+                ['if', 'jquery-tmpl:if', '{{if articles.length}}'],
+                ['each', 'jquery-tmpl:each', '{{each articles}}'],
+                ['interpolate', 'jquery-tmpl:=', '${$value.path}'],
+                ['interpolate', 'jquery-tmpl:=', '${$value.title}'],
                 ['else', 'jquery-tmpl:else', '{{else}}']
             ]
         }

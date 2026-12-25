@@ -84,7 +84,10 @@ test('Luma requires the original Knockout and jQuery tmpl statements, even with 
         assert.throws(() => verifyTemplates(directory, 'luma', sources), /Missing/);
         writeTemplates(directory, data);
     }
-    for (const binding of ['checked', 'if', 'interpolate', 'else']) {
+    const expressions = data.templates.flatMap(entry => entry.statements
+        .filter(item => item.syntax !== 'inline-script').map(item => [entry.path, item.id]));
+    assert.equal(expressions.length, 6);
+    for (const [file, id] of expressions) {
         for (const change of [
             (entry, statement) => { statement.hits = 0; },
             (entry, statement) => { entry.lineHits[statement.start.line].hits = 0; },
@@ -92,11 +95,10 @@ test('Luma requires the original Knockout and jQuery tmpl statements, even with 
             (entry, statement) => { statement.start.column++; }
         ]) {
             const altered = structuredClone(data);
-            const file = binding === 'checked' ? password : readingList;
             const entry = altered.templates.find(template => template.path === file);
-            change(entry, entry.statements.find(item => item.binding === binding));
+            change(entry, entry.statements.find(item => item.id === id));
             writeTemplates(directory, altered);
-            assert.throws(() => verifyTemplates(directory, 'luma', sources), /Missing execution/, binding + ': ' + change);
+            assert.throws(() => verifyTemplates(directory, 'luma', sources), /Missing execution/, file + ':' + id + ' ' + change);
         }
     }
 });
@@ -576,9 +578,14 @@ const { openBlog, seePageNotFound } = require('./helpers/blog/home');
 
         await seeArticle(page, invalidMarkup);
     });
+`],
+        ['Test/Playwright/blog/reading-list.spec.js', imports.replace('./fixtures', '../fixtures') + `
+const { openBlog } = require('../helpers/blog/home');
+`],
+        ['Test/Playwright/customer/sign-in.spec.js', `// Copyright (c)  MageLens
 
-if (process.env.SAMPLE_LUMA_READING_LIST === '1') {
-    const { expect } = require('@playwright/test');
+const { test } = require('@playwright/test');
+const { mistypedPassword, correctedPassword } = require('../fixtures/password');
 `],
         ['Test/Playwright/store/appStateMutation.spec.js', imports.replace('./fixtures', '../fixtures') + `
 const { seeArticle } = require('../helpers/blog/article');
@@ -655,6 +662,9 @@ test('demo reinstall restores a removed spec and preserves existing user files',
     assert.match(installed, /await mageLensValidateHtml\(page\)/);
     assert.match(fs.readFileSync(path.join(module, 'Test/Playwright/store/appStateMutation.spec.js'), 'utf8'), /demo\/runner\.cjs/);
     assert.match(fs.readFileSync(path.join(module, 'Test/Playwright/blog-admin.spec.js'), 'utf8'), /demo\/runner\.cjs/);
+    for (const name of ['blog/reading-list', 'customer/sign-in']) {
+        assert.match(fs.readFileSync(path.join(module, 'Test/Playwright', name + '.spec.js'), 'utf8'), /playwright\/support\.cjs/);
+    }
     fs.rmSync(spec);
     const reinstall = install();
     assert.equal(reinstall.status, 0, reinstall.stderr);

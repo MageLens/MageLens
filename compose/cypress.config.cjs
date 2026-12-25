@@ -3,7 +3,7 @@
 // License: see LICENSE in the repository root.
 
 const {defineConfig} = require('cypress');
-const {specPatterns} = require('./bin/project.cjs');
+const {specPatterns, excludedDemoSpecs} = require('./bin/project.cjs');
 module.exports = defineConfig({
     video: false,
     modifyObstructiveCode: false,
@@ -16,6 +16,7 @@ module.exports = defineConfig({
     e2e: {
         baseUrl: process.env.CYPRESS_BASE_URL || 'https://magelens.test',
         specPattern: specPatterns(),
+        excludeSpecPattern: ['*.hot-update.js', ...excludedDemoSpecs('cypress')],
         supportFile: 'cypress/support/e2e.js',
         setupNodeEvents(on, config) {
             const fs = require('node:fs');

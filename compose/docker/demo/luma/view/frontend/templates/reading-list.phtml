@@ -7,13 +7,20 @@
 ?>
 <section aria-label="Reading list" data-mage-init='{"MageLens_BlogLuma/js/reading-list":{}}'>
     <h2>Reading list</h2>
-    <p role="status"></p>
-    <button type="button" disabled>Save article</button>
+    <button type="button" hidden>Save article</button>
+    <div aria-live="polite"></div>
     <script type="text/x-jquery-tmpl">
-        {{if saved}}
-            <span>${title}</span>
+        {{if articles.length}}
+            <ul>
+                {{each articles}}
+                    <li>
+                        <a href="${$value.path}">${$value.title}</a>
+                        <button type="button">Remove article</button>
+                    </li>
+                {{/each}}
+            </ul>
         {{else}}
-            <span>Your reading list is empty.</span>
+            <p role="status">Your reading list is empty.</p>
         {{/if}}
     </script>
 </section>

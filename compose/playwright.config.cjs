@@ -3,11 +3,11 @@
 // License: see LICENSE in the repository root.
 
 const {defineConfig} = require('@playwright/test');
-const {playwrightSpecMatch} = require('./bin/project.cjs');
+const {playwrightSpecMatch, excludedDemoSpecs} = require('./bin/project.cjs');
 module.exports = defineConfig({
     testDir: '.',
     testMatch: playwrightSpecMatch(),
-    testIgnore: ['**/node_modules/**', '**/.runtime/**'],
+    testIgnore: ['**/node_modules/**', '**/.runtime/**', ...excludedDemoSpecs('playwright')],
     workers: 1,
     retries: 0,
     forbidOnly: true,

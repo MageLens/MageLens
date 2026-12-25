@@ -22,8 +22,3 @@ index c63c5aa..0a8e4d4 100644
          seeArticle(invalidMarkup);
 +        cy.mageLensValidateHtml();
      }));
-@@ -88,3 +89,3 @@
-
--if (Cypress.expose('lumaReadingList')) {
-+if (!Cypress.expose('hyvaCsp')) {
-     describe('Luma article tools', () => {

@@ -103,11 +103,22 @@ function readSpecSelection(file, runner) {
     return selection.specs;
 }
 
-function selectsDemo(runner, specs) {
-    const demo = 'src/app/code/MageOS/Blog';
+const demoRoot = 'src/app/code/MageOS/Blog';
+const lumaSamples = ['blog/reading-list', 'customer/sign-in'];
+
+function demoSpecs(runner, names) {
+    if (!fs.existsSync(path.join(demoRoot, '.magelens-demo'))) return [];
     const [directory, suffix] = runner === 'playwright' ? ['Playwright', '.spec.js'] : ['Cypress', '.cy.js'];
-    const samples = ['blog', 'blog-admin', 'store/appStateMutation'].map(name => path.resolve(demo, 'Test', directory, name + suffix));
-    return fs.existsSync(path.join(demo, '.magelens-demo')) && specs.some(file => samples.includes(path.resolve(file)));
+    return names.map(name => `${demoRoot}/Test/${directory}/${name}${suffix}`);
+}
+
+function excludedDemoSpecs(runner) {
+    return process.env.MAGELENS_THEME === 'hyva' ? demoSpecs(runner, lumaSamples) : [];
+}
+
+function selectsDemo(runner, specs) {
+    const samples = demoSpecs(runner, ['blog', 'blog-admin', 'store/appStateMutation', ...lumaSamples]);
+    return specs.some(file => samples.includes(path.relative(process.cwd(), file).split(path.sep).join('/')));
 }
 
 async function playwrightSpecFiles() {
@@ -193,7 +204,7 @@ function nginxConfig(template, environment = process.env) {
     return ports.reduce((config, [key, value]) => config.replaceAll(`__${key}__`, String(Number(value))), template);
 }
 
-module.exports = {discover, files, writeRuntime, writeChanged, nginxConfig, specPatterns, playwrightSpecMatch, cypressSpecFiles, noSpecsMessage, withThemeRoots, isCoverageExcluded, readCoverageConfig, warmupPaths, playwrightSpecFiles, readSpecSelection};
+module.exports = {discover, excludedDemoSpecs, files, writeRuntime, writeChanged, nginxConfig, specPatterns, playwrightSpecMatch, cypressSpecFiles, noSpecsMessage, withThemeRoots, isCoverageExcluded, readCoverageConfig, warmupPaths, playwrightSpecFiles, readSpecSelection};
 
 async function main() {
     const [runner, mode, selectionFile] = process.argv.slice(2);

@@ -4,7 +4,7 @@
   "samples": {
     "repository": "MageLens/SampleTests",
     "tag": "3.3.0",
-    "commit": "11283c66cd064a66962bcdd071809cea54fec006"
+    "commit": "8d5405e3e66e941dd9fbdbfb18f98f81aac07fec"
   },
   "blog": {
     "repository": "mage-os-lab/module-blog",
@@ -30,8 +30,8 @@
     "shows no results for a search that only matches a draft"
   ],
   "lumaJourneys": [
-    "adds a published article to the reading list and removes it",
-    "reveals and masks the sign-in password from a published article"
+    "lets a reader save an article for later and remove it after reading",
+    "lets a shopper check and correct a password before signing in"
   ],
   "jqueryTmpl": {
     "commit": "ef4ae98374e5f3d9bd84d16c54ad30801c1ec002",

@@ -41,11 +41,6 @@ index 5c46af6..8edd0c6 100644
          await seeArticle(page, invalidMarkup);
 +        await mageLensValidateHtml(page);
      });
-@@ -101,3 +102,3 @@
-
--if (process.env.SAMPLE_LUMA_READING_LIST === '1') {
-+if (process.env.MAGELENS_THEME === 'luma') {
-     const { expect } = require('@playwright/test');
 
 diff --git a/store/appStateMutation.spec.js b/store/appStateMutation.spec.js
 --- a/store/appStateMutation.spec.js
@@ -57,3 +52,23 @@ diff --git a/store/appStateMutation.spec.js b/store/appStateMutation.spec.js
 +const { test } = require(process.cwd() + '/playwright/support.cjs');
 +const { prepare: blog } = require(process.cwd() + '/docker/demo/runner.cjs');
  const { seeArticle } = require('../helpers/blog/article');
+
+diff --git a/blog/reading-list.spec.js b/blog/reading-list.spec.js
+--- a/blog/reading-list.spec.js
++++ b/blog/reading-list.spec.js
+@@ -2,4 +2,4 @@
+
+-const { test } = require('@playwright/test');
+-const { prepare: blog } = require('../fixtures.cjs');
++const { test } = require(process.cwd() + '/playwright/support.cjs');
++const { prepare: blog } = require(process.cwd() + '/docker/demo/runner.cjs');
+ const { openBlog } = require('../helpers/blog/home');
+
+diff --git a/customer/sign-in.spec.js b/customer/sign-in.spec.js
+--- a/customer/sign-in.spec.js
++++ b/customer/sign-in.spec.js
+@@ -2,3 +2,3 @@
+
+-const { test } = require('@playwright/test');
++const { test } = require(process.cwd() + '/playwright/support.cjs');
+ const { mistypedPassword, correctedPassword } = require('../fixtures/password');

@@ -7,20 +7,34 @@ define(['jquery', 'MageLens_BlogLuma/js/jquery.tmpl'], function ($) {
 
     return function (config, element) {
         const template = $(element).find('script[type="text/x-jquery-tmpl"]');
-        const output = $(element).find('[role="status"]');
-        const button = $(element).find('button');
+        const output = $(element).find('[aria-live]');
+        const save = $(element).children('button');
         const title = $('.mageos-blog-post__title').text().trim();
-        let saved = false;
+        const path = window.location.pathname;
+        const key = 'magelens.readingList';
+        const articles = JSON.parse(sessionStorage.getItem(key) || '[]').filter(article =>
+            typeof article.title === 'string' && typeof article.path === 'string' &&
+            URL.canParse(article.path, location.origin) && new URL(article.path, location.origin).origin === location.origin
+        );
 
         function render() {
-            output.empty().append(template.tmpl({saved, title}).filter('span'));
-            button.text(saved ? 'Remove article' : 'Save article');
+            output.empty().append(template.tmpl({articles}));
+            save.prop('hidden', !title || articles.some(article => article.path === path));
         }
 
-        render();
-        button.prop('disabled', false).on('click', function () {
-            saved = !saved;
+        function update() {
+            sessionStorage.setItem(key, JSON.stringify(articles));
             render();
+        }
+
+        save.on('click', function () {
+            articles.push({title, path});
+            update();
         });
+        output.on('click', 'button', function () {
+            articles.splice($(this).closest('li').index(), 1);
+            update();
+        });
+        render();
     };
 });
