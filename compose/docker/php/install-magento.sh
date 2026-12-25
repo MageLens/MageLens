@@ -50,7 +50,7 @@ as_app php /application/docker/php/configure-env.php
 as_app php bin/magento app:config:import --no-interaction
 as_app php bin/magento cache:clean config
 if [[ ! -f .magelens-markshust ]]; then
-    as_app php /application/docker/php/configure-theme.php
+    as_app php /application/docker/php/configure-theme.php "${1:-0}"
 fi
 as_app php /application/docker/php/configure-admin.php
 as_app php bin/magento indexer:reindex

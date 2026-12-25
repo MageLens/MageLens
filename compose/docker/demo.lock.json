@@ -4,7 +4,7 @@
   "samples": {
     "repository": "MageLens/SampleTests",
     "tag": "3.3.0",
-    "commit": "210f3878e9e4d3ed6b6ea96dbd1e0e38c8416763"
+    "commit": "2d01ee7386665703ccc156378a6c53fafca9c4d4"
   },
   "blog": {
     "repository": "mage-os-lab/module-blog",
@@ -19,22 +19,16 @@
   "journeys": [
     "filters category articles and keeps unpublished content private",
     "hides the byline when Show Author is disabled for the store view",
+    "lets a guest reconsider a removal before clearing their comparison list",
     "lets a reader discover another published article through its tag",
     "lets a reader find an article by its body text",
     "lets a reader open a published article from the blog",
     "lets a reader open an author's published articles",
+    "lets a shopper remove one saved product and keep the other for later",
     "lets an editor find and open a draft that storefront readers cannot access",
     "lets an editor publish a draft and take it offline again",
     "offers an RSS feed with links to published articles",
     "opens a published article with a duplicate HTML attribute",
     "shows no results for a search that only matches a draft"
-  ],
-  "lumaJourneys": [
-    "lets a reader save an article for later and remove it after reading",
-    "lets a shopper check and correct a password before signing in"
-  ],
-  "jqueryTmpl": {
-    "commit": "ef4ae98374e5f3d9bd84d16c54ad30801c1ec002",
-    "sha256": "5e8ab5203829e457d826c060bcb5a40f2357ef199867de8e79d2e229f0b8defd"
-  }
+  ]
 }

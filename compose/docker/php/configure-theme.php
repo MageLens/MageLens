@@ -1,6 +1,6 @@
 <?php
 /*
- * SPDX-FileCopyrightText: Private Entrepreneur Vitalii Boiko
+ * Copyright (c)  MageLens
  * SPDX-License-Identifier: Elastic-2.0
  * License: see LICENSE in the repository root.
  */
@@ -73,7 +73,7 @@ if (realpath($_SERVER['SCRIPT_FILENAME']) === __FILE__) {
     $om->get(Magento\Framework\App\State::class)->setAreaCode('adminhtml');
     $profile = getenv('MAGELENS_THEME');
     if (in_array($profile, ['luma', 'hyva'], true)) {
-        $themePath = ['hyva' => 'Hyva/default-csp', 'luma' => 'Magento/luma'][$profile];
+        $themePath = ($argv[1] ?? '') === '1' ? 'Shopping/' . $profile : ['hyva' => 'Hyva/default-csp', 'luma' => 'Magento/luma'][$profile];
         $om->get(Magento\Theme\Model\Theme\Registration::class)->register();
         $theme = $om->create(Magento\Theme\Model\ResourceModel\Theme\Collection::class)
             ->addFieldToFilter('area', 'frontend')->addFieldToFilter('theme_path', $themePath)->getFirstItem();
