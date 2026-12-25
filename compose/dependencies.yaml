@@ -42,8 +42,8 @@ NYC_VERSION: "18.0.0"
 HTML_VALIDATE_VERSION: "11.30.0"
 # Renders self-contained offline coverage exports.
 MUSTACHE_VERSION: "4.2.0"
-CORE_VERSION: "0.5.0-istanbul.2"
-CORE_SHA512: "ee16c5dadb88ef1316b00bd76eeba3df42303458125d8f045883c47a0cd97a22ec52bd42480b523068415ef5678f377af9e949c57e39dec1d096a6b964d95b50"
+CORE_VERSION: "0.5.0"
+CORE_SHA512: "68377df4f6978457549fc477ea8298059b2d66fc0af7c14345e62d67cc02fe5cdc5c94b820f2e7db43b09e724f0e630fa2651e9c34c4d47f9d025710aaaf4855"
 
 # Node and browser system dependencies for the Cypress runner.
 RUNNER_IMAGE: "node:24.24.0-bookworm-slim"
