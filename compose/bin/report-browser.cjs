@@ -57,7 +57,7 @@ function reportJavascript(evidence) {
     }
     const scope = preparedJson('coverage/javascript-scope.json', run.javascriptScopeHash, 'JavaScript scope');
     const maps = mergeCoverage({
-        runId: run.id, scope, baseline: javascriptBaseline(run),
+        runId: run.id, scope, sourceRoot: 'src', baseline: javascriptBaseline(run),
         inputs: browserInputs(runner, {snapshots: evidence?.snapshots}),
         isExcluded: isCoverageExcluded,
         adjust: runner === 'cypress' && evidence ? actual => excludeSkippedPages(actual, evidence.skipped) : undefined
