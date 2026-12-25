@@ -2,7 +2,7 @@ Copyright (c)  MageLens
 SPDX-License-Identifier: Elastic-2.0
 License: see LICENSE in the repository root.
 
-Connect SampleTests 3.2.1 to MageLens Playwright coverage and HTML validation.
+Connect SampleTests to MageLens Playwright coverage and HTML validation.
 
 diff --git a/blog-admin.spec.js b/blog-admin.spec.js
 index ca75cf3..9bb96d2 100644
@@ -62,7 +62,7 @@ diff --git a/shopping/compare.spec.js b/shopping/compare.spec.js
 -const { prepare } = require('../fixtures.cjs');
 +const { test } = require(process.cwd() + '/playwright/support.cjs');
 +const { prepare } = require(process.cwd() + '/docker/demo/runner.cjs');
- const { openCategory, reloadCategory } = require('../helpers/shopping/catalog');
+ const { openCategoryInListView, reloadCategory } = require('../helpers/shopping/catalog');
 
 diff --git a/shopping/wishlist.spec.js b/shopping/wishlist.spec.js
 --- a/shopping/wishlist.spec.js
@@ -73,4 +73,4 @@ diff --git a/shopping/wishlist.spec.js b/shopping/wishlist.spec.js
 -const { prepare } = require('../fixtures.cjs');
 +const { test } = require(process.cwd() + '/playwright/support.cjs');
 +const { prepare } = require(process.cwd() + '/docker/demo/runner.cjs');
- const { openCategory, reloadCategory } = require('../helpers/shopping/catalog');
+ const { openCategoryInListView, reloadCategory } = require('../helpers/shopping/catalog');

@@ -601,7 +601,7 @@ const { openBlog, seePageNotFound } = require('./helpers/blog/home');
 `],
         ...['compare', 'wishlist'].map(name => ['Test/Playwright/shopping/' + name + '.spec.js',
             imports.replace('./fixtures', '../fixtures').replace('prepare: blog', 'prepare') + `
-const { openCategory, reloadCategory } = require('../helpers/shopping/catalog');
+const { openCategoryInListView, reloadCategory } = require('../helpers/shopping/catalog');
 `]),
         ['Test/Playwright/store/appStateMutation.spec.js', imports.replace('./fixtures', '../fixtures') + `
 const { seeArticle } = require('../helpers/blog/article');
