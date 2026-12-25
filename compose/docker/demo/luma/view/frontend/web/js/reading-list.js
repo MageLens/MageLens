@@ -8,7 +8,7 @@ define(['jquery', 'MageLens_BlogLuma/js/jquery.tmpl'], function ($) {
     return function (config, element) {
         const template = $(element).find('script[type="text/x-jquery-tmpl"]');
         const output = $(element).find('[aria-live]');
-        const save = $(element).children('button');
+        const save = $(element.querySelector('template').content.querySelector('button'));
         const title = $('.mageos-blog-post__title').text().trim();
         const path = window.location.pathname;
         const key = 'magelens.readingList';
@@ -19,7 +19,11 @@ define(['jquery', 'MageLens_BlogLuma/js/jquery.tmpl'], function ($) {
 
         function render() {
             output.empty().append(template.tmpl({articles}));
-            save.prop('hidden', !title || articles.some(article => article.path === path));
+            if (title && !articles.some(article => article.path === path)) {
+                save.insertBefore(output);
+            } else {
+                save.detach();
+            }
         }
 
         function update() {
