@@ -4,6 +4,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const {testOutcome} = require('@magelens/core/browser-suite/v1');
 const START = '<!-- coverage-badges:start -->';
 const END = '<!-- coverage-badges:end -->';
 const icons = {
@@ -52,38 +53,6 @@ function badge(type, percent, status) {
     if (percent === null) return renderBadge(type, value, '#555');
     const color = percent >= 80 ? '#4c1' : percent >= 50 ? '#a4a61d' : '#e05d44';
     return renderBadge(type, value, color);
-}
-function failedTestTitles(results) {
-    const {tests, totalTests, totalPassed, totalFailed, totalPending, totalSkipped} = results;
-    if (!Array.isArray(tests) || tests.length !== totalTests) throw new Error('Invalid test result details');
-    const failed = [];
-    let passed = 0, pending = 0, skipped = 0;
-    for (const test of tests) {
-        switch (test?.status) {
-            case 'passed': passed++; break;
-            case 'pending': pending++; break;
-            case 'skipped': skipped++; break;
-            case 'failed':
-            case 'timedOut':
-            case 'interrupted': failed.push(test.title); break;
-            default: throw new Error('Invalid test result status');
-        }
-    }
-    if (passed !== totalPassed || failed.length !== totalFailed || pending !== totalPending || skipped !== totalSkipped) {
-        throw new Error('Individual test outcomes do not match result counts');
-    }
-    return failed;
-}
-
-// Skipped and pending tests are not counted: the outcome covers the executed tests only.
-function testOutcome(results, {requireDetails = false} = {}) {
-    const {validCounts} = require('@magelens/core/browser-suite/v1');
-    if (!validCounts(results)) {
-        throw new Error('Invalid test result counts');
-    }
-    const failedTests = requireDetails || results.tests !== undefined ? failedTestTitles(results) : [];
-    const failed = results.totalFailed > 0 || results.failures > 0 || ![undefined, 'passed', 'finished'].includes(results.status);
-    return {status: failed ? 'failed' : 'passed', passed: results.totalPassed, failed: results.totalFailed, failedTests};
 }
 function cypressBadge(results, runner = 'cypress') {
     const outcome = testOutcome(results);
