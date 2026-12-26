@@ -6,12 +6,10 @@
 source "$(dirname "$0")/common"
 if [[ -n ${MAGELENS_STORE_ADAPTER:-} ]]; then
     [[ $MAGELENS_STORE_ADAPTER == warden || $MAGELENS_STORE_ADAPTER == ddev ]] || fail "Unknown store adapter: $MAGELENS_STORE_ADAPTER"
-    source "$ROOT/docker/$MAGELENS_STORE_ADAPTER/adapter.sh"
     export MAGELENS_RUNNER=playwright
-else
-    source "$ROOT/bin/environment"
 fi
 
+source_core "environment-adapter/v1/${MAGELENS_STORE_ADAPTER:-markshust}.sh"
 # Keep these pipes on the host. The runner only sees standard input and output,
 # so it needs neither Docker access nor a command endpoint on the network.
 relay=$(mktemp -d "${TMPDIR:-/tmp}/magelens-cli.XXXXXX")

@@ -7,12 +7,9 @@ source "$(dirname "$0")/common"
 source "$ROOT/bin/coverage-cleanup"
 if [[ -n ${MAGELENS_STORE_ADAPTER:-} ]]; then
     [[ $MAGELENS_STORE_ADAPTER == warden || $MAGELENS_STORE_ADAPTER == ddev ]] || fail "Unknown store adapter: $MAGELENS_STORE_ADAPTER"
-    source "$ROOT/docker/$MAGELENS_STORE_ADAPTER/adapter.sh"
     MAGELENS_RUNNER=${MAGELENS_STORE_RUNNER:-playwright}
     [[ $MAGELENS_RUNNER == playwright || $MAGELENS_RUNNER == cypress ]] || fail "Unknown browser runner: $MAGELENS_RUNNER"
     export MAGELENS_RUNNER
-else
-    source "$ROOT/bin/environment"
 fi
 start_services=0
 refresh_cache=0
@@ -70,6 +67,7 @@ if [[ -z ${MAGELENS_STORE_ADAPTER:-} ]]; then
     [[ "$installed_runtime" == "$MAGELENS_RUNTIME_VERSION" ]] \
         || fail "Rerun $reinstall with your saved platform, theme and runner flags to install the current browser runner and PHP image with MageLens Core."
 fi
+source_core "environment-adapter/v1/${MAGELENS_STORE_ADAPTER:-markshust}.sh"
 case ${MAGELENS_STORE_ADAPTER:-} in
     warden) [[ .runtime/workflow.lock -ef .runtime/warden-session/workflow.lock ||
                 .runtime/workflow.lock -ef .runtime/warden-session/workflow ]] || fail 'Start Warden coverage through bin/warden-coverage.' ;;

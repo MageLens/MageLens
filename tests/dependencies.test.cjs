@@ -24,7 +24,7 @@ const browserVersions = {
     CYPRESS_GLOBBY_VERSION: '11.1.0', TEMPLATE_COVERAGE_VERSION: '1.5.2',
     CYPRESS_CODE_COVERAGE_VERSION: '4.1.0', ISTANBUL_LIB_COVERAGE_VERSION: '3.2.3',
     ISTANBUL_LIB_INSTRUMENT_VERSION: '6.0.4', NYC_VERSION: '18.0.1', HTML_VALIDATE_VERSION: '11.21.0',
-    MUSTACHE_VERSION: '4.2.0', CORE_VERSION: '0.1.0-test.1', CORE_SHA512: configured('CORE_SHA512')
+    MUSTACHE_VERSION: '4.2.0', CORE_VERSION: configured('CORE_VERSION'), CORE_SHA512: configured('CORE_SHA512')
 };
 const browserPackages = {
     ISTANBUL_LIB_REPORT_VERSION: 'istanbul-lib-report',
@@ -108,10 +108,6 @@ function checkContributorDependencies(contributorRoot, runtimeRoot, runner) {
 const runtimeRunner = () => process.env.MAGELENS_RUNNER || (JSON.parse(fs.readFileSync(path.join(root, 'package.json'))).devDependencies['@playwright/test'] ? 'playwright' : 'cypress');
 test('committed browser dependencies and locks match the central version settings', () => {
     checkDependencyContext(root, runtimeRunner());
-});
-test('the bundled host adapter matches the pinned Core package byte for byte', () => {
-    const upstream = require.resolve('@magelens/core/environment-adapter/v1/markshust.sh');
-    assert.deepEqual(fs.readFileSync(path.join(root, 'bin/environment')), fs.readFileSync(upstream));
 });
 test('contributor tooling and the selected runtime validate their own runner and shared pins', () => {
     const contributorRoot = path.resolve(__dirname, '..');
@@ -404,7 +400,7 @@ const checkDemo = platform === 'mageos' && theme === 'luma' && containerOnly;
 for (const [demo, debug] of checkDemo ? [[false, true], [true, false], [true, true]] : [[false, containerOnly]]) {
 test(`installer selects ${platform}/${theme}/${runner}${demo ? ' demo' : ''} in ${debug ? 'Debug' : 'Fast'} mode with ${containerOnly ? 'container-only' : 'host'} HTTPS`, t => {
     const directory = workspace(t);
-    for (const file of ['install.sh', 'bin/environment', 'bin/install', 'bin/common', 'bin/compose-project', 'bin/dependencies', 'bin/build-php-image', 'bin/prepare-images', 'bin/sync-runner-dependencies', 'bin/expose-tools', 'bin/application-domain', 'bin/production-deploy']) {
+    for (const file of ['install.sh', 'bin/install', 'bin/common', 'bin/compose-project', 'bin/dependencies', 'bin/build-php-image', 'bin/prepare-images', 'bin/sync-runner-dependencies', 'bin/expose-tools', 'bin/production-deploy']) {
         fs.mkdirSync(path.dirname(path.join(directory, file)), {recursive: true});
         fs.copyFileSync(path.join(root, file), path.join(directory, file));
     }
@@ -437,6 +433,7 @@ fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({command: require('node
     browserVersions: Object.fromEntries(${JSON.stringify(Object.keys(browserVersions))}.map(key => [key, process.env[key]])),
     project: process.env.COMPOSE_PROJECT_NAME,
     theme: process.env.MAGELENS_THEME, runner: process.env.MAGELENS_RUNNER, php: process.env.MAGELENS_PHP_IMAGE}) + '\\n');
+if (args[0] === 'volume' && args[1] === 'inspect') console.log(fs.realpathSync(process.cwd()));
 if (args.includes('version')) console.log('2.24.4');
 if (args.includes('--print')) console.log('https://shop.magelens.test/');
 if (args.includes('--print-viewer')) console.log('https://shop.magelens.test:6080/');
@@ -474,6 +471,7 @@ exit "$REPORT_EXIT"
     const bootstrapImage = runner === 'cypress' ? 'cypress/base:24.16.0' : configured('PLAYWRIGHT_RUNNER_IMAGE');
     const bootstrapPull = calls.find(call => call.command === 'docker' && call.args[0] === 'pull' && call.args[1] === bootstrapImage);
     assert.ok(bootstrapPull && calls.indexOf(bootstrapPull) < calls.indexOf(sync), 'Refresh the selected bootstrap image before synchronizing dependencies');
+    assert.ok(sync.args.includes('--interactive'), 'Pass the cached Core archive over stdin');
     assert.ok(sync.args.includes(bootstrapImage), 'Bootstrap must use the selected runner base');
     assert.equal(sync.args[sync.args.indexOf('--pull') + 1], 'never', 'Dependency synchronization must use the successfully pulled image');
     assert.ok(!sync.args.includes('CYPRESS_VERSION'), 'Core alone pins Cypress');
@@ -560,10 +558,30 @@ exit "$REPORT_EXIT"
 }
 }
 
-test('Core bootstrap rejects an unverified archive before extracting any runner files', async t => {
+test('Core bootstrap rejects an unverified archive before extracting any runner files', t => {
     const directory = workspace(t);
     const pins = {CORE_VERSION: configured('CORE_VERSION'), CORE_SHA512: configured('CORE_SHA512')};
-    await assert.rejects(stageCore(directory, pins, async () => new Response('stale')), /checksum mismatch/);
-    await assert.rejects(stageCore(directory, pins, async () => new Response('', {status: 404})), /HTTP 404/);
+    assert.throws(() => stageCore(directory, pins, Buffer.from('stale')), /checksum mismatch/);
     assert.ok(!fs.existsSync(path.join(directory, '.runtime/core')));
+});
+
+test('the standalone project only calls Core Compose and adapter functions', () => {
+    const copies = spawnSync('git', ['grep', '-nE', '^[[:space:]]*(core_[[:alnum:]_]+|php_exec|runner_exec)[(][)]', '--', '.'],
+        {cwd: root, encoding: 'utf8'});
+    assert.equal(copies.status, 1, copies.stderr || copies.stdout);
+});
+
+test('host commands refuse corrupt archives and failed downloads before sourcing any code', t => {
+    const cache = workspace(t);
+    const archive = path.join(cache, 'magelens/core', configured('CORE_SHA512') + '.tar.gz');
+    fs.mkdirSync(path.dirname(archive), {recursive: true});
+    fs.writeFileSync(archive, 'corrupt');
+    const run = () => spawnSync('bash', ['-eu', '-c', 'wget() { return 7; }; source bin/compose-project'],
+        {cwd: root, encoding: 'utf8', env: {...process.env, XDG_CACHE_HOME: cache}});
+    assert.match(run().stderr, /Core archive checksum mismatch/);
+    assert.equal(fs.existsSync(archive), false);
+    const offline = run();
+    assert.notEqual(offline.status, 0);
+    assert.match(offline.stderr, /Could not download Core/);
+    assert.deepEqual(fs.readdirSync(path.dirname(archive)), []);
 });

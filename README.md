@@ -194,7 +194,7 @@ Add `--cypress` to run the Cypress specs instead of Playwright.
 ## Requirements
 
 These requirements apply when MageLens creates the store with Docker Compose.
-- Docker Engine/Desktop with Compose **2.24.4+**, running Linux containers; Git, Bash, wget, and tar.
+- Docker Engine/Desktop with Compose **2.24.4+**, running Linux containers; Git, Bash, wget, OpenSSL and tar. The first use of a Core host tool needs network access. Later runs verify and reuse the archive in `${XDG_CACHE_HOME:-$HOME/.cache}/magelens/core`.
 - See the [wiki roadmap](https://github.com/MageLens/MageLens/wiki/Roadmap) for official host support and the configurations tested in CI.
 - Allocate at least **6 GB RAM** to Docker (8 GB recommended) and roughly **15 GB free disk** for the first build.
 - Internet access for container images, Composer/npm dependencies, and the selected browser download.
@@ -293,17 +293,17 @@ Maintenance instructions and CI qualification stay at the repository root: see [
 
 ### Upgrade an installed Git checkout
 
-Back up the database and local files, including ignored files. Finish any install or coverage run. Before updating Git, run `./bin/application-compose down` from the old checkout root. Use plain `down` to retain the named database and Composer volumes.
+Back up the database and local files, including ignored files. Record the project's exact name in `.env` before migrating. Finish any install or coverage run. Before updating Git, run `./bin/application-compose down` from the old checkout root. Use plain `down` to retain the named database and Composer volumes.
 
 After updating Git, run the following from the repository root, before installing or running maintainer checks. The copy requires rsync and enough disk space for a second copy of the local application.
 
 ```bash
-./migrate-checkout.sh && cd compose && ./bin/start && ./bin/magento --version
+./migrate-checkout.sh && cd compose
 ```
 
 If you already updated Git with containers present, the helper prints their IDs and owning directories. For the IDs belonging to this checkout, run `docker stop <ids>` and then `docker rm <ids>`, without volume flags. Rerun the helper. If another checkout owns the project, resolve that ownership before continuing.
 
-The helper copies the Magento source, environment, runtime profile, generated commands, browser tests and coverage output. It pins the original Compose project name so the recreated services mount the existing database. If a destination file differs, reconcile the listed paths and rerun. The originals stay at the repository root. Review custom files outside the copied directories, links to external paths and absolute host paths in local overrides. Confirm your existing storefront data, domain and test suite from `compose/` before removing old copies.
+The helper copies the Magento source, environment, runtime profile, generated commands, browser tests and coverage output. It pins the selected Compose project name. Moving files does not transfer volume ownership. If the database belongs to the old path or has no checkout label, keep it intact and restore your backup into a separate project before using the new layout. If a destination file differs, reconcile the listed paths and rerun. The originals stay at the repository root. Review custom files outside the copied directories, links to external paths and absolute host paths in local overrides. Confirm your existing storefront data, domain and test suite from `compose/` before removing old copies.
 
 ## Work with the source
 
@@ -362,7 +362,9 @@ The default Docker project name is `magelens`. To name a new installation, run `
 
 The installer selects the name from `--project-name`, then a nonempty `COMPOSE_PROJECT_NAME` environment variable, then the saved `.env` value, then `magelens`. It saves the selection in `.env` for installation reruns, coverage, runner and service commands. Existing installations reject a conflicting name; unset conflicting environment overrides and keep the saved name to reuse the same database volumes. Use a separate directory for another project.
 
-For multiple copies, choose a different project name and domain for each and set non-conflicting `APPLICATION_PORT`, `APPLICATION_HTTPS_PORT` and `RUNNER_VIEW_PORT` values in each `.env` before installing. Commands reject application containers belonging to another checkout with the same project name; run commands from the owning checkout. Project naming does not change the domain or ports. Stopping or removing one project's services and volumes leaves the other projects running.
+For multiple copies, choose a different project name and domain for each and set non-conflicting `APPLICATION_PORT`, `APPLICATION_HTTPS_PORT` and `RUNNER_VIEW_PORT` values in each `.env` before installing. Commands check every Compose service and the database volume, even after the containers have been removed. Run commands from the owning checkout. Project naming does not change the domain or ports. Stopping or removing one project's services and volumes leaves the other projects running.
+
+**Before upgrading an older installation**, record its actual Compose project name and back up the database. If the name was derived from the directory, set `COMPOSE_PROJECT_NAME` explicitly in `.env`. Volumes without a checkout label cannot be attached automatically. Keep the original volume and restore a verified backup into a separate project.
 
 Rerun `./install.sh` with your platform, theme, runner and mode flags to resume interrupted setup or rebuild after Dockerfile changes. Existing database contents, configuration, and media are preserved.
 

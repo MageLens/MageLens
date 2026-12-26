@@ -30,7 +30,7 @@ for (const entry of ['install.sh', 'bin/install']) {
         const {dir} = fixture(t);
         const workspace = path.join(dir, 'copy');
         for (const file of ['install.sh', 'dependencies.yaml', 'bin/install', 'bin/common', 'bin/dependencies',
-            'bin/environment', 'bin/install-markshust']) {
+            'bin/install-markshust']) {
             fs.mkdirSync(path.dirname(path.join(workspace, file)), {recursive: true});
             fs.copyFileSync(path.join(root, file), path.join(workspace, file));
         }
@@ -49,7 +49,7 @@ function completedMigration(t, platform) {
     const {dir} = fixture(t);
     const workspace = path.join(dir, 'copy');
     for (const file of ['install.sh', 'dependencies.yaml', 'bin/install', 'bin/common', 'bin/dependencies',
-        'bin/environment', 'bin/install-markshust']) {
+        'bin/install-markshust']) {
         fs.mkdirSync(path.dirname(path.join(workspace, file)), {recursive: true});
         fs.copyFileSync(path.join(root, file), path.join(workspace, file));
     }

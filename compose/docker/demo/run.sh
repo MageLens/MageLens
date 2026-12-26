@@ -4,7 +4,7 @@
 # License: see LICENSE in the repository root.
 
 source "$(dirname "$0")/../../bin/common"
-source "$ROOT/bin/environment"
+source_core environment-adapter/v1/markshust.sh
 
 # Only the sample's journey name crosses from the runner to the host. Return the
 # prepared data through a pipe, never a report file or a network service.
