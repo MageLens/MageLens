@@ -1,0 +1,4 @@
+{
+    "require": {"phpunit/php-code-coverage": "14.6.3"},
+    "config": {"sort-packages": true}
+}

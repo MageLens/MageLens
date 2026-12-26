@@ -14,12 +14,6 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 3
-    # Core pins both runners and the Playwright dependency chain.
-    ignore:
-      - dependency-name: cypress
-      - dependency-name: '@playwright/test'
-      - dependency-name: playwright
-      - dependency-name: playwright-core
     groups:
       coverage-tooling:
         patterns: ['*']
@@ -28,12 +22,11 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 3
-    # Core pins both runners and the Playwright dependency chain.
-    ignore:
-      - dependency-name: cypress
-      - dependency-name: '@playwright/test'
-      - dependency-name: playwright
-      - dependency-name: playwright-core
     groups:
       coverage-tooling:
         patterns: ['*']
+  - package-ecosystem: composer
+    directory: /compose/docker/php
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2

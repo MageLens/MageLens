@@ -1,14 +1,12 @@
 <?php
 /*
- * Copyright (c)  MageLens
+ * SPDX-FileCopyrightText: Private Entrepreneur Vitalii Boiko
  * SPDX-License-Identifier: Elastic-2.0
  * License: see LICENSE in the repository root.
  */
 
 declare(strict_types=1);
-use MageLens\Core\PhpCoverage\V1 as Php;
-
-require_once '/opt/php-coverage/index.php';
+require '/application/docker/php/report-data.php';
 $read = static fn(string $file): array => json_decode(file_get_contents('/coverage/' . $file), true, flags: JSON_THROW_ON_ERROR);
 $summary = $read('php/coverage-summary.json');
 $files = $read('php/line-coverage.json');
@@ -16,7 +14,7 @@ if ($summary['lineScope'] !== 'php-only' || $summary['sourceRoot'] !== '/source'
 $total = $covered = 0;
 foreach ($files as $file => $lines) {
     $source = file_get_contents('/source/' . $file);
-    $allowed = Php\phpTokenLines($source);
+    $allowed = applicationPhpTokenLines($source);
     foreach ($lines as $line => $hit) {
         if (!isset($allowed[$line]) || !in_array($hit, [0, 1], true)) throw new RuntimeException("Invalid PHP-only line: $file:$line");
         $total++;
