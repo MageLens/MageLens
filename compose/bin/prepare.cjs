@@ -57,16 +57,7 @@ function preparedJson(file, expected, label) {
 }
 
 function javascriptBaseline(run) {
-    const baseline = preparedJson(baselineFile, run.javascriptBaselineHash, 'JavaScript baseline');
-    const nonZero = count => count !== 0;
-    const nonZeroBranch = counts => counts.some(nonZero);
-    for (const {s, f, b, bT} of Object.values(baseline)) {
-        if (Object.values(s).some(nonZero) || Object.values(f).some(nonZero) ||
-            Object.values(b).some(nonZeroBranch) || Object.values(bT ?? {}).some(nonZeroBranch)) {
-            throw new Error('JavaScript baseline contains non-zero counters');
-        }
-    }
-    return baseline;
+    return preparedJson(baselineFile, run.javascriptBaselineHash, 'JavaScript baseline');
 }
 
 function prepare({plain = false, runtimeOnly = false, updateReadme = false, themeRoots} = {}) {

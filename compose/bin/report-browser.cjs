@@ -3,12 +3,11 @@
 // License: see LICENSE in the repository root.
 
 const fs = require('node:fs');
-const path = require('node:path');
 const {inventoryNote} = require('./template-report.cjs');
 const {merge, readRecords} = require('@magelens/magento-template-coverage');
 const {writeJavascript, writeTemplates} = require('./report-views/collectors.cjs');
 const {createSourceReader} = require('./share-report-source.cjs');
-const {createCoverageMap} = require('istanbul-lib-coverage');
+const {browserInputs, mergeCoverage} = require('@magelens/core/istanbul-coverage/v1');
 const {createContext} = require('istanbul-lib-report');
 const reports = require('istanbul-reports');
 const {isCoverageExcluded} = require('./project.cjs');
@@ -56,53 +55,17 @@ function reportJavascript(evidence) {
         if (!['cypress', 'playwright'].includes(runner)) throw new Error('Unknown browser runner');
         suiteOutcome(run, runner, read(`${runner}-results.json`), read('suite-status.json'), evidence);
     }
-    // out.json is the Cypress input, but a generated aggregate for Playwright.
-    // Never merge that aggregate back into the per-test snapshots on a re-report.
-    const raw = runner !== 'playwright' && fs.existsSync('.nyc_output/out.json') ? JSON.parse(fs.readFileSync('.nyc_output/out.json')) : {};
-    const actual = createCoverageMap(raw);
-    if (runner === 'playwright' && fs.existsSync('.nyc_output')) {
-        const snapshots = evidence?.snapshots ?? fs.readdirSync('.nyc_output')
-            .filter(file => /^playwright-.*\.json$/.test(file)).map(file => path.join('.nyc_output', file));
-        for (const file of snapshots) actual.merge(JSON.parse(fs.readFileSync(file)));
-    }
-    const baseline = createCoverageMap(javascriptBaseline(run));
     const scope = preparedJson('coverage/javascript-scope.json', run.javascriptScopeHash, 'JavaScript scope');
-    if (scope.run !== run.id) throw new Error('JavaScript scope belongs to another run');
-    // Also discard excluded records left by older instrumentation or coverage plugins.
-    actual.filter(file => !isCoverageExcluded(file));
-    baseline.filter(file => !isCoverageExcluded(file));
-    // Zero counters captured DURING instrumentation include JS never loaded by a test.
-    // Merging these cannot invent a hit, including when no scoped script was loaded.
-    const inventory = new Set(baseline.files());
-    const observed = new Set(actual.files());
-    for (const file of observed) {
-        if (!inventory.has(file)) throw new Error(`Browser coverage outside the discovered scope: ${file}`);
-        for (const key of ['statementMap', 'fnMap', 'branchMap']) {
-            if (JSON.stringify(actual.fileCoverageFor(file).data[key]) !== JSON.stringify(baseline.fileCoverageFor(file).data[key])) {
-                throw new Error(`Browser JavaScript instrumentation is stale: ${file}`);
-            }
-        }
-    }
-    if (runner === 'cypress' && evidence) excludeSkippedPages(actual, evidence.skipped);
-    for (const file of scope.requiredExecuted) {
-        const source = path.resolve('src', file);
-        if (!observed.has(source) || !Object.values(actual.fileCoverageFor(source).s).some(count => count > 0)) {
-            throw new Error(`Required JavaScript asset did not execute: ${file}`);
-        }
-    }
-    baseline.merge(actual);
+    const maps = mergeCoverage({
+        runId: run.id, scope, sourceRoot: 'src', baseline: javascriptBaseline(run),
+        inputs: browserInputs(runner, {snapshots: evidence?.snapshots}),
+        isExcluded: isCoverageExcluded,
+        adjust: runner === 'cypress' && evidence ? actual => excludeSkippedPages(actual, evidence.skipped) : undefined
+    });
     // Keep the original Cypress input intact for diagnostics and repeat reports.
     if (!workflow || runner === 'playwright') {
         fs.mkdirSync('.nyc_output', {recursive: true});
-        fs.writeFileSync('.nyc_output/out.json', JSON.stringify(baseline));
-    }
-    const entries = new Map(scope.included.map(entry => [entry.coveragePath, entry]));
-    const maps = Object.fromEntries(['all', 'application', 'libraries'].map(group => [group, createCoverageMap({})]));
-    for (const file of baseline.files()) {
-        const entry = entries.get(file);
-        if (!entry) throw new Error(`Missing JavaScript scope entry: ${file}`);
-        const data = {...baseline.fileCoverageFor(file).toJSON(), path: path.resolve('src', entry.path)};
-        for (const group of ['all', entry.group]) maps[group].addFileCoverage(structuredClone(data));
+        fs.writeFileSync('.nyc_output/out.json', JSON.stringify(maps.all));
     }
     const groups = {};
     const readSource = createSourceReader(process.cwd(), 'coverage');

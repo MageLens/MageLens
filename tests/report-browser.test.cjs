@@ -840,3 +840,38 @@ test('rebuilding a Playwright report does not count its generated aggregate twic
     report();
     assert.equal(fs.readFileSync('coverage/js/coverage-final.json', 'utf8'), first);
 });
+
+for (const runner of ['cypress', 'playwright']) test(`${runner} preserves JavaScript group inventories and totals`, t => {
+    const {base, write} = fixture(t);
+    const dir = base + '/view/frontend/web/js/';
+    const loaded = dir + 'loaded.js', unvisited = dir + 'unvisited.js', library = dir + 'lib.js';
+    write('src/' + loaded, 'globalThis.probe = function(input) { if (input) return 1; return 0; }; probe(true);');
+    write('src/' + unvisited, 'function lazy(x) { return x + 1; }');
+    write('src/' + library, 'globalThis.lib = x => x ? 1 : 0; lib(false);');
+    write('coverage.config.json', JSON.stringify({javascript: {libraries: [library], requiredExecuted: [loaded]}}));
+    prepare({themeRoots: []});
+    const read = file => JSON.parse(fs.readFileSync(file));
+    write('coverage/run.json', JSON.stringify({...read('coverage/run.json'), runner}));
+    const context = {window: {}};
+    for (const file of [loaded, library]) vm.runInNewContext(fs.readFileSync('.runtime/' + file, 'utf8'), context);
+    write(runner === 'cypress' ? '.nyc_output/out.json' : '.nyc_output/playwright-example.json', JSON.stringify(context.window.__coverage__));
+    execFileSync(process.execPath, [projectFile('bin/report-browser.cjs')]);
+
+    const {groups} = read('coverage/javascript-summary.json');
+    for (const [group, inventory, expected] of [
+        ['all', [loaded, unvisited, library], [[7, 9], [2, 3], [2, 4]]],
+        ['application', [loaded, unvisited], [[4, 6], [1, 2], [1, 2]]],
+        ['libraries', [library], [[3, 3], [1, 1], [1, 2]]]
+    ]) {
+        const dir = group === 'all' ? 'coverage/js' : 'coverage/js-' + group;
+        const counters = read(dir + '/coverage-final.json');
+        const {total, ...files} = read(dir + '/coverage-summary.json');
+        const paths = inventory.map(file => path.resolve('src', file)).sort();
+        assert.deepEqual(Object.keys(counters).sort(), paths);
+        assert.deepEqual(Object.keys(files).sort(), paths);
+        for (const [index, unit] of ['statements', 'functions', 'branches'].entries()) {
+            assert.deepEqual([total[unit].covered, total[unit].total], expected[index], group + ' ' + unit);
+            assert.deepEqual(groups[group][unit], total[unit]);
+        }
+    }
+});

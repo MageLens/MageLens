@@ -279,7 +279,7 @@ if (( migrated )); then
     php_exec bash /application/docker/php/storefront-ready.sh "$(php_exec bash /application/docker/php/base-url.sh --print)" migrated
     say "Edit the independent copy in $ROOT/src/."
 fi
-printf '7\n' > .runtime/installed
+printf '8\n' > .runtime/installed
 say "MageLens is ready. Open $(php_exec bash /application/docker/php/base-url.sh --print)"
 say "Watch tests at $(php_exec bash /application/docker/php/base-url.sh --print-viewer)"
 printf 'Installed %s, %s with %s in %s mode.\n' "$store_label" "${store_theme:-$MAGELENS_THEME}" "$MAGELENS_RUNNER" "$MAGELENS_MODE"
