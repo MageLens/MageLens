@@ -36,37 +36,61 @@ verify_compose_project_checkout() {
     core_verify_compose_checkout "$ROOT" dbdata io.magelens.checkout "${1:-}"
 }
 
-# Compose accepts --dry-run before or after the command. Stop at the service
-# so arguments to a program invoked by "run" cannot disable volume reservation.
-compose_dry_run() {
-    local command='' dry_run=false
+# Only consume values for the active command. In particular, -w means
+# --watch for up but --workdir for run.
+compose_option_takes_value() {
+    case "$2" in
+        -p|--project-name|--ansi|--env-file|-f|--file|--parallel|--profile|--progress|--project-directory|--pull) return 0 ;;
+        --attach|--no-attach|--exit-code-from|--scale|-t|--timeout|--wait-timeout) [[ "$1" == up ]] ;;
+        --cap-add|--cap-drop|--entrypoint|-e|--env|--env-from-file|-l|--label|--name|--publish|-u|--user|-v|--volume|-w|--workdir)
+            [[ "$1" == run ]] ;;
+        *) return 1 ;;
+    esac
+}
+
+# Stop at the run service. Its own --help and --dry-run are ordinary arguments.
+compose_read_only_request() {
+    local command='' dry_run=false help=false option
+    local enabled='^(1|t|T|true|True|TRUE)$'
     while (( $# )); do
-        case "$1" in
-            --dry-run|--dry-run=1|--dry-run=t|--dry-run=T|--dry-run=true|--dry-run=True|--dry-run=TRUE) dry_run=true ;;
-            --dry-run=*) dry_run=false ;;
+        option=$1
+        # Split bundled switches only until a value-taking option (run -wh sets workdir to h).
+        while [[ "$option" == -[a-zA-Z]?* && "${option:2:1}" != = ]]; do
+            case "$option" in
+                -h*) help=true ;;
+                -w*) [[ "$command" == up ]] || break ;;
+                -[dViTPqy]*) ;;
+                *) break ;;
+            esac
+            option="-${option:2}"
+        done
+        case "$option" in
+            --dry-run) dry_run=true ;;
+            --dry-run=*) dry_run=${option#*=} ;;
+            -h|--help) help=true ;;
+            -h=*|--help=*) help=${option#*=} ;;
             --) break ;;
-            -p|--project-name|--ansi|--env-file|-f|--file|--parallel|--profile|--progress|--project-directory|\
-            --attach|--no-attach|--exit-code-from|--pull|--scale|-t|--timeout|--wait-timeout|\
-            --cap-add|--cap-drop|--entrypoint|-e|--env|--env-from-file|-l|--label|--name|--publish|-u|--user|-v|--volume|-w|--workdir)
-                (( $# > 1 )) || break
-                shift ;;
-            -*) ;;
+            -*)
+                if compose_option_takes_value "$command" "$option"; then
+                    (( $# > 1 )) || break
+                    shift
+                fi ;;
             *)
                 [[ "$command" != run ]] || break
                 command=${command:-$1} ;;
         esac
         shift
     done
-    [[ "$dry_run" == true ]]
+    [[ "$dry_run" =~ $enabled || "$help" =~ $enabled ]]
 }
 
-verify_compose_dry_run() {
+verify_compose_read_only_request() {
     verify_compose_project_checkout
 }
 
 resolve_compose_command_project() {
     local verify=verify_compose_project_checkout
-    if compose_dry_run "$@"; then verify=verify_compose_dry_run; fi
+    if compose_read_only_request "$@"; then verify=verify_compose_read_only_request; fi
     core_check_compose_command resolve_compose_project "$verify" "$@"
 }
 

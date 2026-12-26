@@ -526,7 +526,8 @@ test('a migrated workspace supports ordinary installation and routes mysql to th
 test('Compose dry runs check ownership without reserving a database volume', t => {
     const f = workspace(t);
     for (const args of [['--dry-run', 'up', '-d', 'db'], ['--profile', 'test', '--dry-run=true', 'create', 'db'],
-        ['run', '--rm', '-e', 'TEST=1', '--dry-run', 'runner', 'node'], ['up', '-d', 'db', '--dry-run']]) {
+        ['run', '--rm', '-e', 'TEST=1', '--dry-run', 'runner', 'node'], ['up', '-d', 'db', '--dry-run'],
+        ['up', '-w', '--dry-run', 'db'], ['run', '-w', '/workspace', '--dry-run', 'runner', 'node']]) {
         const result = f.run('bin/application-compose', args);
         assert.equal(result.status, 0, result.stderr);
         assert.ok(!fs.existsSync(path.join(f.root, 'created-volume')), args.join(' '));
@@ -539,9 +540,26 @@ test('Compose dry runs check ownership without reserving a database volume', t =
     assert.match(conflict.stderr, /another checkout/);
 });
 
-test('disabled dry runs and service arguments still reserve the database volume', t => {
+test('Compose help for volume-creating commands leaves the project unclaimed', t => {
+    for (const command of ['up', 'run', 'create']) {
+        const f = workspace(t);
+        const bundled = {up: '-wh', run: '-dh', create: '-yh'};
+        for (const flag of ['--help', '-h', '--help=true', bundled[command]]) {
+            const result = f.run('bin/application-compose', [command, flag]);
+            assert.equal(result.status, 0, result.stderr);
+            assert.ok(!fs.existsSync(path.join(f.root, 'created-volume')), command + ' ' + flag);
+            const call = JSON.parse(f.read('calls.jsonl').trim().split('\n').at(-1));
+            assert.deepEqual(call.args.slice(-2), [command, flag]);
+        }
+    }
+});
+
+test('disabled flags, option values and service arguments still reserve the database volume', t => {
     for (const args of [['--dry-run=false', 'up', 'db'], ['--dry-run', 'create', '--dry-run=false', 'db'],
-        ['run', '--rm', 'runner', 'npm', 'install', '--dry-run'], ['run', '-e', '--dry-run', 'runner', 'node']]) {
+        ['run', '--rm', 'runner', 'npm', 'install', '--dry-run'], ['run', '-e', '--dry-run', 'runner', 'node'],
+        ['up', '--help=false', 'db'], ['create', '--help', '--help=false', 'db'],
+        ['run', '-w', '--help', 'runner', 'node'], ['run', '-wh', 'runner', 'node'],
+        ['run', '-w', '/workspace', 'runner', 'node', '--help']]) {
         const f = workspace(t);
         const result = f.run('bin/application-compose', args);
         assert.equal(result.status, 0, result.stderr);
