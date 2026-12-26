@@ -123,7 +123,7 @@ test('failed initialization leaves no partial schema and releases its write tran
 
 test('the environment holds the selection, container resources and pins, with unknown values as NULL', t => {
     const pins = fs.readFileSync(projectFile('dependencies.yaml'), 'utf8')
-        .replace(/^PCOV_VERSION:.*$/m, "PCOV_VERSION: \t '2.1.4' # supported comment")
+        .replace(/^COMPOSER_VERSION:.*$/m, "COMPOSER_VERSION: \t '2.11.4' # supported comment")
         .replace(/^HTML_VALIDATE_VERSION:.*$/m, 'HTML_VALIDATE_VERSION:   "11.24.0" # another comment')
         .replaceAll('\n', '\r\n');
     const run = measured(t, {environment: {MAGELENS_PLATFORM: 'mageos', MAGELENS_THEME: ''},
@@ -133,7 +133,10 @@ test('the environment holds the selection, container resources and pins, with un
     assert.deepEqual(Object.fromEntries(Object.entries(environment).filter(([name]) => /^[a-z]/.test(name))), {
         commit: null, platform: 'mageos', theme: null, runner: 'playwright', 'php-records': 'compressed', 'container-architecture': os.arch(),
         'container-cpus': String(os.availableParallelism()), 'container-memory-bytes': String(os.totalmem())});
-    assert.equal(environment.PCOV_VERSION, '2.1.4');
+    assert.equal(environment.COMPOSER_VERSION, '2.11.4');
+    const tools = require('@magelens/core/php-coverage/v1/composer.json').require;
+    assert.equal(environment.PCOV_VERSION, tools['ext-pcov']);
+    assert.equal(environment.PHP_CODE_COVERAGE_VERSION, tools['phpunit/php-code-coverage']);
     assert.equal(environment.HTML_VALIDATE_VERSION, '11.24.0');
     assert.ok(Object.keys(environment).every(name => !name.endsWith('_SHA256')));
 });

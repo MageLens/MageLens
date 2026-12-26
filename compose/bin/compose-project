@@ -3,97 +3,101 @@
 # SPDX-License-Identifier: Elastic-2.0
 # License: see LICENSE in the repository root.
 
+if ! declare -F load_dependencies >/dev/null; then
+    source "$(dirname "${BASH_SOURCE[0]}")/dependencies"
+    load_dependencies "$(dirname "${BASH_SOURCE[0]}")/../dependencies.yaml" || return 1
+fi
 
-resolve_compose_project() {
-    local requested=${1:-} saved='' recorded='' selected fallback=magelens LC_ALL=C
-    if [[ -f "$ROOT/.env" ]]; then
-        # Read a literal dotenv value without executing shell code.
-        saved=$(sed -n 's/^[[:space:]]*COMPOSE_PROJECT_NAME[[:space:]]*=[[:space:]]*//p' "$ROOT/.env" | tail -n 1)
-        saved=${saved%$'\r'}
-        saved=$(printf '%s' "$saved" | sed 's/[[:space:]]#.*$//;s/[[:space:]]*$//')
-        saved=${saved#\"}; saved=${saved%\"}
-        saved=${saved#\'}; saved=${saved%\'}
-    fi
-    if [[ -f "$ROOT/.runtime/compose-project-name" ]]; then
-        recorded=$(cat "$ROOT/.runtime/compose-project-name")
-    elif [[ -f "$ROOT/.runtime/installed" || -f "$ROOT/.runtime/install-profile" ]]; then
-        # Older installs with a user-created .env but no name used Compose's
-        # normalized directory name. Preserve those volumes when adopting them.
-        if [[ -f "$ROOT/.env" && -z "$saved" ]]; then
-            fallback=$(basename "$ROOT" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-' | sed 's/^[-_]*//')
-        fi
-        recorded=${saved:-$fallback}
-    fi
-    selected=${requested:-${COMPOSE_PROJECT_NAME:-${saved:-$fallback}}}
-    if [[ ! "$selected" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
-        printf 'Invalid Compose project name. Use lowercase letters, digits, hyphens or underscores, starting with a lowercase letter or digit (for example: --project-name client-shop).\n' >&2
+if ! declare -F core_resolve_compose_project >/dev/null; then
+    source_core compose-project/v1/index.sh || return 1
+fi
+
+# Before runtime pins, the saved .env name identified the installed database.
+# Resolve without shell overrides, keeping the selection if no name was saved.
+check_legacy_compose_project() {
+    local selected=$1 pin=$2 COMPOSE_PROJECT_NAME=''
+    core_resolve_compose_project "$ROOT/.env" "$pin" "$selected" || return 1
+    if [[ "$selected" != "$COMPOSE_PROJECT_NAME" ]]; then
+        printf 'This installation uses Compose project "%s". Refusing to switch to "%s" and different database volumes. Keep COMPOSE_PROJECT_NAME=%s or install in a separate directory.\n' \
+            "$COMPOSE_PROJECT_NAME" "$selected" "$COMPOSE_PROJECT_NAME" >&2
         return 1
     fi
-    if [[ -n "$recorded" && "$selected" != "$recorded" ]]; then
-        printf 'This installation uses Compose project "%s"; refusing to switch to "%s" and different database volumes. Keep COMPOSE_PROJECT_NAME=%s in .env and unset conflicting environment overrides. To use another project name, install in a separate directory with its own domain and ports.\n' "$recorded" "$selected" "$recorded" >&2
-        return 1
-    fi
-    export COMPOSE_PROJECT_NAME="$selected"
 }
 
-resolve_compose_command_project() {
-    local requested=''
-    # Check Compose's own project flags too, before the service command/arguments.
-    while (( $# )); do
-        case "$1" in
-            -p|--project-name)
-                [[ $# -gt 1 && -n "$2" && "$2" != -* ]] || { printf 'Compose --project-name requires a name.\n' >&2; return 1; }
-                requested=$2; shift ;;
-            --project-name=*)
-                requested=${1#*=}
-                [[ -n "$requested" ]] || { printf 'Compose --project-name requires a name.\n' >&2; return 1; } ;;
-            -p?*) requested=${1#-p} ;;
-            --ansi|--env-file|-f|--file|--parallel|--profile|--progress|--project-directory)
-                [[ $# -gt 1 ]] || return 1
-                shift ;;
-            -*) ;;
-            *) break ;;
-        esac
-        shift
-    done
-    resolve_compose_project "$requested" || return 1
-    # Rendering configuration does not access the project's containers.
-    case "${1:-}" in config|version) return 0 ;; esac
-    verify_compose_project_checkout
+resolve_compose_project() {
+    local pin="$ROOT/.runtime/compose-project-name"
+    core_resolve_compose_project "$ROOT/.env" "$pin" magelens "${1:-}" || return 1
+    if [[ ! -e "$pin" && ( -f "$ROOT/.runtime/installed" || -f "$ROOT/.runtime/install-profile" ) ]]; then
+        check_legacy_compose_project "$COMPOSE_PROJECT_NAME" "$pin"
+    fi
 }
 
 verify_compose_project_checkout() {
-    local containers service directory checkout
-    checkout=$(cd "$ROOT" && pwd -P) || return 1
-    # Standalone containers inherit project and service labels from images built
-    # by Compose. Only Compose-managed containers have a configuration hash.
-    containers=$(docker ps -a --filter label=com.docker.compose.config-hash --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" \
-        --format '{{.Label "com.docker.compose.service"}}\t{{.Label "com.docker.compose.project.working_dir"}}') || return 1
-    while IFS=$'\t' read -r service directory; do
-        # Data-only services can survive an application container recreation.
-        case "$service" in app|phpfpm|runner|workspace) ;; *) continue ;; esac
-        if [[ -d "$directory" ]]; then
-            directory=$(cd "$directory" && pwd -P) || return 1
-        fi
-        if [[ "$directory" != "$checkout" ]]; then
-            printf 'Compose project "%s" has %s containers from another checkout: %s\nCurrent checkout: %s\nRun commands from the owning checkout. Use a separate Docker project, domain and ports for a separate installation; do not change the project name of an existing database.\n' \
-                "$COMPOSE_PROJECT_NAME" "$service" "${directory:-unknown directory}" "$checkout" >&2
-            return 1
-        fi
-    done <<< "$containers"
+    core_verify_compose_checkout "$ROOT" dbdata io.magelens.checkout "${1:-}"
+}
+
+# Only consume values for the active command. In particular, -w means
+# --watch for up but --workdir for run.
+compose_option_takes_value() {
+    case "$2" in
+        -p|--project-name|--ansi|--env-file|-f|--file|--parallel|--profile|--progress|--project-directory|--pull) return 0 ;;
+        --attach|--no-attach|--exit-code-from|--scale|-t|--timeout|--wait-timeout) [[ "$1" == up ]] ;;
+        --cap-add|--cap-drop|--entrypoint|-e|--env|--env-from-file|-l|--label|--name|--publish|-u|--user|-v|--volume|-w|--workdir)
+            [[ "$1" == run ]] ;;
+        *) return 1 ;;
+    esac
+}
+
+# Stop at the run service. Its own --help and --dry-run are ordinary arguments.
+compose_read_only_request() {
+    local command='' dry_run=false help=false option
+    local enabled='^(1|t|T|true|True|TRUE)$'
+    while (( $# )); do
+        option=$1
+        # Split bundled switches only until a value-taking option (run -wh sets workdir to h).
+        while [[ "$option" == -[a-zA-Z]?* && "${option:2:1}" != = ]]; do
+            case "$option" in
+                -h*) help=true ;;
+                -w*) [[ "$command" == up ]] || break ;;
+                -[dViTPqy]*) ;;
+                *) break ;;
+            esac
+            option="-${option:2}"
+        done
+        case "$option" in
+            --dry-run) dry_run=true ;;
+            --dry-run=*) dry_run=${option#*=} ;;
+            -h|--help) help=true ;;
+            -h=*|--help=*) help=${option#*=} ;;
+            --) break ;;
+            -*)
+                if compose_option_takes_value "$command" "$option"; then
+                    (( $# > 1 )) || break
+                    shift
+                fi ;;
+            *)
+                [[ "$command" != run ]] || break
+                command=${command:-$1} ;;
+        esac
+        shift
+    done
+    [[ "$dry_run" =~ $enabled || "$help" =~ $enabled ]]
+}
+
+verify_compose_read_only_request() {
+    verify_compose_project_checkout
+}
+
+resolve_compose_command_project() {
+    local verify=verify_compose_project_checkout
+    if compose_read_only_request "$@"; then verify=verify_compose_read_only_request; fi
+    core_check_compose_command resolve_compose_project "$verify" "$@"
 }
 
 save_compose_project() {
-    local temporary
-    temporary=$(mktemp "$ROOT/.env.XXXXXX") || return 1
-    if ! cp -p "$ROOT/.env" "$temporary" || ! awk -v project="$COMPOSE_PROJECT_NAME" '
-        /^[[:space:]]*COMPOSE_PROJECT_NAME[[:space:]]*=/ { next }
-        { print }
-        END { print "COMPOSE_PROJECT_NAME=" project }
-    ' "$ROOT/.env" > "$temporary" || ! mv "$temporary" "$ROOT/.env"; then
-        rm -f "$temporary"
-        return 1
-    fi
-    # Pin before creating volumes, including when installation is interrupted.
-    printf '%s\n' "$COMPOSE_PROJECT_NAME" > "$ROOT/.runtime/compose-project-name"
+    core_save_compose_project "$ROOT/.env" "$ROOT/.runtime/compose-project-name"
+}
+
+configure_application_domain() {
+    core_configure_application_domain "$1" magelens.test "${2:-}"
 }

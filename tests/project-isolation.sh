@@ -45,7 +45,7 @@ services:
       - node
       - -e
       - "require('fs').writeFileSync('/data/project', process.env.PROJECT); require('http').createServer((req,res) => res.end(process.env.PROJECT)).listen(8080)"
-    volumes: [data:/data]
+    volumes: [dbdata:/data]
     ports: ["127.0.0.1::8080"]
     networks:
       default:
@@ -56,7 +56,9 @@ services:
       timeout: 5s
       retries: 30
 volumes:
-  data:
+  dbdata:
+    labels:
+      io.magelens.checkout: ${MAGELENS_CHECKOUT}
 COMPOSE
     (
         source "$directory/bin/common"
@@ -64,6 +66,13 @@ COMPOSE
         resolve_compose_project "$prefix-$checkout"
         save_compose_project
     )
+    for command in up run create; do
+        compose "$checkout" "$command" --help >/dev/null
+    done
+    compose "$checkout" --dry-run up -d probe
+    compose "$checkout" up -w --dry-run probe
+    volume=$(docker volume ls --format '{{.Name}}' --filter "name=^${prefix}-${checkout}_dbdata$")
+    [[ -z "$volume" ]] || fail "Compose help or dry run created $volume."
     compose "$checkout" up -d --wait --wait-timeout 60
     container=$(compose "$checkout" ps -q probe)
     [[ "$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$container")" == "$prefix-$checkout" ]]
@@ -75,7 +84,7 @@ compose first stop
 [[ "$(compose second ps -q probe)" == "$second_container" ]]
 compose first down --volumes --remove-orphans
 [[ "$(compose second ps -q probe)" == "$second_container" ]]
-docker volume inspect "${prefix}-second_data" >/dev/null
+docker volume inspect "${prefix}-second_dbdata" >/dev/null
 compose second exec -T probe node -e 'if (require("fs").readFileSync("/data/project", "utf8") !== process.env.PROJECT) process.exit(1)'
 compose second exec -T probe node -e 'require("http").get("http://localhost:8080", r => {let data = ""; r.on("data", c => data += c); r.on("end", () => process.exit(data === process.env.PROJECT ? 0 : 1))}).on("error", () => process.exit(1))'
 printf 'PASS: distinct Compose projects, networks, ports and volumes; stopping/removing one preserves the other.\n'

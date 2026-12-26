@@ -9,6 +9,7 @@ License: see LICENSE in the repository root.
 ## 1.12.1 - Unreleased
 
 - Trace Wishlist and Compare Products actions to their original Knockout and Alpine bindings on Luma and Hyvä CSP. The Blog demo no longer overrides the account menu. ([#234](https://github.com/MageLens/MageLens/issues/234), [#240](https://github.com/MageLens/MageLens/issues/240))
+- Restore fresh local Magento Open Source 2.4.9 installs after Composer blocked all compatible Predis 2.x versions. The installer allows PKSA-hqv4-17sz-1xjt and PKSA-9dc3-9gw5-3ypy only for this Magento version. `composer audit` still reports the affected dependencies.
 
 ## 1.12.0 - Prerelease
 

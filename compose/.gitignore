@@ -24,7 +24,6 @@
 !/bin/ddev-coverage
 !/bin/adapter-arguments
 !/bin/application-compose
-!/bin/application-domain
 !/bin/badges.cjs
 !/bin/browser-navigation.cjs
 !/bin/check-coverage-inputs.cjs
@@ -37,7 +36,6 @@
 !/bin/dependencies
 !/bin/deploy-production
 !/bin/production-deploy
-!/bin/environment
 !/bin/expose-tools
 !/bin/export-coverage
 !/bin/export-coverage.cjs

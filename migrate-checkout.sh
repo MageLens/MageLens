@@ -21,7 +21,7 @@ if [[ -n "$containers" ]]; then
     fail 'Remove the old checkout containers as described in README.md before copying files.'
 fi
 
-# Pin the name resolved at the old root, including legacy directory-derived names.
+# Pin the project selected at the old root before copying the configuration.
 config=$(mktemp -d)
 trap 'rm -rf "$config"' EXIT
 umask 077

@@ -7,6 +7,8 @@
 
 declare(strict_types=1);
 
+use MageLens\Core\PhpCoverage\V1 as Php;
+
 require_once __DIR__ . '/php-layout-compatibility.php';
 
 // FPM is configured at image build time. CLI collection is enabled only for
@@ -37,13 +39,9 @@ if (PHP_SAPI === 'cli') {
 } else {
     return;
 }
-require_once __DIR__ . '/collection.php';
-$collectionLock = coverageCollectionLock(LOCK_SH);
-$active = @file_get_contents('/coverage/.active-run');
-if ($active === false || !hash_equals(trim($active), $token)) {
-    fclose($collectionLock);
-    return;
-}
+require_once '/opt/php-coverage/index.php';
+$collectionLock = (new Php\Collection())->acquire($token);
+if ($collectionLock === null) return;
 $requestId = $commandId ?? bin2hex(random_bytes(16));
 $record = '/coverage/raw/php/' . $token . '/' . $requestId;
 if (!function_exists('pcov\\export')) {
@@ -83,36 +81,21 @@ register_shutdown_function(static function () use ($initialPid, $record, $token,
             }
             error_log('XML coverage: ' . $xmlError->getMessage());
         }
-        $result = pcov\export($record . '.pcov', $state['manifest'], $state['identity']['id'], pcov\inclusive, array_keys($state['scope']));
-        if ($result === false) {
-            throw new RuntimeException('Native PCOV export failed');
-        }
-        // Native exports are private by default; allow the host/reporting UID
-        // to read these local coverage artifacts after the FPM worker finishes.
-        if (!chmod($record . '.pcov', 0644)) {
-            throw new RuntimeException('Cannot make the request record readable by the reporting container');
-        }
-        if (($state['records'] ?? null) === 'compressed') {
-            coverageRecordCompress($record . '.pcov');
-        }
         $origin = $commandId === null ? [
             'uri' => $_SERVER['REQUEST_URI'],
             'method' => $_SERVER['REQUEST_METHOD'],
             'status' => http_response_code(),
         ] : ['commandId' => $commandId, 'tool' => $tool];
-        file_put_contents($record . '.json', json_encode([
+        Php\exportRecord($record, $token, $state, [
             'xml' => $xmlRecord,
-            'run' => $token,
             'attempt' => $attempt,
             'startedAt' => DateTimeImmutable::createFromFormat('U.u', sprintf('%.6F', $startedAt))->format('Y-m-d\\TH:i:s.v\\Z'),
             ...$origin,
-            'mode' => $result['mode'],
-            'cache' => $result['cache'] ?? 'bypass',
-            'reason' => $result['reason'],
-            'pcov' => phpversion('pcov'),
-        ], JSON_THROW_ON_ERROR));
+        ]);
     } catch (Throwable $error) {
         file_put_contents($record . '.error', $error->getMessage());
         error_log('Application coverage: ' . $error->getMessage());
+    } finally {
+        fclose($collectionLock);
     }
 });

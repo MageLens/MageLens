@@ -10,11 +10,6 @@ const {spawnSync} = require('node:child_process');
 const {overlay} = require('../compose/docker/warden/overlay.cjs');
 const shim = path.resolve(__dirname, '../compose/docker/warden/magelens-warden-compose');
 
-test('Warden uses the exact adapter from the pinned Core package', () => {
-    const core = require.resolve('@magelens/core/environmentAdapter/v1/warden.sh');
-    assert.deepEqual(fs.readFileSync(core), fs.readFileSync(path.resolve(__dirname, '../compose/docker/warden/adapter.sh')));
-});
-
 test('Warden installs only missing build tools and propagates package failures', () => {
     const recipe = fs.readFileSync(path.resolve(__dirname, '../compose/docker/warden/Dockerfile'), 'utf8');
     const step = recipe.replace(/\\\n/g, ' ').split('\n').find(line => line.startsWith('RUN ') && line.includes('dnf install'));
@@ -93,7 +88,7 @@ function recoveryFixture(t) {
     fs.mkdirSync(path.join(workspace, 'coverage'));
     fs.writeFileSync(path.join(project, '.env'), 'WARDEN_ENV_NAME=shop\nWARDEN_ENV_TYPE=magento2\n');
     for (const file of ['dependencies.yaml', 'bin/common', 'bin/dependencies', 'bin/coverage-cleanup', 'bin/host-process', 'bin/adapter-arguments',
-        'bin/warden-coverage', 'bin/run-coverage', 'docker/warden/adapter.sh',
+        'bin/warden-coverage', 'bin/run-coverage',
         'docker/warden/magelens-warden-compose', 'docker/warden/runner-image',
         'docker/php/storefront-ready.sh', 'docker/php/store-preflight.php']) {
         const target = path.join(workspace, file);
@@ -171,7 +166,7 @@ if (command === 'compose') {
             console.log('172.20.0.5 STREAM app.shop.test');
         } else if (options[2] === 'timeout') {
             if (databaseProbes() <= unavailable) process.exit(1);
-        } else if (options.includes('/application/docker/php/collection.php')) {
+        } else if (options.includes('/opt/application/collection.php') && options.at(-1) === 'stop') {
             fs.unlinkSync(__dirname + '/workspace/coverage/.active-run');
         } else if (options.includes('/application/docker/php/project-hooks.php')) {
             if (databaseProbes() <= unavailable) process.exit(1);
@@ -433,7 +428,7 @@ test('Warden recovery waits for the restarted database before cleaning fixtures'
     assert.equal(probes.length, 3);
     const order = [commands.findIndex(call => call.includes('start') && call.at(-1) === 'opensearch'),
         commands.findIndex(call => call.includes('up') && call.at(-1) === 'php-fpm'),
-        commands.findIndex(call => call.includes('/application/docker/php/collection.php')),
+        commands.findIndex(call => call.includes('/opt/application/collection.php')),
         ...probes,
         commands.findIndex(call => call.includes('/application/docker/php/project-hooks.php')),
         commands.findIndex(call => call.includes('up') && call.at(-1) === 'nginx')];
