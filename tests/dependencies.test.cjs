@@ -565,12 +565,6 @@ test('Core bootstrap rejects an unverified archive before extracting any runner 
     assert.ok(!fs.existsSync(path.join(directory, '.runtime/core')));
 });
 
-test('the standalone project only calls Core Compose and adapter functions', () => {
-    const copies = spawnSync('git', ['grep', '-nE', '^[[:space:]]*(core_[[:alnum:]_]+|php_exec|runner_exec)[(][)]', '--', '.'],
-        {cwd: root, encoding: 'utf8'});
-    assert.equal(copies.status, 1, copies.stderr || copies.stdout);
-});
-
 test('host commands refuse corrupt archives and failed downloads before sourcing any code', t => {
     const cache = workspace(t);
     const archive = path.join(cache, 'magelens/core', configured('CORE_SHA512') + '.tar.gz');

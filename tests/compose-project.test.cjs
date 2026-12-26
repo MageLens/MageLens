@@ -32,6 +32,7 @@ if (args[0] === 'ps') {
     process.exit(Number(process.env.TEST_INSPECT_EXIT || 0));
 }
 if (args[0] === 'volume') {
+    if (args[1] === 'create') fs.writeFileSync('created-volume', args.at(-1));
     if (args[1] === 'ls' && process.env.TEST_EXISTING_VOLUME) console.log(process.env.COMPOSE_PROJECT_NAME + '_dbdata');
     if (args[1] === 'inspect') console.log(process.env.TEST_VOLUME_OWNER ?? fs.realpathSync(process.cwd()));
     process.exit(0);
@@ -145,24 +146,32 @@ test('invalid and missing project names fail before mutating configuration or in
     assert.equal(fs.existsSync(path.join(f.root, 'should-not-exist')), false);
 });
 
-test('pinned projects reject renames and preserve state; matching explicit names override a conflicting shell', t => {
-    const f = workspace(t, 'COMPOSE_PROJECT_NAME=client-shop\n');
-    f.write('.runtime/installed', '3\n');
-    f.write('.runtime/install-profile', 'luma cypress magento\n');
-    f.write('.runtime/compose-project-name', 'client-shop\n');
-    for (const [args, env] of [[['--project-name', 'other-shop'], {}], [[], {COMPOSE_PROJECT_NAME: 'other-shop'}]]) {
-        const result = f.install(args, env);
-        assert.equal(result.status, 1);
-        assert.match(result.stderr, /different database volumes/);
-        assert.match(result.stderr, /separate directory/);
-        assert.equal(f.read('.env'), 'COMPOSE_PROJECT_NAME=client-shop\n');
-        assert.equal(f.read('.runtime/installed'), '3\n');
-        assert.equal(f.read('.runtime/install-profile'), 'luma cypress magento\n');
+test('installed and legacy projects reject renames and preserve state; matching explicit names override a conflicting shell', t => {
+    for (const tracked of [false, true]) {
+        const f = workspace(t, 'COMPOSE_PROJECT_NAME=client-shop\n');
+        f.write('.runtime/installed', '3\n');
+        f.write('.runtime/install-profile', 'luma cypress magento\n');
+        if (tracked) f.write('.runtime/compose-project-name', 'client-shop\n');
+        for (const [args, env] of [[['--project-name', 'other-shop'], {}], [[], {COMPOSE_PROJECT_NAME: 'other-shop'}]]) {
+            const result = f.install(args, env);
+            assert.equal(result.status, 1);
+            assert.match(result.stderr, /different database volumes/);
+            assert.match(result.stderr, /separate directory/);
+            assert.equal(f.read('.env'), 'COMPOSE_PROJECT_NAME=client-shop\n');
+            assert.equal(f.read('.runtime/installed'), '3\n');
+            assert.equal(f.read('.runtime/install-profile'), 'luma cypress magento\n');
+        }
+        assert.equal(fs.existsSync(path.join(f.root, '.runtime/compose-project-name')), tracked);
+        for (const [args, env] of [[['-p', 'other-shop', 'up'], {}], [['up'], {COMPOSE_PROJECT_NAME: 'other-shop'}]]) {
+            const result = f.run('bin/application-compose', args, env);
+            assert.equal(result.status, 1);
+            assert.match(result.stderr, /different database volumes/);
+        }
+        assert.equal(f.install(['--project-name', 'client-shop'], {COMPOSE_PROJECT_NAME: 'other-shop'}).status, 29);
+        assert.equal(f.read('.runtime/compose-project-name'), 'client-shop\n');
+        f.write('.env', 'COMPOSE_PROJECT_NAME=edited-shop\n');
+        assert.equal(f.resolve().status, 1, 'A manual .env edit cannot silently change the recorded project');
     }
-    assert.equal(f.install(['--project-name', 'client-shop'], {COMPOSE_PROJECT_NAME: 'other-shop'}).status, 29);
-    assert.equal(f.read('.runtime/compose-project-name'), 'client-shop\n');
-    f.write('.env', 'COMPOSE_PROJECT_NAME=edited-shop\n');
-    assert.equal(f.resolve().status, 1, 'A manual .env edit cannot silently change the recorded project');
 });
 
 test('exposing upstream tools omits Blackfire and retires only an unchanged helper', t => {
@@ -512,6 +521,32 @@ test('a migrated workspace supports ordinary installation and routes mysql to th
     f.write('.runtime/markshust/database', 'magento\n');
     assert.equal(f.run('bin/mysql').status, 1);
     assert.equal(f.install().status, 1);
+});
+
+test('Compose dry runs check ownership without reserving a database volume', t => {
+    const f = workspace(t);
+    for (const args of [['--dry-run', 'up', '-d', 'db'], ['--profile', 'test', '--dry-run=true', 'create', 'db'],
+        ['run', '--rm', '-e', 'TEST=1', '--dry-run', 'runner', 'node'], ['up', '-d', 'db', '--dry-run']]) {
+        const result = f.run('bin/application-compose', args);
+        assert.equal(result.status, 0, result.stderr);
+        assert.ok(!fs.existsSync(path.join(f.root, 'created-volume')), args.join(' '));
+        const call = JSON.parse(f.read('calls.jsonl').trim().split('\n').at(-1));
+        assert.deepEqual(call.args.slice(-args.length), args);
+    }
+    const conflict = f.run('bin/application-compose', ['--dry-run', 'up', 'db'],
+        {TEST_EXISTING_VOLUME: '1', TEST_VOLUME_OWNER: workspace(t).root});
+    assert.equal(conflict.status, 1);
+    assert.match(conflict.stderr, /another checkout/);
+});
+
+test('disabled dry runs and service arguments still reserve the database volume', t => {
+    for (const args of [['--dry-run=false', 'up', 'db'], ['--dry-run', 'create', '--dry-run=false', 'db'],
+        ['run', '--rm', 'runner', 'npm', 'install', '--dry-run'], ['run', '-e', '--dry-run', 'runner', 'node']]) {
+        const f = workspace(t);
+        const result = f.run('bin/application-compose', args);
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(f.read('created-volume'), 'magelens_dbdata');
+    }
 });
 
 test('detached database volumes and competing first installs require ownership', t => {

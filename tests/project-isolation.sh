@@ -66,6 +66,9 @@ COMPOSE
         resolve_compose_project "$prefix-$checkout"
         save_compose_project
     )
+    compose "$checkout" --dry-run up -d probe
+    volume=$(docker volume ls --format '{{.Name}}' --filter "name=^${prefix}-${checkout}_dbdata$")
+    [[ -z "$volume" ]] || fail "Compose dry run created $volume."
     compose "$checkout" up -d --wait --wait-timeout 60
     container=$(compose "$checkout" ps -q probe)
     [[ "$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$container")" == "$prefix-$checkout" ]]

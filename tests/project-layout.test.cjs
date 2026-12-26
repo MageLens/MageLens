@@ -7,10 +7,16 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {execFileSync} = require('node:child_process');
+const {execFileSync, spawnSync} = require('node:child_process');
 const {createRequire} = require('node:module');
 const {projectFile, projectRoot, repository} = require('./project-path.cjs');
 const {inputs, kinds} = require(projectFile('bin/image-inputs.cjs'));
+
+test('the standalone project only calls Core Compose and adapter functions', () => {
+    const copies = spawnSync('git', ['grep', '-nE', '^[[:space:]]*(core_[[:alnum:]_]+|php_exec|runner_exec)[(][)]', '--', '.'],
+        {cwd: projectFile(), encoding: 'utf8'});
+    assert.equal(copies.status, 1, copies.stderr || copies.stdout);
+});
 
 test('source archives install a standalone project without maintainer files', t => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-project-layout-'));
