@@ -260,7 +260,7 @@ This is the single place to choose the main dependency versions:
 | [PCOV fork](https://github.com/MageLens/PCOV) and php-code-coverage | `CORE_VERSION` |
 | OpenTelemetry PHP extension for XML runtime hooks | `OPENTELEMETRY_VERSION` / `OPENTELEMETRY_SHA256` |
 | Cypress | `CORE_VERSION` (includes the compatible source build) |
-| Playwright | `PLAYWRIGHT_VERSION` |
+| Playwright | `CORE_VERSION` |
 | n98-magerun2 for CLI tests | `MAGERUN_VERSION` / `MAGERUN_SHA256` |
 | Hyvä CSP theme | `HYVA_VERSION` |
 | Cypress JavaScript coverage adapter | `CYPRESS_CODE_COVERAGE_VERSION` |

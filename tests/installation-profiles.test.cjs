@@ -10,8 +10,8 @@ const os = require('node:os');
 const path = require('node:path');
 const {spawnSync} = require('node:child_process');
 const {syncDependencies} = require(projectFile('bin/sync-dependencies.cjs'));
-const {source} = require('@magelens/core/browser-runner');
-const versions = {CYPRESS_GLOBBY_VERSION: '11.1.0', PLAYWRIGHT_VERSION: '1.64.1',
+const {runnerVersions} = require('@magelens/core/browser-runner/v1');
+const versions = {CYPRESS_GLOBBY_VERSION: '11.1.0',
     ISTANBUL_LIB_REPORT_VERSION: '3.0.1', ISTANBUL_REPORTS_VERSION: '3.2.0',
     TEMPLATE_COVERAGE_VERSION: '1.1.2', CYPRESS_CODE_COVERAGE_VERSION: '4.0.3',
     ISTANBUL_LIB_COVERAGE_VERSION: '3.2.2', ISTANBUL_LIB_INSTRUMENT_VERSION: '6.0.3', NYC_VERSION: '18.0.0',
@@ -30,14 +30,14 @@ test('switching runners prunes only runner dependencies and preserves Globby bro
             'node_modules/globby': {version: '11.1.0'},
             ...Object.fromEntries(Object.entries(manifest.devDependencies).map(([name, version]) => [
                 `node_modules/${name}`, name === '@magelens/core'
-                    ? {peerDependencies: {cypress: source.version}, version: versions.CORE_VERSION, resolved: version, integrity: 'sha512-' + Buffer.from(versions.CORE_SHA512, 'hex').toString('base64')}
+                    ? {peerDependencies: runnerVersions, version: versions.CORE_VERSION, resolved: version, integrity: 'sha512-' + Buffer.from(versions.CORE_SHA512, 'hex').toString('base64')}
                     : name === '@magelens/cypress-globby' ? {name: 'globby', version: versions.CYPRESS_GLOBBY_VERSION}
-                    : {version}
+                    : {version: runnerVersions[name] ?? version}
             ]))
         }}));
     };
     for (const runner of ['cypress', 'playwright', 'cypress']) {
-        syncDependencies(root, {...versions, MAGELENS_RUNNER: runner}, resolve, {cypressVersion: source.version});
+        syncDependencies(root, {...versions, MAGELENS_RUNNER: runner}, resolve, {runnerPeers: runnerVersions});
         const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json')));
         const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json')));
         for (const name of ['cypress', '@cypress/code-coverage', '@playwright/test', '@magelens/cypress-globby']) {
@@ -45,6 +45,9 @@ test('switching runners prunes only runner dependencies and preserves Globby bro
             assert.equal(name in manifest.devDependencies, expected, `${runner}: ${name}`);
             assert.equal(`node_modules/${name}` in lock.packages, expected, `${runner} lock: ${name}`);
         }
+        const selected = runner === 'cypress' ? 'cypress' : '@playwright/test';
+        assert.equal(manifest.devDependencies[selected], '*');
+        assert.equal(lock.packages['node_modules/' + selected].version, runnerVersions[selected]);
         assert.equal(manifest.devDependencies.unrelated, '1.0.0');
         assert.equal(manifest.devDependencies.del, '6.1.1');
         assert.equal(lock.packages['node_modules/del'].version, '6.1.1');
@@ -59,6 +62,17 @@ test('switching runners prunes only runner dependencies and preserves Globby bro
         assert.equal(syncDependencies(root, {...versions, MAGELENS_RUNNER: runner}, resolve), false);
     }
     assert.equal(resolutions, 3);
+});
+
+test('a stale environment cannot select a runner when the Core peer is missing or unpinned', t => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-peers-'));
+    t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+    for (const runner of ['cypress', 'playwright']) {
+        const env = {...versions, MAGELENS_RUNNER: runner, CYPRESS_VERSION: '1.0.0', PLAYWRIGHT_VERSION: '1.0.0'};
+        for (const runnerPeers of [{}, {cypress: '*', '@playwright/test': '^1.0.0'}]) {
+            assert.throws(() => syncDependencies(root, env, assert.fail, {runnerPeers}), /Missing or invalid configured version/);
+        }
+    }
 });
 
 test('unknown runners are rejected before modifying the installation', () => {

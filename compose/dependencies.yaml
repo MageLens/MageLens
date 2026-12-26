@@ -19,10 +19,9 @@ OPENTELEMETRY_VERSION: "1.5.0"
 OPENTELEMETRY_SHA256: "796676e071b2c6502c4dbdacccd1a2b29e12bf81d5d514b7ba85ce37de232073"
 MAGERUN_VERSION: "10.1.0"
 MAGERUN_SHA256: "76c931312f3ab6a5a5e1dbd40544cf43f9ecab176bca6a3597ebf4a3413fe270"
-# CORE_VERSION pins the Cypress CLI and source build, PCOV and PHP report tools.
+# CORE_VERSION pins the Cypress CLI and source build, Playwright, PCOV and PHP report tools.
 # Match the Globby release locked by the pinned Cypress source.
 CYPRESS_GLOBBY_VERSION: "11.1.0"
-PLAYWRIGHT_VERSION: "1.66.0"
 # The same official Chrome for Testing build is used by both browser runners.
 CHROME_VERSION: "159.0.8154.112"
 CHROME_LINUX_X64_SHA256: "6b10f4a9d82f26bff4c2ad4884f3ff955245de7cd8c9ec0745eee485fdd2f4eb"
@@ -40,8 +39,8 @@ NYC_VERSION: "18.0.0"
 HTML_VALIDATE_VERSION: "11.30.0"
 # Renders self-contained offline coverage exports.
 MUSTACHE_VERSION: "4.2.0"
-CORE_VERSION: "0.6.0"
-CORE_SHA512: "9fdb953c4060eee689e75e716dfa506e96eccbfd436bd1e68e9e75a136f99edae585079bfe54910fc6d106530810ed25fc24e7cb9fcc7a30faf0b63cecc9578b"
+CORE_VERSION: "0.7.0"
+CORE_SHA512: "3d0587ed6dcf6d39fe7032a91e40a76f3660488e7ed193876365bf54e34c973dcbef259464b90833b2f3814659307b3c637bc23077e2a3664c552fc06e06c5da"
 
 # Node and browser system dependencies for the Cypress runner.
 RUNNER_IMAGE: "node:24.24.0-bookworm-slim"
