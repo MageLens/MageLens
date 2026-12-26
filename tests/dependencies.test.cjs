@@ -22,7 +22,7 @@ const browserVersions = {
     ISTANBUL_LIB_REPORT_VERSION: '3.0.1',
     ISTANBUL_REPORTS_VERSION: '3.2.0',
     CYPRESS_GLOBBY_VERSION: '11.1.0', TEMPLATE_COVERAGE_VERSION: '1.5.2',
-    CYPRESS_CODE_COVERAGE_VERSION: '4.1.0', ISTANBUL_LIB_COVERAGE_VERSION: '3.2.3',
+    ISTANBUL_LIB_COVERAGE_VERSION: '3.2.3',
     ISTANBUL_LIB_INSTRUMENT_VERSION: '6.0.4', NYC_VERSION: '18.0.1', HTML_VALIDATE_VERSION: '11.21.0',
     MUSTACHE_VERSION: '4.2.0', CORE_VERSION: configured('CORE_VERSION'), CORE_SHA512: configured('CORE_SHA512')
 };
@@ -114,10 +114,24 @@ test('contributor tooling and the selected runtime validate their own runner and
     if (contributorRoot === root) return; // E2E runs in a standalone copy.
     checkContributorDependencies(contributorRoot, root, runtimeRunner());
 });
+test('Dependabot leaves the runner and coverage adapter versions to Core in both npm projects', () => {
+    if (path.resolve(__dirname, '..') === root) return; // Standalone installations omit repository workflows.
+    const {load} = require('js-yaml');
+    const config = load(fs.readFileSync(path.resolve(__dirname, '../.github/dependabot.yml'), 'utf8'));
+    const npm = config.updates.filter(update => update['package-ecosystem'] === 'npm');
+    assert.deepEqual(npm.map(update => update.directory).sort(), ['/', '/compose']);
+    for (const update of npm) {
+        for (const name of [...Object.keys(runnerVersions), 'playwright', 'playwright-core']) {
+            assert.ok(update.ignore.some(rule => rule['dependency-name'] === name), update.directory + ' ' + name);
+        }
+    }
+});
+
 test('E2E verifies installed versions and the identities of pinned tarballs and aliases', t => {
     const directory = workspace(t);
     const dependencies = {
         'cypress': '*',
+        '@cypress/code-coverage': '*',
         '@playwright/test': '*',
         'html-validate': '11.24.0',
         '@magelens/core': manifestPin('CORE_VERSION', '0.1.0'),
@@ -128,6 +142,7 @@ test('E2E verifies installed versions and the identities of pinned tarballs and 
     fs.writeFileSync(path.join(directory, 'package.json'), JSON.stringify({devDependencies: dependencies}));
     for (const [name, entry] of Object.entries({
         'cypress': {version: runnerVersions.cypress},
+        '@cypress/code-coverage': {version: runnerVersions['@cypress/code-coverage']},
         '@playwright/test': {version: runnerVersions['@playwright/test']},
         'html-validate': {version: dependencies['html-validate']},
         '@magelens/core': lockedPin(dependencies['@magelens/core']),
@@ -258,6 +273,7 @@ test('dependency YAML rejects missing, duplicate, unknown and unsafe values', t 
         yaml + 'TYPO_VERSION: "1.2.3"\n',
         select(yaml, {MAGENTO_VERSION: '$(touch /tmp/magelens-must-not-execute)'}),
         yaml + 'CYPRESS_VERSION: "1.0.0"\n',
+        yaml + 'CYPRESS_CODE_COVERAGE_VERSION: "1.0.0"\n',
         select(yaml, {CHROME_VERSION: 'latest'}),
         select(yaml, {CHROME_VERSION: '156.0.8078'}),
         select(yaml, {CHROME_LINUX_X64_SHA256: '1234'}),
@@ -475,6 +491,7 @@ exit "$REPORT_EXIT"
     assert.ok(sync.args.includes(bootstrapImage), 'Bootstrap must use the selected runner base');
     assert.equal(sync.args[sync.args.indexOf('--pull') + 1], 'never', 'Dependency synchronization must use the successfully pulled image');
     assert.ok(!sync.args.includes('CYPRESS_VERSION'), 'Core alone pins Cypress');
+    assert.ok(!sync.args.includes('CYPRESS_CODE_COVERAGE_VERSION'), 'Core alone pins Cypress coverage');
     assert.ok(!sync.args.includes('PLAYWRIGHT_VERSION'), 'Core alone pins Playwright');
     assert.equal(sync.templates, '1.5.2');
     assert.deepEqual(sync.browserVersions, browserVersions);

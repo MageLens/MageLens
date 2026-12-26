@@ -13,7 +13,7 @@ const {syncDependencies} = require(projectFile('bin/sync-dependencies.cjs'));
 const {runnerVersions} = require('@magelens/core/browser-runner/v1');
 const versions = {CYPRESS_GLOBBY_VERSION: '11.1.0',
     ISTANBUL_LIB_REPORT_VERSION: '3.0.1', ISTANBUL_REPORTS_VERSION: '3.2.0',
-    TEMPLATE_COVERAGE_VERSION: '1.1.2', CYPRESS_CODE_COVERAGE_VERSION: '4.0.3',
+    TEMPLATE_COVERAGE_VERSION: '1.1.2',
     ISTANBUL_LIB_COVERAGE_VERSION: '3.2.2', ISTANBUL_LIB_INSTRUMENT_VERSION: '6.0.3', NYC_VERSION: '18.0.0',
     HTML_VALIDATE_VERSION: '11.21.1', MUSTACHE_VERSION: '4.2.0', CORE_VERSION: '0.1.0-test.1', CORE_SHA512: 'ab'.repeat(64)};
 
@@ -54,6 +54,8 @@ test('switching runners prunes only runner dependencies and preserves Globby bro
         assert.equal(lock.packages['node_modules/globby'].version, '11.1.0');
         assert.equal(manifest.devDependencies.globby, undefined, 'Globby is a transitive project dependency');
         if (runner === 'cypress') {
+            assert.equal(manifest.devDependencies['@cypress/code-coverage'], '*');
+            assert.equal(lock.packages['node_modules/@cypress/code-coverage'].version, runnerVersions['@cypress/code-coverage']);
             assert.equal(manifest.devDependencies['@magelens/cypress-globby'], 'npm:globby@11.1.0');
         }
         const core = 'https://codeload.github.com/MageLens/Core/tar.gz/refs/tags/v' + versions.CORE_VERSION;
@@ -72,6 +74,15 @@ test('a stale environment cannot select a runner when the Core peer is missing o
         for (const runnerPeers of [{}, {cypress: '*', '@playwright/test': '^1.0.0'}]) {
             assert.throws(() => syncDependencies(root, env, assert.fail, {runnerPeers}), /Missing or invalid configured version/);
         }
+    }
+});
+
+test('Cypress coverage requires an exact Core peer even with a stale environment pin', () => {
+    const env = {...versions, CYPRESS_CODE_COVERAGE_VERSION: '1.0.0'};
+    for (const version of [undefined, '*', '^1.0.0']) {
+        const runnerPeers = {...runnerVersions, '@cypress/code-coverage': version};
+        assert.throws(() => syncDependencies('/does-not-exist', env, assert.fail, {runnerPeers}),
+            /Missing or invalid configured version for @cypress\/code-coverage/);
     }
 });
 

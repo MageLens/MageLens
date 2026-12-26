@@ -19,7 +19,7 @@ function verifyInstalledDependencies(directory) {
         const tarball = pin.startsWith('file:') || pin.startsWith('https://');
         const alias = pin.startsWith('npm:');
         const lockedPin = alias ? 'npm:' + locked.name + '@' + locked.version : tarball ? locked.resolved : locked.version;
-        const runner = name === 'cypress' || name === '@playwright/test';
+        const runner = ['cypress', '@cypress/code-coverage', '@playwright/test'].includes(name);
         if (runner) assert.equal(pin, '*', 'Core must select ' + name);
         const expected = runner ? packages['node_modules/@magelens/core'].peerDependencies[name] : pin;
         assert.equal(lockedPin, expected, `Locked dependency differs: ${name}`);
