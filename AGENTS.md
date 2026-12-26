@@ -8,7 +8,9 @@ License: see LICENSE in the repository root.
 
 ## Test data and coverage
 
-SampleTests owns demo data. Each test prepares and verifies its fixtures before navigating. `./install.sh --demo` installs the selected suite, runs it and generates coverage. Keep fixture requests and commands outside measured traffic.
+`./install.sh --demo` is a one-time showcase for a fresh, empty project. Demo reinstallation and use with copied or existing applications are outside the supported scope. When reviewing or testing the demo, use a separate empty project for each installation. Use `./bin/run-coverage` to repeat the tests in an installed demo.
+
+SampleTests owns demo data. Each test prepares and verifies its fixtures before navigating. Keep fixture requests and commands outside measured traffic.
 
 This guide is for contributors maintaining MageLens. The installable project is in [compose/](compose/); application development and LLM-to-TDD instructions live in [compose/AGENTS.md](compose/AGENTS.md).
 

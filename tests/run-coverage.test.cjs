@@ -306,7 +306,7 @@ for (const failure of ['xml-drift', 'finalize', 'interrupt', 'terminate', 'resto
     });
 }
 
-for (const spec of ['blog', 'blog-admin', 'store/appStateMutation']) {
+for (const spec of ['blog', 'blog-admin', 'shopping/wishlist', 'shopping/compare', 'store/appStateMutation']) {
     test(`${runner}: ${spec} alone runs without pre-seeded data`, t => {
         const result = workflow(t, ['--start'], '', false, runner, '7', directory => {
             const module = demoInstallation(directory, runner, false);

@@ -3,8 +3,8 @@
   "qualificationPhp": "8.4",
   "samples": {
     "repository": "MageLens/SampleTests",
-    "tag": "3.2.1",
-    "commit": "11b2f22eb92561df3e3a4cd405483a9eae1fc807"
+    "tag": "3.3.1",
+    "commit": "3e97ec3686a3495fb862e13456b6f1c0685f980f"
   },
   "blog": {
     "repository": "mage-os-lab/module-blog",
@@ -19,10 +19,12 @@
   "journeys": [
     "filters category articles and keeps unpublished content private",
     "hides the byline when Show Author is disabled for the store view",
+    "lets a guest reconsider a removal before clearing their comparison list",
     "lets a reader discover another published article through its tag",
     "lets a reader find an article by its body text",
     "lets a reader open a published article from the blog",
     "lets a reader open an author's published articles",
+    "lets a shopper remove one saved product and keep the other for later",
     "lets an editor find and open a draft that storefront readers cannot access",
     "lets an editor publish a draft and take it offline again",
     "offers an RSS feed with links to published articles",

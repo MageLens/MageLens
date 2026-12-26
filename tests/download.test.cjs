@@ -67,8 +67,12 @@ require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(['sleep
             assert.equal(configs.length, 1);
             assert.deepEqual(configs[0].slice(0, -1), ['config', 'policy.advisories.ignore-id', '--json']);
             const exceptions = JSON.parse(configs[0].at(-1));
-            assert.deepEqual(Object.keys(exceptions).sort(), ['PKSA-b567-hr8h-6y87', 'PKSA-f9j7-4qg7-xnh7', 'PKSA-xn7j-m1zk-v6f1']);
-            assert.equal(exceptions['PKSA-xn7j-m1zk-v6f1']['on-audit'], false);
+            const resolutionOnly = ['PKSA-9dc3-9gw5-3ypy', 'PKSA-hqv4-17sz-1xjt', 'PKSA-xn7j-m1zk-v6f1'];
+            assert.deepEqual(Object.keys(exceptions).sort(),
+                ['PKSA-b567-hr8h-6y87', 'PKSA-f9j7-4qg7-xnh7', ...resolutionOnly].sort());
+            for (const id of resolutionOnly) {
+                assert.equal(exceptions[id]['on-audit'], false, id + ' must remain visible in Composer audit');
+            }
             assert.ok(commands.indexOf(configs[0]) < commands.findIndex(args => args[0] === 'install'));
             const install = ['install', '--prefer-dist', '--no-interaction', '--no-progress'];
             assert.deepEqual(calls().filter(args => ['install', 'sleep'].includes(args[0])), statuses.flatMap((_, index) =>

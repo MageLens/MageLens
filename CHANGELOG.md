@@ -8,7 +8,7 @@ License: see LICENSE in the repository root.
 
 ## 1.12.1 - Unreleased
 
-- Measure Hyvä CSP template execution in the Blog demo. SampleTests 3.1.0 opens and closes My Account while reading a published article. The Cypress and Playwright reports now show which Alpine bindings ran in the original customer menu template. ([#234](https://github.com/MageLens/MageLens/issues/234))
+- Trace Wishlist and Compare Products actions to their original Knockout and Alpine bindings on Luma and Hyvä CSP. The Blog demo no longer overrides the account menu. ([#234](https://github.com/MageLens/MageLens/issues/234), [#240](https://github.com/MageLens/MageLens/issues/240))
 
 ## 1.12.0 - Prerelease
 
