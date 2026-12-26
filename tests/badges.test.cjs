@@ -60,3 +60,12 @@ test('test outcomes list the failed tests and ignore skipped and pending ones', 
     for (const status of ['passed', 'finished', undefined]) assert.equal(testOutcome({...passed, status}).status, 'passed', status);
     for (const status of ['failed', 'timedout', 'interrupted']) assert.equal(testOutcome({...passed, status}).status, 'failed', status);
 });
+
+test('individual outcomes must account for every reported test regardless of suite success', () => {
+    const counts = {totalTests: 2, totalPassed: 1, totalFailed: 0, totalPending: 0, totalSkipped: 1};
+    const outcome = (...statuses) => testOutcome({...counts, tests: statuses.map(status => ({title: status, status}))});
+    assert.throws(() => outcome('failed', 'skipped'), /Individual test outcomes/);
+    assert.throws(() => outcome('passed', 'pending'), /Individual test outcomes/);
+    assert.throws(() => outcome('passed', 'unknown'), /Invalid test result status/);
+    assert.throws(() => outcome('passed'), /Invalid test result details/);
+});

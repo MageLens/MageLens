@@ -48,21 +48,22 @@ function checkSources(run) {
 function suiteOutcome(run, suite, results, exits, evidence) {
     const name = {cypress: 'Cypress', playwright: 'Playwright', cli: 'CLI'}[suite];
     if (!name || results.run !== run.id || exits.run !== run.id) throw new Error('Suite results belong to another run');
-    const outcome = testOutcome(results);
+    const outcome = testOutcome(results, {requireDetails: true});
     const failed = outcome.failed > 0;
     if (!Number.isInteger(exits[suite]) || (exits[suite] !== 0) !== failed || (outcome.status === 'failed') !== failed) {
         throw new Error(`The ${name} suite ended with exit status ${exits[suite]} and run status ${results.status ?? 'none'} but reported ${outcome.failed} failed tests`);
     }
     if (suite !== 'cli') {
         // Recheck the selection even when the suite already exited for a failed test.
-        if (results.schema !== undefined) {
-            const {matchesSpecs} = require('@magelens/core/browser-suite/v1');
-            const selection = '.runtime/browser-spec-selection.json';
-            if (results.schema !== 1 || results.runner !== suite) throw new Error('Unsupported browser results');
-            if (fs.existsSync(selection) && !matchesSpecs(results, require('./project.cjs').readSpecSelection(selection, suite))) {
-                throw new Error(`The full ${name} suite did not run`);
-            }
-        }
+        const {matchesSpecs} = require('@magelens/core/browser-suite/v1');
+        const {readSpecSelection} = require('./project.cjs');
+        if (results.schema !== 1 || results.runner !== suite) throw new Error('Unsupported browser results');
+        const selected = readSpecSelection('.runtime/browser-spec-selection.json', suite);
+        if (!matchesSpecs(results, selected)) throw new Error(`The full ${name} suite did not run`);
+        const inconsistent = suite === 'cypress'
+            ? results.specs.reduce((sum, spec) => sum + spec.tests, 0) !== results.totalTests
+            : results.specs.length > results.totalTests;
+        if (inconsistent) throw new Error(`The ${name} spec counts do not match the test results`);
         // An expected Playwright failure can count a launch error as a pass.
         evidence ??= browserEvidence(run.id, suite);
         const executed = suite === 'playwright' ? evidence.snapshots.length : evidence.attempts.size;

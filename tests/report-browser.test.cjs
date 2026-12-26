@@ -14,6 +14,7 @@ const {createHash} = require('node:crypto');
 const {DatabaseSync} = require('node:sqlite');
 const {createInstrumenter} = require('istanbul-lib-instrument');
 const {prepare} = require(projectFile('bin/prepare.cjs'));
+const {browserReport} = require('./browser-results.cjs');
 const {suiteOutcome} = require(projectFile('bin/check-coverage-inputs.cjs'));
 const {createMeasurer} = require(projectFile('bin/measure.cjs'));
 const {writeAttribution} = require(projectFile('bin/report-attribution.cjs'));
@@ -46,16 +47,16 @@ function coverage(file) {
     return instrumenter.lastFileCoverage();
 }
 
-function browserResults(run, overrides = {}, status = 0) {
-    if (overrides.totalPassed !== 0 && !status) {
+function browserResults(run, statuses = ['passed'], status = 0) {
+    if (statuses.includes('passed') && !status) {
         const id = newAttemptId();
         startAttempt({id, runner: run.runner, spec: 'shop.js', test: ['opens the cart']});
         finishAttempt({id, outcome: 'passed'});
         if (run.runner === 'playwright') fs.writeFileSync(playwrightSnapshot(id), '{}');
     }
     fs.writeFileSync('coverage/suite-status.json', JSON.stringify({run: run.id, [run.runner]: status, cli: 0}));
-    fs.writeFileSync(`coverage/${run.runner}-results.json`, JSON.stringify({run: run.id, totalTests: 1,
-        totalPassed: 1, totalFailed: 0, totalPending: 0, totalSkipped: 0, ...overrides}));
+    fs.writeFileSync('.runtime/browser-spec-selection.json', JSON.stringify({runner: run.runner, specs: ['shop.js']}));
+    fs.writeFileSync(`coverage/${run.runner}-results.json`, JSON.stringify(browserReport(run.id, run.runner, statuses)));
 }
 
 function phpReport(run, base, write) {
@@ -242,6 +243,7 @@ for (const declaration of ['test', 'test.fail']) test(`Playwright ${declaration}
     assert.equal(results.totalFailed, expectedFailure ? 0 : 1);
     assert.equal(results.totalPassed, expectedFailure ? 1 : 0);
     assert.equal(results.browser, null);
+    write('.runtime/browser-spec-selection.json', JSON.stringify({runner: 'playwright', specs: ['launch.spec.js']}));
     write('coverage/suite-status.json', JSON.stringify({run: run.id, playwright: launch.status, cli: 0}));
     const report = spawnSync(process.execPath, [projectFile('bin/report-browser.cjs'), '--include-machine-report'], {encoding: 'utf8'});
     assert.notEqual(report.status, 0);
@@ -260,8 +262,7 @@ for (const runner of ['cypress', 'playwright']) {
         const run = {...JSON.parse(fs.readFileSync('coverage/run.json')), runner, incomplete: {xml: 'Configuration drift'}};
         write('coverage/run.json', JSON.stringify(run));
         phpReport(run, base, write);
-        const specs = runner === 'cypress' ? [{path: 'shop.js', tests: 1}] : [path.resolve('shop.js')];
-        browserResults(run, {schema: 1, runner, specs, totalPassed: 0, totalFailed: 1}, 1);
+        browserResults(run, ['failed'], 1);
         const outcome = () => suiteOutcome(run, runner, JSON.parse(fs.readFileSync(`coverage/${runner}-results.json`)),
             JSON.parse(fs.readFileSync('coverage/suite-status.json')));
         const attempt = (which, status) => {
@@ -290,6 +291,17 @@ for (const runner of ['cypress', 'playwright']) {
             write(playwrightSnapshot(stale), JSON.stringify(previous.window.__coverage__));
             write(`.nyc_output/playwright-${id}.json`, '{}');
         }
+        const resultsFile = `coverage/${runner}-results.json`;
+        const results = JSON.parse(fs.readFileSync(resultsFile));
+        const specs = runner === 'cypress' ? [{path: 'shop.js', tests: 2}] : ['shop.js', 'other.js'];
+        write(selection, JSON.stringify({runner, specs: runner === 'cypress' ? ['shop.js'] : specs}));
+        write(resultsFile, JSON.stringify({...results, specs}));
+        assert.throws(outcome, /spec counts/);
+        write(resultsFile, JSON.stringify(results));
+        fs.unlinkSync(selection);
+        assert.throws(outcome, /browser-spec-selection/);
+        write(selection, JSON.stringify({runner, specs: ['shop.js']}));
+        assert.deepEqual(outcome().failedTests, ['test 0']);
         execFileSync(process.execPath, [projectFile('bin/report-browser.cjs'), '--include-machine-report']);
         const db = new DatabaseSync('coverage/report.sqlite', {readOnly: true});
         t.after(() => db.close());
@@ -305,8 +317,8 @@ for (const runner of ['cypress', 'playwright']) {
         write('coverage/run.json', JSON.stringify(run));
         phpReport(run, base, write);
         for (const failure of ['startup', 'stale results', 'stale status', 'pending', 'exit mismatch']) {
-            browserResults(run, failure === 'stale results' ? {run: 'previous'} :
-                failure === 'pending' ? {totalPassed: 0, totalPending: 1} : {}, ['startup', 'exit mismatch'].includes(failure) ? 1 : 0);
+            browserResults(run, failure === 'pending' ? ['pending'] : ['passed'], ['startup', 'exit mismatch'].includes(failure) ? 1 : 0);
+            if (failure === 'stale results') write(`coverage/${runner}-results.json`, JSON.stringify(browserReport('previous', runner)));
             if (failure === 'startup') fs.unlinkSync(`coverage/${runner}-results.json`);
             if (failure === 'stale status') write('coverage/suite-status.json', JSON.stringify({run: 'previous', [runner]: 0}));
             const result = spawnSync(process.execPath, [projectFile('bin/report-browser.cjs'), '--include-machine-report'], {encoding: 'utf8'});
@@ -381,7 +393,7 @@ for (const [runner, outcome] of [['playwright', 'skipped'], ['cypress', 'pending
         const {base, write} = fixture(t);
         const run = {...JSON.parse(fs.readFileSync('coverage/run.json')), runner};
         write('coverage/run.json', JSON.stringify(run));
-        browserResults(run, {totalTests: 2, [outcome === 'pending' ? 'totalPending' : 'totalSkipped']: 1});
+        browserResults(run, ['passed', outcome]);
         const id = newAttemptId();
         const identity = {runner, spec: 'shop.js', test: ['skipped'], retry: 0};
         startAttempt({id, ...identity});
@@ -418,7 +430,7 @@ test('Cypress excludes pending page counters before checking required scripts an
     prepare({themeRoots: []});
     const run = {...JSON.parse(fs.readFileSync('coverage/run.json')), incomplete: {php: 'Deployment changed'}};
     write('coverage/run.json', JSON.stringify(run));
-    browserResults(run, {totalTests: 2, totalPending: 1});
+    browserResults(run, ['passed', 'pending']);
     const id = newAttemptId();
     startAttempt({id, runner: 'cypress', spec: 'shop.cy.js', test: ['pending']});
     const source = fs.readFileSync('.runtime/' + asset, 'utf8');
@@ -478,7 +490,7 @@ test('a template observation from an earlier run cannot supply execution hits', 
     write('coverage/raw/templates/stale.mtc', JSON.stringify({schemaVersion: 2, recordId: 'stale', attempt: previous,
         ids: [template.id], hits: {[template.id]: {[template.statements[0].id]: 1}}}));
     for (const startup of [true, false]) {
-        browserResults(run, startup ? {totalPassed: 0, totalFailed: 1} : {}, Number(startup));
+        browserResults(run, [startup ? 'failed' : 'passed'], Number(startup));
         const result = spawnSync(process.execPath, [projectFile('bin/report-browser.cjs'), '--include-machine-report'], {encoding: 'utf8'});
         assert.notEqual(result.status, 0);
         assert.match(result.stderr, /Template record.*current browser attempt/);
@@ -610,7 +622,7 @@ for (const failure of ['template', 'js']) {
         for (const drift of [false, true]) {
             if (drift) run.incomplete = {xml: 'Configuration drift'};
             write('coverage/run.json', JSON.stringify(run));
-            browserResults(run, {totalPassed: 0, totalFailed: 1}, 1);
+            browserResults(run, ['failed'], 1);
             phpReport(run, base, write);
             write('coverage/raw/templates/record.mtc', JSON.stringify(failure === 'template' ? {} :
                 {schemaVersion: 2, recordId: 'empty', ids: [], hits: {}}));
