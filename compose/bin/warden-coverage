@@ -13,7 +13,7 @@ set -- "${adapter_arguments[@]}"
 export MAGELENS_WARDEN_PROJECT
 MAGELENS_WARDEN_PROJECT=$(cd -P -- "$1" && pwd)
 shift
-source "$ROOT/docker/warden/adapter.sh"
+source_core environment-adapter/v1/warden.sh
 preflight
 command -v warden >/dev/null || fail 'Install Warden and start the selected project first.'
 command -v flock >/dev/null || fail 'Warden coverage requires flock.'

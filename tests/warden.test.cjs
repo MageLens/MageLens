@@ -10,11 +10,6 @@ const {spawnSync} = require('node:child_process');
 const {overlay} = require('../compose/docker/warden/overlay.cjs');
 const shim = path.resolve(__dirname, '../compose/docker/warden/magelens-warden-compose');
 
-test('Warden uses the exact adapter from the pinned Core package', () => {
-    const core = require.resolve('@magelens/core/environment-adapter/v1/warden.sh');
-    assert.deepEqual(fs.readFileSync(core), fs.readFileSync(path.resolve(__dirname, '../compose/docker/warden/adapter.sh')));
-});
-
 test('Warden installs only missing build tools and propagates package failures', () => {
     const recipe = fs.readFileSync(path.resolve(__dirname, '../compose/docker/warden/Dockerfile'), 'utf8');
     const step = recipe.replace(/\\\n/g, ' ').split('\n').find(line => line.startsWith('RUN ') && line.includes('dnf install'));
@@ -93,7 +88,7 @@ function recoveryFixture(t) {
     fs.mkdirSync(path.join(workspace, 'coverage'));
     fs.writeFileSync(path.join(project, '.env'), 'WARDEN_ENV_NAME=shop\nWARDEN_ENV_TYPE=magento2\n');
     for (const file of ['dependencies.yaml', 'bin/common', 'bin/dependencies', 'bin/coverage-cleanup', 'bin/host-process', 'bin/adapter-arguments',
-        'bin/warden-coverage', 'bin/run-coverage', 'docker/warden/adapter.sh',
+        'bin/warden-coverage', 'bin/run-coverage',
         'docker/warden/magelens-warden-compose', 'docker/warden/runner-image',
         'docker/php/storefront-ready.sh', 'docker/php/store-preflight.php']) {
         const target = path.join(workspace, file);

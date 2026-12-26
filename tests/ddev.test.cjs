@@ -11,11 +11,6 @@ const {once} = require('node:events');
 const {setTimeout: delay} = require('node:timers/promises');
 const {overlay} = require('../compose/docker/ddev/overlay.cjs');
 
-test('DDEV uses the exact adapter from the pinned Core package', () => {
-    const core = require.resolve('@magelens/core/environment-adapter/v1/ddev.sh');
-    assert.deepEqual(fs.readFileSync(core), fs.readFileSync(path.resolve(__dirname, '../compose/docker/ddev/adapter.sh')));
-});
-
 test('DDEV web serves disposable source and static files and loads the coverage scope for FPM and CLI', () => {
     const workspace = '/work/magelens';
     const source = '/shop';
@@ -94,7 +89,7 @@ function launcherFixture(t) {
     const trace = path.join(dir, 'trace');
     const original = 'sha256:' + 'a'.repeat(64);
     for (const file of ['dependencies.yaml', 'bin/common', 'bin/dependencies', 'bin/coverage-cleanup', 'bin/host-process', 'bin/adapter-arguments',
-        'bin/ddev-coverage', 'bin/run-coverage', 'docker/warden/runner-image', 'docker/ddev/adapter.sh',
+        'bin/ddev-coverage', 'bin/run-coverage', 'docker/warden/runner-image',
         'docker/ddev/Dockerfile', 'docker/php/storefront-ready.sh', 'docker/php/store-preflight.php',
         ...['fetch-php-coverage.sh', 'coverage.ini', 'collect.php', 'php-layout-compatibility.php',
             'collection.php', 'opentelemetry-receiver-filter.patch'].map(file => 'docker/php/' + file)]) {

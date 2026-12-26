@@ -690,10 +690,11 @@ test('the demo runner relays each journey on demand, keeping returned data off t
     fs.writeFileSync(path.join(bin, 'common'), `
 set -euo pipefail
 ROOT=$PWD
+source_core() { source "$ROOT/bin/fake-adapter"; }
 fail() { echo "$*" >&2; exit 1; }
 `);
     fs.writeFileSync(path.join(bin, 'n98-magerun2'), '#!/bin/sh\ntest "$MAGELENS_MAGERUN_PREPARE" = 1 && touch prepared\n', {mode: 0o755});
-    fs.writeFileSync(path.join(bin, 'environment'), `
+    fs.writeFileSync(path.join(bin, 'fake-adapter'), `
 runner_exec() { shift 3; "$@"; }
 web_exec() { echo test-ca; }
 php_exec() {

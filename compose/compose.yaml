@@ -164,6 +164,8 @@ volumes:
   appdata:
   sockdata:
   dbdata:
+    labels:
+      io.magelens.checkout: ${MAGELENS_CHECKOUT:?Use bin/application-compose}
   node_modules:
   composerdata:
   ssldata:

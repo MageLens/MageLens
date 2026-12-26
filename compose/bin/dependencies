@@ -81,3 +81,34 @@ select_php() {
     APPLICATION_PHP_IMAGE="magelens-php-base:${PHP_VERSION}-markshust${MARKSHUST_DOCKER_MAGENTO_VERSION}"
     export PHP_IMAGE="$image" PHP_VERSION MAGELENS_PHP_SERIES="$series"
 }
+
+# Host commands need Core before the runner or node_modules exists. Cache only
+# the archive and check its pinned digest before reading any shell code.
+verified_core_archive() {
+    local cache="${XDG_CACHE_HOME:-$HOME/.cache}/magelens/core" archive temporary= digest
+    archive="$cache/$CORE_SHA512.tar.gz"
+    if [[ ! -f "$archive" ]]; then
+        mkdir -p "$cache" || return 1
+        temporary=$(mktemp "$cache/download.XXXXXX") || return 1
+        if ! wget -q --timeout=30 --tries=3 -O "$temporary" "https://codeload.github.com/MageLens/Core/tar.gz/refs/tags/v$CORE_VERSION"; then
+            rm -f "$temporary"
+            printf 'Could not download Core v%s.\n' "$CORE_VERSION" >&2
+            return 1
+        fi
+    fi
+    digest=$(openssl dgst -sha512 < "${temporary:-$archive}") || return 1
+    if [[ "${digest##* }" != "$CORE_SHA512" ]]; then
+        rm -f "${temporary:-$archive}"
+        printf 'Core archive checksum mismatch. Retry to download it again.\n' >&2
+        return 1
+    fi
+    if [[ -n "${temporary:-}" ]]; then mv "$temporary" "$archive" || return 1; fi
+    printf '%s\n' "$archive"
+}
+
+source_core() {
+    local archive script
+    archive=$(verified_core_archive) || return 1
+    script=$(tar -xOzf "$archive" "Core-$CORE_VERSION/$1") || return 1
+    source /dev/stdin <<< "$script"
+}

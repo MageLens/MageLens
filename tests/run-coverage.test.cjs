@@ -18,7 +18,7 @@ function workflow(t, args = [], failure = '', interrupted = false, runner = 'cyp
     t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
     for (const name of ['bin', '.runtime', 'coverage']) fs.mkdirSync(path.join(directory, name));
     fs.copyFileSync(projectFile('dependencies.yaml'), path.join(directory, 'dependencies.yaml'));
-    for (const file of ['common', 'dependencies', 'run-coverage', 'coverage-cleanup', 'environment', 'project.cjs', 'public-report.cjs']) {
+    for (const file of ['common', 'dependencies', 'run-coverage', 'coverage-cleanup', 'project.cjs', 'public-report.cjs']) {
         fs.copyFileSync(projectFile('bin', file), path.join(directory, 'bin', file));
     }
     fs.writeFileSync(path.join(directory, '.runtime/installed'), installedVersion + '\n');
@@ -596,8 +596,12 @@ if (runner === 'playwright') {
             workflow.env = {TEST_MODE: '', TEST_MAGENTO_MODE: magento, MAGELENS_STORE_ADAPTER: adapter};
             t.after(() => { delete workflow.env; });
             const result = workflow(t, [], '', false, runner, currentRuntime, directory => {
-                fs.mkdirSync(path.join(directory, 'docker', adapter), {recursive: true});
-                fs.writeFileSync(path.join(directory, 'docker', adapter, 'adapter.sh'), 'source "$ROOT/bin/environment"\n');
+                fs.appendFileSync(path.join(directory, 'bin/common'), `
+source_core() {
+    [[ "$1" == environment-adapter/v1/${adapter}.sh ]] || return 1
+    source ${JSON.stringify(require.resolve('@magelens/core/environment-adapter/v1/markshust.sh'))}
+}
+`);
                 fs.mkdirSync(path.join(directory, '.runtime/workflow.lock'));
                 fs.mkdirSync(path.join(directory, `.runtime/${adapter}-session`));
                 fs.symlinkSync('../workflow.lock', path.join(directory, `.runtime/${adapter}-session/workflow.lock`));

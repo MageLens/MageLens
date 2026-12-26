@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {spawnSync} = require('node:child_process');
-const helper = projectFile('bin/application-domain');
+const helper = projectFile('bin/compose-project');
 
 function fixture(t, content = 'COMPOSE_PROJECT_NAME=customer\nAPPLICATION_HTTPS_PORT=8443\n') {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-domain-'));
