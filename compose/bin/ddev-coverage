@@ -292,9 +292,9 @@ require_no_mutagen
 runner_exec node bin/prepare.cjs --plain
 context=$MAGELENS_DDEV_PROJECT/.ddev/web-build
 mkdir "$context/magelens"
-cp docker/php/{composer.json,composer.lock,coverage.ini,collect.php,php-layout-compatibility.php,collection.php,opentelemetry-receiver-filter.patch} "$context/magelens/"
+cp docker/php/{fetch-php-coverage.sh,coverage.ini,collect.php,php-layout-compatibility.php,collection.php,opentelemetry-receiver-filter.patch} "$context/magelens/"
 {
-    for key in PCOV_VERSION OPENTELEMETRY_VERSION OPENTELEMETRY_SHA256 MAGERUN_VERSION MAGERUN_SHA256; do
+    for key in CORE_VERSION CORE_SHA512 OPENTELEMETRY_VERSION OPENTELEMETRY_SHA256 MAGERUN_VERSION MAGERUN_SHA256; do
         printf 'ARG %s=%s\n' "$key" "${!key}"
     done
     cat docker/ddev/Dockerfile
@@ -303,7 +303,7 @@ write_overlay prepared
 require_no_mutagen
 ddev_project restart -y >&2
 require_no_mutagen
-[[ $(php_exec php -r 'echo phpversion("pcov");') == "$PCOV_VERSION" ]] || fail 'The DDEV web image does not load the MageLens PCOV build.'
+php_exec php /opt/php-coverage/verify.php /opt/report/vendor/autoload.php || fail 'The DDEV web image does not load the MageLens PCOV build.'
 touch "$session/application"
 export MAGELENS_STORE_ADAPTER=ddev MAGELENS_STORE_SOURCE="$source_dir"
 # The child inherits the lock until its identity is published, even if the

@@ -18,7 +18,8 @@ stop_coverage_suite() {
 
 stop_coverage_collection() {
     if [[ -f coverage/.active-run ]]; then
-        php_exec php /application/docker/php/collection.php stop
+        # An interrupted session may still use an older image without the checkout's PHP dependencies.
+        php_exec php /opt/application/collection.php stop
     fi
 }
 

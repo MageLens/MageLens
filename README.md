@@ -203,6 +203,8 @@ These requirements apply when MageLens creates the store with Docker Compose.
 
 Magento Open Source installation uses Mark Shust's `bin/setup-composer-auth`. It reuses Composer credentials from the container or host, or asks for **Username** (public key) and **Password** (private key). Credentials are stored in the local `composerdata` Docker volume. Mage-OS skips this step. To configure Marketplace credentials separately after the PHP service starts, run `bin/setup-composer-auth`.
 
+Magento Open Source 2.4.9 requires Predis 2.x. For local development, the installer allows this dependency despite advisories about [client options](https://github.com/predis/predis/security/advisories/GHSA-wq5p-q267-q2qv) and [TLS on discovered nodes](https://github.com/predis/predis/security/advisories/GHSA-694h-p8j6-pw4j). Keep the local Redis configuration and use trusted client options. Run `bin/composer audit` to review the findings.
+
 By default, the installer adds the domain to your hosts file and uses Mark Shust's SSL tools to configure a trusted local HTTPS certificate. These steps request your system password when needed. With `--container-only`, the installer creates a self-signed certificate for the containers. The application and live viewer bind to `127.0.0.1`.
 
 ## Coverage reports
@@ -257,10 +259,10 @@ This is the single place to choose the main dependency versions:
 | Mark Shust Docker Magento PHP recipe and service images | `MARKSHUST_DOCKER_MAGENTO_VERSION` |
 | Official PHP 8.5 and 8.4 base images | `PHP_IMAGE`, `PHP_IMAGE_84` |
 | Composer in the PHP image | `COMPOSER_VERSION` |
-| [PCOV fork](https://github.com/MageLens/PCOV) / PIE installer | `PCOV_VERSION` / `PIE_VERSION` |
+| [PCOV fork](https://github.com/MageLens/PCOV) and php-code-coverage | `CORE_VERSION` |
 | OpenTelemetry PHP extension for XML runtime hooks | `OPENTELEMETRY_VERSION` / `OPENTELEMETRY_SHA256` |
 | Cypress | `CORE_VERSION` (includes the compatible source build) |
-| Playwright | `PLAYWRIGHT_VERSION` |
+| Playwright | `CORE_VERSION` |
 | n98-magerun2 for CLI tests | `MAGERUN_VERSION` / `MAGERUN_SHA256` |
 | Hyvä CSP theme | `HYVA_VERSION` |
 | Cypress JavaScript coverage adapter | `CYPRESS_CODE_COVERAGE_VERSION` |
@@ -273,7 +275,7 @@ This is the single place to choose the main dependency versions:
 
 Use exact release versions and keep values quoted. `RUNNER_IMAGE` is an image with a version tag. PHP images use `php:X.Y.Z-fpm-bookworm`, optionally pinned with `@sha256:<digest>`. Choose a PHP version supported by both the selected Mark Shust release and your platform. The defaults pair Magento Open Source 2.4.9 and Mage-OS 4.2.0, which share the same Magento foundation.
 
-The PHP image uses PIE 1.5.9 to install PCOV 2.1.4. The service update includes MariaDB 11.8. Back up your database and review the upgrade before rerunning the installer with your saved platform, theme, runner, PHP and mode selections.
+MageLens Core compiles PCOV from source during the PHP image build. The service update includes MariaDB 11.8. Back up your database and review the upgrade before rerunning the installer with your saved platform, theme, runner, PHP and mode selections.
 
 The installer updates `package.json` and `package-lock.json` for your selected runner and coverage tools. You do not need to install Cypress or Playwright separately. Hyvä upgrades also require a matching package list in `docker/php/hyva-packages.json` for the selected `HYVA_VERSION`.
 
@@ -412,7 +414,7 @@ No. MageLens installs a local developer environment with coverage instrumentatio
 Thank you to [Mark Shust](https://github.com/markshust) for creating and maintaining [Docker Magento](https://github.com/markshust/docker-magento), the Docker foundation that MageLens builds on.
 
 - [Magento template coverage](https://github.com/MageLens/MagentoTemplateCoverage): the standalone Cypress/Playwright template collector used here.
-- [PCOV fork](https://github.com/MageLens/PCOV): PHP line coverage with native export and manifest reuse, selected in `dependencies.yaml`.
+- [PCOV fork](https://github.com/MageLens/PCOV): PHP line coverage with native export and manifest reuse, selected by `CORE_VERSION` in `dependencies.yaml`.
 - [Magento 2 and Adobe Commerce PhpStorm plugin](https://github.com/VitaliyBoyko/magento2-phpstorm-plugin): code navigation, inspections, generators and Magento MCP tools for working with the source.
 
 For reproducible setup or reporting problems, [open an issue](https://github.com/MageLens/MageLens/issues) with the MageLens version, platform, theme, runner and relevant diagnostics. See [releases](https://github.com/MageLens/MageLens/releases) and the [changelog](CHANGELOG.md) for version changes.

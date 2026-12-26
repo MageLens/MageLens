@@ -161,7 +161,8 @@ test('PHP artifact downloads retry HTTP 504 and fail immediately on HTTP 404', a
     const {promisify} = require('node:util');
     // Exercise the release downloads even when a source preview replaces them in CI.
     const recipe = execFileSync('git', ['show', 'HEAD:compose/docker/php/Dockerfile'], {cwd: path.join(__dirname, '..'), encoding: 'utf8'});
-    const commands = [...recipe.matchAll(/curl ([^\n]+?) "https:[^"]+" -o/g)].map(match => match[1].split(' '));
+    const downloads = recipe + '\n' + fs.readFileSync(path.join(root, 'docker/php/fetch-php-coverage.sh'), 'utf8');
+    const commands = [...downloads.replaceAll('\\\n', ' ').matchAll(/curl ([^\n]+?) "https:[^"]+" -o/g)].map(match => match[1].trim().split(/\s+/));
     assert.equal(commands.length, 2);
     let status, calls;
     const server = http.createServer((request, response) => {
