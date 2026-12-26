@@ -151,7 +151,7 @@ esac
 case "\${1:-}" in
     '') cat >/dev/null; echo 'https://shop.ddev.site/' ;;
     /opt/php-coverage/verify.php) test "$2" = /opt/report/vendor/autoload.php ;;
-    */collection.php) rm "$WORKSPACE/coverage/.active-run" ;;
+    /opt/application/collection.php) test "$2" = stop && rm "$WORKSPACE/coverage/.active-run" ;;
     */project-hooks.php) ;;
     *) exit 2 ;;
 esac

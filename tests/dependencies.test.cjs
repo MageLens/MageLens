@@ -553,7 +553,7 @@ exit "$REPORT_EXIT"
             'Record the compiled DI provenance after the deployment');
         assert.ok(calls.indexOf(deploy) < calls.indexOf(provenance));
     }
-    assert.equal(fs.readFileSync(path.join(directory, '.runtime/installed'), 'utf8'), '7\n');
+    assert.equal(fs.readFileSync(path.join(directory, '.runtime/installed'), 'utf8'), '8\n');
 });
 }
 }
