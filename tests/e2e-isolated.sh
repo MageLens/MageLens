@@ -251,7 +251,7 @@ fi
         ./bin/application-compose exec -T phpfpm test ! -f /var/www/.composer/auth.json
     fi
     ./bin/runner node tests/dependencies.test.cjs
-    ./bin/application-compose exec -T -e MAGELENS_REPORT_DATA=/application/docker/php/report-data.php phpfpm \
+    ./bin/application-compose exec -T phpfpm \
         php -d pcov.directory=/tmp -d pcov.exclude= /application/docker/php/e2e/php-report.test.php
     ./bin/application-compose exec -T phpfpm php /var/www/html/app/code/Application/Blog/Test/Configuration/merge.test.php
     if [[ "$runner" == playwright ]]; then ./bin/runner node tests/verify-block-loader.cjs; fi

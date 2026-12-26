@@ -8,15 +8,16 @@ USER root
 ENV COMPOSER_ALLOW_SUPERUSER=1
 ARG EXPECTED_PHP_VERSION
 RUN php -r 'if (PHP_VERSION !== $argv[1]) { fwrite(STDERR, "Unexpected PHP version: " . PHP_VERSION . "\n"); exit(1); }' "$EXPECTED_PHP_VERSION"
-ARG PIE_VERSION
-ARG PCOV_VERSION
 ARG OPENTELEMETRY_VERSION
 ARG OPENTELEMETRY_SHA256
-# Current supported installation mechanism, pinned to the fork's release.
-RUN curl -fsSL --retry 4 --retry-max-time 120 --connect-timeout 20 --max-time 60 "https://github.com/php/pie/releases/download/${PIE_VERSION}/pie.phar" -o /usr/local/bin/pie \
-    && chmod +x /usr/local/bin/pie \
-    && pie install "magelens/pcov:${PCOV_VERSION}" --no-interaction \
-    && php -r 'if (phpversion("pcov") !== getenv("PCOV_VERSION") || !function_exists("pcov\\export") || extension_loaded("xdebug")) exit(1);'
+ARG CORE_VERSION
+ARG CORE_SHA512
+COPY docker/php/fetch-php-coverage.sh /tmp/
+RUN sh /tmp/fetch-php-coverage.sh
+RUN sh /opt/php-coverage/build-pcov.sh /opt/pcov
+RUN ln -s /opt/pcov/tools /opt/pcov-tools \
+    && echo 'extension=/opt/pcov/pcov.so' > "$PHP_INI_DIR/conf.d/pcov.ini" \
+    && php -r 'if (extension_loaded("xdebug")) exit(1);'
 COPY docker/php/opentelemetry-receiver-filter.patch /tmp/opentelemetry-receiver-filter.patch
 RUN curl -fsSL --retry 4 --retry-max-time 120 --connect-timeout 20 --max-time 60 \
         "https://pecl.php.net/get/opentelemetry-${OPENTELEMETRY_VERSION}.tgz" -o /tmp/opentelemetry.tgz \
@@ -28,15 +29,12 @@ RUN curl -fsSL --retry 4 --retry-max-time 120 --connect-timeout 20 --max-time 60
     && cd / && rm -r /tmp/otel /tmp/opentelemetry.tgz /tmp/opentelemetry-receiver-filter.patch \
     && docker-php-ext-enable opentelemetry \
     && php -r 'if (phpversion("opentelemetry") !== getenv("OPENTELEMETRY_VERSION") || !function_exists("OpenTelemetry\\Instrumentation\\hook_post_for_receiver")) exit(1);'
-RUN mkdir /opt/pcov-tools \
-    && curl -fsSL --retry 4 --retry-max-time 120 --connect-timeout 20 --max-time 60 "https://codeload.github.com/MageLens/PCOV/tar.gz/refs/tags/v${PCOV_VERSION}" -o /tmp/pcov.tar.gz \
-    && tar xzf /tmp/pcov.tar.gz --strip-components=2 -C /opt/pcov-tools --wildcards '*/tools/*' \
-    && rm /tmp/pcov.tar.gz
 # Magento is installed with upstream's Composer workflow at runtime. Marketplace
 # credentials and application source never become part of this image.
 WORKDIR /opt/report
-COPY docker/php/composer.json docker/php/composer.lock ./
-RUN composer install --no-dev --prefer-dist --no-interaction --no-progress
+RUN cp /opt/php-coverage/composer.json /opt/php-coverage/composer.lock ./ \
+    && composer install --no-dev --no-plugins --no-scripts --prefer-dist --no-interaction --no-progress \
+    && php /opt/php-coverage/verify.php /opt/report/vendor/autoload.php
 COPY --chmod=0644 docker/php/coverage.ini /usr/local/etc/php/conf.d/zz-application-coverage.ini
 RUN install -d -m 0755 /opt/application
 COPY --chmod=0644 docker/php/collect.php /opt/application/collect.php

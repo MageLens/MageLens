@@ -9,19 +9,18 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {execFileSync, spawnSync} = require('node:child_process');
-const {source} = require('@magelens/core/browser-runner');
+const {runnerVersions} = require('@magelens/core/browser-runner/v1');
 const {syncDependencies, stageCore} = require(projectFile('bin/sync-dependencies.cjs'));
 const {verifyInstalledDependencies} = require('./verify-e2e.cjs');
 const root = projectFile();
 const yaml = fs.readFileSync(path.join(root, 'dependencies.yaml'), 'utf8');
-const configured = key => key === 'CYPRESS_VERSION' ? source.version : yaml.match(new RegExp(`^${key}: \"([^\"]+)\"`, 'm'))[1];
+const configured = key => yaml.match(new RegExp(`^${key}: \"([^\"]+)\"`, 'm'))[1];
 const phpVersion = configured('PHP_IMAGE').match(/^php:([0-9]+\.[0-9]+\.[0-9]+)-/)[1];
 const phpBase = (version = phpVersion, upstream = configured('MARKSHUST_DOCKER_MAGENTO_VERSION')) => `magelens-php-base:${version}-markshust${upstream}`;
 const composerInstall = 'RUN curl -sS https://getcomposer.org/installer | php -- --version=2.9.8 --install-dir=/usr/local/bin --filename=composer';
 const browserVersions = {
     ISTANBUL_LIB_REPORT_VERSION: '3.0.1',
     ISTANBUL_REPORTS_VERSION: '3.2.0',
-    PLAYWRIGHT_VERSION: '1.64.1',
     CYPRESS_GLOBBY_VERSION: '11.1.0', TEMPLATE_COVERAGE_VERSION: '1.5.2',
     CYPRESS_CODE_COVERAGE_VERSION: '4.1.0', ISTANBUL_LIB_COVERAGE_VERSION: '3.2.3',
     ISTANBUL_LIB_INSTRUMENT_VERSION: '6.0.4', NYC_VERSION: '18.0.1', HTML_VALIDATE_VERSION: '11.21.0',
@@ -37,13 +36,15 @@ const browserPackages = {
     MUSTACHE_VERSION: 'mustache', CORE_VERSION: '@magelens/core'
 };
 const manifestPin = (key, version) => {
+    if (runnerVersions[browserPackages[key]]) return '*';
     if (key === 'CORE_VERSION') return 'https://codeload.github.com/MageLens/Core/tar.gz/refs/tags/v' + version;
     if (key === 'CYPRESS_GLOBBY_VERSION') return 'npm:globby@' + version;
     return version;
 };
-const lockedPin = pin => {
+const lockedPin = (pin, name) => {
+    if (pin === '*') return {version: runnerVersions[name]};
     if (pin.startsWith('https://codeload.github.com/')) {
-        return {peerDependencies: {cypress: source.version}, resolved: pin, version: pin.split('/').at(-1).slice(1), integrity: 'sha512-' + Buffer.from(configured('CORE_SHA512'), 'hex').toString('base64')};
+        return {peerDependencies: runnerVersions, resolved: pin, version: pin.split('/').at(-1).slice(1), integrity: 'sha512-' + Buffer.from(configured('CORE_SHA512'), 'hex').toString('base64')};
     }
     if (pin.startsWith('npm:')) {
         const separator = pin.lastIndexOf('@');
@@ -68,13 +69,16 @@ function checkDependencyContext(directory, runner) {
     assert.deepEqual(lock.packages[''].devDependencies, manifest.devDependencies);
     for (const [key, name] of selected) {
         const local = key === 'TEMPLATE_COVERAGE_VERSION' && manifest.devDependencies[name] === 'file:.runtime/template-coverage.tgz';
-        const expected = local ? manifest.devDependencies[name] : manifestPin(key, configured(key));
+        const expected = local ? manifest.devDependencies[name] : manifestPin(key, runnerVersions[name] ?? configured(key));
         assert.equal(manifest.devDependencies[name], expected, name);
         const entry = lock.packages[`node_modules/${name}`];
         if (key === 'CORE_VERSION') {
             assert.equal(entry.resolved, expected);
             assert.equal(entry.version, configured(key));
             assert.equal(entry.integrity, 'sha512-' + Buffer.from(configured('CORE_SHA512'), 'hex').toString('base64'));
+            for (const [runner, version] of Object.entries(runnerVersions)) assert.equal(entry.peerDependencies[runner], version);
+        } else if (runnerVersions[name]) {
+            assert.equal(entry.version, runnerVersions[name]);
         } else if (key === 'CYPRESS_GLOBBY_VERSION') {
             assert.equal(entry.name, 'globby');
             assert.equal(entry.version, configured(key));
@@ -106,7 +110,7 @@ test('committed browser dependencies and locks match the central version setting
     checkDependencyContext(root, runtimeRunner());
 });
 test('the bundled host adapter matches the pinned Core package byte for byte', () => {
-    const upstream = require.resolve('@magelens/core/environmentAdapter/v1/markshust.sh');
+    const upstream = require.resolve('@magelens/core/environment-adapter/v1/markshust.sh');
     assert.deepEqual(fs.readFileSync(path.join(root, 'bin/environment')), fs.readFileSync(upstream));
 });
 test('contributor tooling and the selected runtime validate their own runner and shared pins', () => {
@@ -117,6 +121,8 @@ test('contributor tooling and the selected runtime validate their own runner and
 test('E2E verifies installed versions and the identities of pinned tarballs and aliases', t => {
     const directory = workspace(t);
     const dependencies = {
+        'cypress': '*',
+        '@playwright/test': '*',
         'html-validate': '11.24.0',
         '@magelens/core': manifestPin('CORE_VERSION', '0.1.0'),
         '@magelens/cypress-globby': manifestPin('CYPRESS_GLOBBY_VERSION', '11.1.0'),
@@ -125,6 +131,8 @@ test('E2E verifies installed versions and the identities of pinned tarballs and 
     const packages = {'': {devDependencies: dependencies}};
     fs.writeFileSync(path.join(directory, 'package.json'), JSON.stringify({devDependencies: dependencies}));
     for (const [name, entry] of Object.entries({
+        'cypress': {version: runnerVersions.cypress},
+        '@playwright/test': {version: runnerVersions['@playwright/test']},
         'html-validate': {version: dependencies['html-validate']},
         '@magelens/core': lockedPin(dependencies['@magelens/core']),
         '@magelens/cypress-globby': lockedPin(dependencies['@magelens/cypress-globby']),
@@ -138,6 +146,15 @@ test('E2E verifies installed versions and the identities of pinned tarballs and 
     const lockPath = path.join(directory, 'package-lock.json');
     fs.writeFileSync(lockPath, JSON.stringify({packages}));
     assert.doesNotThrow(() => verifyInstalledDependencies(directory));
+
+    for (const [name, version] of Object.entries(runnerVersions)) {
+        const entry = packages['node_modules/' + name];
+        entry.version = '0.0.0';
+        fs.writeFileSync(lockPath, JSON.stringify({packages}));
+        assert.throws(() => verifyInstalledDependencies(directory), /Locked dependency differs/);
+        entry.version = version;
+    }
+    fs.writeFileSync(lockPath, JSON.stringify({packages}));
 
     const alias = 'node_modules/@magelens/cypress-globby';
     const installedAlias = path.join(directory, alias, 'package.json');
@@ -162,7 +179,7 @@ test('E2E verifies installed versions and the identities of pinned tarballs and 
 for (const runner of ['cypress', 'playwright']) {
     test(`contributor checks accept a synchronized ${runner} runtime and reject stale shared pins`, t => {
         const directory = workspace(t);
-        const pins = Object.fromEntries(Object.keys(browserPackages).map(key => [key, configured(key)]));
+        const pins = Object.fromEntries(Object.entries(browserPackages).map(([key, name]) => [key, runnerVersions[name] ?? configured(key)]));
         const fixture = {
             name: 'dependency-context-fixture',
             version: '1.0.0',
@@ -171,7 +188,7 @@ for (const runner of ['cypress', 'playwright']) {
         const writeLock = (context, {version, devDependencies}) => {
             fs.writeFileSync(path.join(context, 'package-lock.json'), JSON.stringify({version, lockfileVersion: 3, packages: {
                 '': {version, devDependencies},
-                ...Object.fromEntries(Object.entries(devDependencies).map(([name, pin]) => ['node_modules/' + name, lockedPin(pin)]))
+                ...Object.fromEntries(Object.entries(devDependencies).map(([name, pin]) => ['node_modules/' + name, lockedPin(pin, name)]))
             }}));
         };
         const createContext = name => {
@@ -238,10 +255,10 @@ test('PHP image pins require the selected series, exact patch version and offici
 test('dependency YAML rejects missing, duplicate, unknown and unsafe values', t => {
     const file = path.join(workspace(t), 'dependencies.yaml');
     for (const content of [
-        yaml.replace(/^PCOV_VERSION:.*\n/m, ''),
+        yaml.replace(/^OPENTELEMETRY_VERSION:.*\n/m, ''),
         yaml.replace(/^COMPOSER_VERSION:.*\n/m, ''),
         select(yaml, {COMPOSER_VERSION: 'latest'}),
-        yaml + 'PCOV_VERSION: "2.1.3"\n',
+        yaml + 'OPENTELEMETRY_VERSION: "1.2.3"\n',
         yaml + 'TYPO_VERSION: "1.2.3"\n',
         select(yaml, {MAGENTO_VERSION: '$(touch /tmp/magelens-must-not-execute)'}),
         yaml + 'CYPRESS_VERSION: "1.0.0"\n',
@@ -259,7 +276,8 @@ test('dependency YAML rejects missing, duplicate, unknown and unsafe values', t 
             yaml.replace(new RegExp(`^${key}:.*\\n`, 'm'), ''),
             select(yaml, {[key]: '^1.0.0'})
         ]),
-        yaml.replace(/^PLAYWRIGHT_VERSION:.*$/m, 'PLAYWRIGHT_VERSION: 1.64.1')
+        yaml + 'PLAYWRIGHT_VERSION: "1.0.0"\n',
+        yaml.replace(/^NYC_VERSION:.*$/m, 'NYC_VERSION: 1.0.0')
     ]) {
         fs.writeFileSync(file, content);
         const result = parse(file);
@@ -348,22 +366,22 @@ test(`${contributor ? 'contributor' : 'runtime'} dependency synchronization pres
         assert.notEqual(options.cwd, directory);
         const manifest = JSON.parse(fs.readFileSync(path.join(options.cwd, 'package.json')));
         const lock = {lockfileVersion: 3, packages: {'': {devDependencies: manifest.devDependencies}}};
-        for (const [name, version] of Object.entries(manifest.devDependencies)) lock.packages[`node_modules/${name}`] = lockedPin(version);
+        for (const [name, version] of Object.entries(manifest.devDependencies)) lock.packages[`node_modules/${name}`] = lockedPin(version, name);
         fs.writeFileSync(path.join(options.cwd, 'package-lock.json'), JSON.stringify(lock));
     };
     const selected = browserVersions;
-    const cypressVersion = source.version;
-    assert.equal(syncDependencies(directory, selected, resolve, {contributor, cypressVersion}), true);
+    const runnerPeers = runnerVersions;
+    assert.equal(syncDependencies(directory, selected, resolve, {contributor, runnerPeers}), true);
     const result = JSON.parse(fs.readFileSync(path.join(directory, 'package.json')));
-    for (const [key, name] of Object.entries(browserPackages)) assert.equal(result.devDependencies[name], !contributor && key === 'PLAYWRIGHT_VERSION' ? undefined : manifestPin(key, key === 'CYPRESS_VERSION' ? cypressVersion : selected[key]));
+    for (const [key, name] of Object.entries(browserPackages)) assert.equal(result.devDependencies[name], !contributor && key === 'PLAYWRIGHT_VERSION' ? undefined : manifestPin(key, selected[key]));
     assert.equal(result.devDependencies.unrelated, '3.0.0');
     assert.deepEqual(result.nyc, {include: ['keep']});
-    assert.equal(syncDependencies(directory, selected, resolve, {contributor, cypressVersion}), false);
+    assert.equal(syncDependencies(directory, selected, resolve, {contributor, runnerPeers}), false);
     assert.equal(resolutions, 1, 'An unchanged rerun must not resolve dependencies again');
 
     const installedLock = JSON.parse(fs.readFileSync(path.join(directory, 'package-lock.json')));
     const changedArchive = {...selected, CORE_SHA512: 'ff'.repeat(64)};
-    assert.throws(() => syncDependencies(directory, changedArchive, resolve, {contributor, cypressVersion}), /npm did not resolve the configured @magelens\/core/);
+    assert.throws(() => syncDependencies(directory, changedArchive, resolve, {contributor, runnerPeers}), /npm did not resolve the configured @magelens\/core/);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(directory, 'package-lock.json'))), installedLock);
 });
 }
@@ -375,7 +393,7 @@ test('failed dependency resolution preserves the working manifest and lock', t =
     const original = files.map(file => fs.readFileSync(path.join(directory, file), 'utf8'));
     assert.throws(() => syncDependencies(directory,
         browserVersions,
-        () => { throw new Error('Registry unavailable'); }, {cypressVersion: source.version}), /Registry unavailable/);
+        () => { throw new Error('Registry unavailable'); }, {runnerPeers: runnerVersions}), /Registry unavailable/);
     assert.deepEqual(files.map(file => fs.readFileSync(path.join(directory, file), 'utf8')), original);
 });
 
@@ -393,7 +411,7 @@ test(`installer selects ${platform}/${theme}/${runner}${demo ? ' demo' : ''} in 
     const phpSeries = containerOnly ? '8.4' : '8.5';
     const selectedPhp = containerOnly ? '8.4.27' : phpVersion;
     fs.writeFileSync(path.join(directory, 'dependencies.yaml'), select(yaml, {MARKSHUST_DOCKER_MAGENTO_VERSION: '54.0.0', MAGENTO_VERSION: '2.4.9',
-        PCOV_VERSION: '2.2.0', PHP_IMAGE_84: 'php:8.4.27-fpm-bookworm', ...browserVersions,
+        PHP_IMAGE_84: 'php:8.4.27-fpm-bookworm', ...browserVersions,
         RUNNER_IMAGE: 'cypress/base:24.16.0'}));
     const recipe = path.join(directory, '.runtime/docker-magento/images/php', phpSeries);
     fs.mkdirSync(recipe, {recursive: true});
@@ -413,7 +431,7 @@ test(`installer selects ${platform}/${theme}/${runner}${demo ? ' demo' : ''} in 
 const fs = require('node:fs');
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({command: require('node:path').basename(process.argv[1]), args,
-    magento: process.env.MAGENTO_VERSION, pcov: process.env.PCOV_VERSION, phpVersion: process.env.PHP_VERSION,
+    magento: process.env.MAGENTO_VERSION, core: process.env.CORE_VERSION, phpVersion: process.env.PHP_VERSION,
     platform: process.env.MAGELENS_PLATFORM, platformVersion: process.env.MAGELENS_PLATFORM_VERSION,
     templates: process.env.TEMPLATE_COVERAGE_VERSION,
     browserVersions: Object.fromEntries(${JSON.stringify(Object.keys(browserVersions))}.map(key => [key, process.env[key]])),
@@ -459,6 +477,7 @@ exit "$REPORT_EXIT"
     assert.ok(sync.args.includes(bootstrapImage), 'Bootstrap must use the selected runner base');
     assert.equal(sync.args[sync.args.indexOf('--pull') + 1], 'never', 'Dependency synchronization must use the successfully pulled image');
     assert.ok(!sync.args.includes('CYPRESS_VERSION'), 'Core alone pins Cypress');
+    assert.ok(!sync.args.includes('PLAYWRIGHT_VERSION'), 'Core alone pins Playwright');
     assert.equal(sync.templates, '1.5.2');
     assert.deepEqual(sync.browserVersions, browserVersions);
     for (const key of Object.keys(browserVersions)) assert.ok(sync.args.includes(key), `Container must receive ${key}`);
@@ -480,7 +499,7 @@ exit "$REPORT_EXIT"
     assert.equal(build.platformVersion, platform === 'mageos' ? configured('MAGEOS_VERSION') : '2.4.9');
     assert.equal(fs.existsSync(path.join(directory, '.runtime/compose.runner.yaml')), false, 'Retire the overlay that hid the Playwright viewer');
     assert.equal(build.magento, '2.4.9');
-    assert.equal(build.pcov, '2.2.0');
+    assert.equal(build.core, browserVersions.CORE_VERSION);
     assert.equal(build.php, phpBase(selectedPhp, '54.0.0'));
     assert.equal(build.phpVersion, selectedPhp);
     assert.ok(calls.indexOf(sync) < calls.indexOf(build));
@@ -534,7 +553,7 @@ exit "$REPORT_EXIT"
             'Record the compiled DI provenance after the deployment');
         assert.ok(calls.indexOf(deploy) < calls.indexOf(provenance));
     }
-    assert.equal(fs.readFileSync(path.join(directory, '.runtime/installed'), 'utf8'), '7\n');
+    assert.equal(fs.readFileSync(path.join(directory, '.runtime/installed'), 'utf8'), '8\n');
 });
 }
 }

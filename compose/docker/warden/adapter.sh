@@ -67,7 +67,7 @@ warden_require_healthy() {
                     'running healthy') ;;
                     'running starting'|'running unhealthy') pending=1 ;;
                     *)
-                        printf 'MageLens requires a running %s service with a health check.\n' "$service" >&2
+                        printf 'The %s service must be running with a health check.\n' "$service" >&2
                         return 1 ;;
                 esac
             done <<< "$states"

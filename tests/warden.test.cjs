@@ -11,7 +11,7 @@ const {overlay} = require('../compose/docker/warden/overlay.cjs');
 const shim = path.resolve(__dirname, '../compose/docker/warden/magelens-warden-compose');
 
 test('Warden uses the exact adapter from the pinned Core package', () => {
-    const core = require.resolve('@magelens/core/environmentAdapter/v1/warden.sh');
+    const core = require.resolve('@magelens/core/environment-adapter/v1/warden.sh');
     assert.deepEqual(fs.readFileSync(core), fs.readFileSync(path.resolve(__dirname, '../compose/docker/warden/adapter.sh')));
 });
 
@@ -171,7 +171,7 @@ if (command === 'compose') {
             console.log('172.20.0.5 STREAM app.shop.test');
         } else if (options[2] === 'timeout') {
             if (databaseProbes() <= unavailable) process.exit(1);
-        } else if (options.includes('/application/docker/php/collection.php')) {
+        } else if (options.includes('/opt/application/collection.php') && options.at(-1) === 'stop') {
             fs.unlinkSync(__dirname + '/workspace/coverage/.active-run');
         } else if (options.includes('/application/docker/php/project-hooks.php')) {
             if (databaseProbes() <= unavailable) process.exit(1);
@@ -433,7 +433,7 @@ test('Warden recovery waits for the restarted database before cleaning fixtures'
     assert.equal(probes.length, 3);
     const order = [commands.findIndex(call => call.includes('start') && call.at(-1) === 'opensearch'),
         commands.findIndex(call => call.includes('up') && call.at(-1) === 'php-fpm'),
-        commands.findIndex(call => call.includes('/application/docker/php/collection.php')),
+        commands.findIndex(call => call.includes('/opt/application/collection.php')),
         ...probes,
         commands.findIndex(call => call.includes('/application/docker/php/project-hooks.php')),
         commands.findIndex(call => call.includes('up') && call.at(-1) === 'nginx')];

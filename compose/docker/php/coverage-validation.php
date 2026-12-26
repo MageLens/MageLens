@@ -6,6 +6,8 @@
  */
 declare(strict_types=1);
 
+use MageLens\Core\PhpCoverage\V1 as Php;
+
 // Only these component names can appear in diagnostics. The complete identity
 // comparison remains authoritative even for unknown or future components.
 function coverageDeploymentDifference(array $before, array $after): string
@@ -51,6 +53,50 @@ function coverageValidation(array $run, string $gate, ?string $failure): void
     if ($failure !== null) exit(65);
 }
 
+function coverageCollectionFailureSummary(array $files): string
+{
+    // Raw failures can contain private paths or exception arguments. Publish
+    // only fixed collector reasons, never arbitrary error text.
+    $known = [
+        'Cached Admin structure differs from current XML provenance; use --refresh-cache',
+        'Admin field source metadata was not observed before rendering',
+        'Configuration changed during collection',
+        'Cannot attribute Admin field rendering',
+        'Cannot attribute Admin field source metadata',
+        'Cannot initialize XML runtime hooks',
+        'XML collector did not initialize',
+        'Cannot attribute native XML family effect',
+        'Layout evidence exceeded 32768 distinct events in one request',
+        'Cannot record the XML collection failure',
+        'Unsupported Magento interceptor trait for plugin coverage',
+        'Runtime Magento plugin registrations or chains differ from current XML provenance; use --refresh-cache',
+        'Cannot bind native Magento plugin lookup to prepared provenance',
+        'Cannot attribute native Magento plugin callback entry',
+        'Native plugin callback hook was bypassed',
+        'Native generated plugin getter hook was bypassed',
+        'Generated plugin interceptor differs from XML provenance; regenerate Magento interceptors',
+        'Unbalanced native plugin dispatch hooks',
+        'Unbalanced native plugin callback context',
+        'Native plugin execution hooks failed their self-check',
+        'Native PCOV export failed',
+        'VitaliyBoyko PCOV native export is unavailable',
+        'Cannot compress the PHP coverage record',
+    ];
+    $reasons = [];
+    $unknown = 0;
+    foreach ($files as $file) {
+        $text = @file_get_contents($file, false, null, 0, 16384);
+        $matched = false;
+        foreach ($known as $reason) if (is_string($text) && str_contains($text, $reason)) {
+            $reasons[$reason] = true;
+            $matched = true;
+        }
+        if (!$matched) $unknown++;
+    }
+    if ($unknown) $reasons['Other collector failures: ' . $unknown] = true;
+    return count($files) . ' failed request records' . ($reasons ? ': ' . implode('; ', array_keys($reasons)) : '');
+}
+
 // A later configuration restore cannot reconstruct failed request records.
 // Read both collectors before a fatal PHP failure can stop reporting.
 function coverageReportRecords(array &$run, ?string $storage): array
@@ -63,7 +109,7 @@ function coverageReportRecords(array &$run, ?string $storage): array
         recordCoverageValidation($run, 'xmlCollection', "Failed XML collection. $summary");
         fwrite(STDERR, "XML collection failed: $summary\n");
     }
-    $records = $errors ? [] : coverageRecords($directory, $storage);
+    $records = $errors ? [] : Php\recordPaths($directory, $storage);
     if (!$records) {
         $failure = 'Missing or failed PHP collection. ' . coverageCollectionFailureSummary($errors);
         coverageValidation($run, 'phpCollection', "$failure. Inspect coverage/raw/php and PHP-FPM logs.");

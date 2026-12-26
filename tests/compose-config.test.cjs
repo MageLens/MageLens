@@ -40,7 +40,7 @@ test('Compose inherits upstream services and uses the rebuilt PHP base with the 
     assert.equal(config.services.opensearch.image, 'fixture/search:4.0');
     assert.equal(config.services.phpfpm.build.args.PHP_IMAGE, phpBase());
     assert.equal(config.services.phpfpm.build.args.EXPECTED_PHP_VERSION, phpVersion);
-    assert.equal(config.services.phpfpm.image, `magelens-php:${configured('MAGENTO_VERSION')}-php${phpVersion}-pcov${configured('PCOV_VERSION')}-markshust${configured('MARKSHUST_DOCKER_MAGENTO_VERSION')}`);
+    assert.equal(config.services.phpfpm.image, `magelens-php:${configured('MAGENTO_VERSION')}-php${phpVersion}-core${configured('CORE_VERSION')}-markshust${configured('MARKSHUST_DOCKER_MAGENTO_VERSION')}`);
     assert.equal(config.services.phpfpm.environment.MAGENTO_VERSION, configured('MAGENTO_VERSION'));
     assert.equal(config.services.phpfpm.environment.MAGELENS_PLATFORM, 'magento');
     assert.equal(config.services.phpfpm.environment.MAGELENS_PLATFORM_VERSION, configured('MAGENTO_VERSION'));

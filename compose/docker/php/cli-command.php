@@ -7,7 +7,9 @@
 
 declare(strict_types=1);
 
-require_once __DIR__ . '/collection.php';
+use MageLens\Core\PhpCoverage\V1 as Php;
+
+require_once '/opt/php-coverage/index.php';
 
 $request = json_decode(stream_get_contents(STDIN), true, flags: JSON_THROW_ON_ERROR);
 $run = $request['run'] ?? '';
@@ -28,8 +30,8 @@ foreach ($args as $arg) {
         throw new InvalidArgumentException('Invalid Magento argument');
     }
 }
-$lock = coverageCollectionLock(LOCK_SH);
-if (trim((string) @file_get_contents('/coverage/.active-run')) !== $run) {
+$lock = (new Php\Collection())->acquire($run);
+if ($lock === null) {
     throw new RuntimeException('This CLI command requires the active coverage run');
 }
 $id = bin2hex(random_bytes(16));

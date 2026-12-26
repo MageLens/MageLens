@@ -254,7 +254,7 @@ base_tag="magelens-warden-base:${base_id#sha256:}"
 docker tag "$base_id" "$base_tag"
 php_image="magelens-warden-php:$MAGELENS_WARDEN_NAME"
 docker build -t "$php_image" -f docker/warden/Dockerfile --build-arg "WARDEN_PHP_IMAGE=$base_tag" --build-arg "WARDEN_RUNTIME_USER=$(docker image inspect --format '{{if .Config.User}}{{.Config.User}}{{else}}root{{end}}' "$base_id")" \
-    --build-arg PCOV_VERSION --build-arg OPENTELEMETRY_VERSION --build-arg OPENTELEMETRY_SHA256 \
+    --build-arg CORE_VERSION --build-arg CORE_SHA512 --build-arg OPENTELEMETRY_VERSION --build-arg OPENTELEMETRY_SHA256 \
     --build-arg MAGERUN_VERSION --build-arg MAGERUN_SHA256 .
 write_overlay() {
     runner_node docker/warden/overlay.cjs "$ROOT" "$source_dir" "$runner_image" "$php_image" "$nginx_image" "$url" "$address" "$LOCAL_UID" "$LOCAL_GID" "$MAGELENS_STORE_RUNNER" > "$session/next.json"

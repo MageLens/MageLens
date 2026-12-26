@@ -4,7 +4,6 @@
 ARG WARDEN_PHP_IMAGE
 FROM ${WARDEN_PHP_IMAGE} AS extensions
 USER root
-ARG PCOV_VERSION
 ARG OPENTELEMETRY_VERSION
 ARG OPENTELEMETRY_SHA256
 WORKDIR /tmp
@@ -30,11 +29,11 @@ RUN version=$(php -r 'echo PHP_VERSION;') \
     && ./configure --prefix=/opt/php-build --disable-all --disable-cgi --disable-phpdbg \
     && make install-build install-headers install-programs \
     && test "$(php-config --version)" = "$version"
-RUN curl -fsSL --retry 3 "https://codeload.github.com/MageLens/PCOV/tar.gz/refs/tags/v${PCOV_VERSION}" -o pcov.tgz \
-    && mkdir pcov && tar xzf pcov.tgz -C pcov --strip-components=1 && cd pcov \
-    && phpize && ./configure && make -j2 && make install \
-    && cp -R tools /opt/pcov-tools && cd .. && rm -rf pcov pcov.tgz \
-    && mkdir -p /opt/warden-extensions && cp "$(php-config --extension-dir)/pcov.so" /opt/warden-extensions/
+ARG CORE_VERSION
+ARG CORE_SHA512
+COPY docker/php/fetch-php-coverage.sh /tmp/
+RUN sh /tmp/fetch-php-coverage.sh
+RUN sh /opt/php-coverage/build-pcov.sh /opt/warden-extensions
 COPY docker/php/opentelemetry-receiver-filter.patch /tmp/opentelemetry-receiver-filter.patch
 RUN curl -fsSL --retry 3 "https://pecl.php.net/get/opentelemetry-${OPENTELEMETRY_VERSION}.tgz" -o otel.tgz \
     && echo "$OPENTELEMETRY_SHA256  otel.tgz" | sha256sum -c - \
@@ -47,17 +46,17 @@ RUN curl -fsSL --retry 3 "https://pecl.php.net/get/opentelemetry-${OPENTELEMETRY
 # Preserve the store's original PHP packages and session-directory permissions.
 FROM ${WARDEN_PHP_IMAGE}
 USER root
-ARG PCOV_VERSION
 ARG OPENTELEMETRY_VERSION
 ARG MAGERUN_VERSION
 ARG MAGERUN_SHA256
-COPY --from=extensions /opt/pcov-tools/ /opt/pcov-tools/
-COPY --from=extensions /opt/warden-extensions/ /tmp/warden-extensions/
+COPY --from=extensions /opt/php-coverage/ /opt/php-coverage/
+COPY --from=extensions /opt/warden-extensions/tools/ /opt/pcov-tools/
+COPY --from=extensions /opt/warden-extensions/*.so /tmp/warden-extensions/
 RUN ext_dir=$(php -r 'echo ini_get("extension_dir");') \
     && cp /tmp/warden-extensions/*.so "$ext_dir/" && rm -r /tmp/warden-extensions \
     && (php -m | grep -qix pcov || echo 'extension=pcov.so' > /etc/php.d/50-magelens-pcov.ini) \
     && (php -m | grep -qix opentelemetry || echo 'extension=opentelemetry.so' > /etc/php.d/51-magelens-otel.ini) \
-    && php -r 'exit(phpversion("pcov") === $argv[1] && function_exists("pcov\\export") && phpversion("opentelemetry") === $argv[2] && function_exists("OpenTelemetry\\Instrumentation\\hook_post_for_receiver") ? 0 : 1);' "$PCOV_VERSION" "$OPENTELEMETRY_VERSION"
+    && php -r 'exit(function_exists("pcov\\export") && phpversion("opentelemetry") === $argv[1] && function_exists("OpenTelemetry\\Instrumentation\\hook_post_for_receiver") ? 0 : 1);' "$OPENTELEMETRY_VERSION"
 RUN probe=$(mktemp -d) \
     && printf '<?php return 1;\n' > "$probe/source.php" \
     && php -d pcov.enabled=1 -d "pcov.directory=$probe" -r ' \
@@ -73,8 +72,9 @@ RUN probe=$(mktemp -d) \
         }' "$probe" \
     && rm -r "$probe"
 RUN install -d -m 0755 /opt/application /opt/report
-COPY --chmod=0644 docker/php/composer.json docker/php/composer.lock /opt/report/
-RUN COMPOSER_ALLOW_SUPERUSER=1 composer2 --working-dir=/opt/report install --no-dev --no-interaction --prefer-dist
+RUN cp /opt/php-coverage/composer.json /opt/php-coverage/composer.lock /opt/report/ \
+    && COMPOSER_ALLOW_SUPERUSER=1 composer2 --working-dir=/opt/report install --no-dev --no-plugins --no-scripts --no-interaction --prefer-dist \
+    && php /opt/php-coverage/verify.php /opt/report/vendor/autoload.php
 COPY --chmod=0644 docker/php/coverage.ini /etc/php.d/98-magelens.ini
 COPY --chmod=0644 docker/php/collect.php docker/php/php-layout-compatibility.php docker/php/collection.php /opt/application/
 RUN printf '\n[www]\nphp_admin_value[auto_prepend_file] = /opt/application/collect.php\npm = static\npm.max_children = 1\n' > /etc/php-fpm.d/zz-magelens.conf \

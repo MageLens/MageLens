@@ -51,18 +51,14 @@ function evidence(root = process.cwd()) {
     return verifyEvidence(expected, actual);
 }
 function pcovRecipe(recipe) {
-    const blocks = [...recipe.matchAll(/^RUN [^\n]*(?:\n[ \t]+[^\n]*)*/gm)].map(match => match[0]);
-    const install = blocks.filter(block => block.includes('pie install "magelens/pcov:'));
-    const tools = blocks.filter(block => block.startsWith('RUN mkdir /opt/pcov-tools'));
-    assert.equal(install.length, 1, 'PCOV preview installation recipe no longer matches');
-    assert.equal(tools.length, 1, 'PCOV preview tools recipe no longer matches');
-    return recipe.replace(install[0],
+    const build = 'RUN sh /opt/php-coverage/build-pcov.sh /opt/pcov';
+    assert.equal(recipe.split('\n').filter(line => line === build).length, 1, 'PCOV preview recipe no longer matches');
+    // Keep Core's Composer lock and runtime version checks for preview builds.
+    return recipe.replace(build,
         'COPY docker/php/dependency-preview-pcov /tmp/pcov-preview\n' +
-        'RUN apt-get update && apt-get install -y --no-install-recommends $PHPIZE_DEPS \\\n' +
-        '    && cd /tmp/pcov-preview && phpize && ./configure --enable-pcov \\\n' +
-        '    && make -j2 && make install && docker-php-ext-enable pcov \\\n' +
-        '    && php -r \'if (phpversion("pcov") !== getenv("PCOV_VERSION") || !function_exists("pcov\\\\export") || extension_loaded("xdebug")) exit(1);\'')
-        .replace(tools[0], 'RUN mkdir /opt/pcov-tools && cp -a /tmp/pcov-preview/tools/. /opt/pcov-tools/ && rm -rf /tmp/pcov-preview');
+        'RUN cd /tmp/pcov-preview && phpize && ./configure --enable-pcov && make -j2 \\\n' +
+        '    && mkdir /opt/pcov && cp -R modules/pcov.so LICENSE tools /opt/pcov/ \\\n' +
+        '    && cd / && rm -r /tmp/pcov-preview');
 }
 function prepare(root = process.cwd()) {
     const entries = configuration(root);
@@ -73,7 +69,7 @@ function prepare(root = process.cwd()) {
     const run = (command, args, cwd = root) => execFileSync(command, args, {cwd, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024});
     const result = {};
     for (const [key, entry] of Object.entries(entries)) {
-        assert.equal(entry.version, pins[key === 'pcov' ? 'PCOV_VERSION' : 'TEMPLATE_COVERAGE_VERSION'], 'Preview must match dependencies.yaml');
+        if (key === 'templateCoverage') assert.equal(entry.version, pins.TEMPLATE_COVERAGE_VERSION, 'Preview must match dependencies.yaml');
         const source = path.join(root, '.runtime', 'dependency-preview-sources', key);
         fs.rmSync(source, {recursive: true, force: true});
         fs.mkdirSync(source, {recursive: true});
