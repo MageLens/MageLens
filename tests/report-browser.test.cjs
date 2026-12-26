@@ -219,6 +219,40 @@ test('only the prepared, zero-hit JavaScript baseline can contribute to a report
     assert.equal(JSON.parse(fs.readFileSync('coverage/javascript-summary.json')).groups.all.statements.covered, 1);
 });
 
+for (const [filter, fails] of [['grep: /@cart/', false], ['projects: [{grepInvert: /@admin/}]', true]]) {
+    test(`Playwright honors ${filter} during execution and report validation`, t => {
+        const {write} = fixture(t);
+        const run = {...JSON.parse(fs.readFileSync('coverage/run.json')), runner: 'playwright'};
+        write('coverage/run.json', JSON.stringify(run));
+        write('playwright.config.cjs', `module.exports = {
+            testMatch: '**/*.spec.js', workers: 1, ${filter},
+            reporter: [[${JSON.stringify(projectFile('playwright/reporter.cjs'))}]]
+        };`);
+        write('cart.spec.js', `
+            const {test} = require('@playwright/test');
+            require('node:fs').readFileSync('coverage/project-fixtures.json');
+            test('opens the cart', {tag: '@cart'}, () => { ${fails ? 'throw new Error("cart failure");' : ''} });
+        `);
+        write('admin.spec.js', `require('@playwright/test').test('logs in @admin', () => { throw new Error('filtered out'); });`);
+        const selection = '.runtime/browser-spec-selection.json';
+        execFileSync(process.execPath, [projectFile('bin/project.cjs'), 'playwright', '--write-selection', selection]);
+        const original = fs.readFileSync(selection, 'utf8');
+        assert.equal(JSON.parse(original).specs.length, 2);
+        write('coverage/project-fixtures.json', '{}');
+        const result = spawnSync(process.execPath, [projectFile('bin/run-playwright.cjs'), '--selection', selection],
+            {encoding: 'utf8', timeout: 30000});
+        assert.equal(result.status, Number(fails), result.stderr);
+        assert.equal(fs.readFileSync(selection, 'utf8'), original);
+        const report = JSON.parse(fs.readFileSync('coverage/playwright-results.json'));
+        assert.deepEqual(report.specs, [path.resolve('cart.spec.js')]);
+        const validate = results => suiteOutcome(run, 'playwright', results, {run: run.id, playwright: result.status}, {snapshots: ['cart']});
+        assert.deepEqual(validate(report).failedTests, fails ? ['opens the cart'] : []);
+        assert.throws(() => validate({...report, specs: [path.resolve('admin.spec.js')]}), /full Playwright suite/);
+        fs.unlinkSync(selection);
+        assert.throws(() => validate(report), /browser-spec-selection/);
+    });
+}
+
 for (const declaration of ['test', 'test.fail']) test(`Playwright ${declaration} cannot collect JavaScript when Chrome fails to launch`, t => {
     const {base, write} = fixture(t);
     const run = {...JSON.parse(fs.readFileSync('coverage/run.json')), runner: 'playwright', incomplete: {xml: 'Configuration drift'}};

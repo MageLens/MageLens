@@ -78,14 +78,34 @@ function cypressSpecFiles() {
     return [...new Set(specs)].sort();
 }
 
-function readSpecSelection(file, runner) {
+function readSelection(file, runner) {
     const selection = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (selection?.runner !== runner || !Array.isArray(selection.specs) || !selection.specs.length ||
         selection.specs.some(spec => typeof spec !== 'string' || !spec.trim() || spec.includes('\0')) ||
         new Set(selection.specs).size !== selection.specs.length) {
         throw new Error('Invalid browser spec selection');
     }
-    return selection.specs;
+    return selection;
+}
+
+function readSpecSelection(file, runner, run) {
+    return expectedSpecs(readSelection(file, runner), run);
+}
+
+function expectedSpecs(selection, run) {
+    if (run === undefined || selection.runner !== 'playwright' || selection.grepSpecs === undefined) return selection.specs;
+    if (!Array.isArray(selection.grepSpecs)) throw new Error('Invalid Playwright grep selection');
+    const plan = readSelection('coverage/playwright-selection.json', 'playwright');
+    const discovered = new Set(selection.specs);
+    const filtered = new Set(selection.grepSpecs);
+    const planned = new Set(plan.specs);
+    // Only a file still present and subject to grep in every project can be absent.
+    const missing = selection.specs.filter(file => !planned.has(file));
+    if (plan.run !== run || plan.specs.some(file => !discovered.has(file)) ||
+        missing.some(file => !filtered.has(file) || !fs.existsSync(file))) {
+        throw new Error('Invalid Playwright selection for this run');
+    }
+    return plan.specs;
 }
 
 function selectsDemo(runner, specs) {
@@ -95,18 +115,29 @@ function selectsDemo(runner, specs) {
     return fs.existsSync(path.join(demo, '.magelens-demo')) && specs.some(file => samples.includes(path.resolve(file)));
 }
 
-async function playwrightSpecFiles() {
+async function playwrightSelection() {
     // Use the pinned Playwright runner's config and file matcher. Unlike test --list,
     // file discovery never evaluates a spec that may need prepared fixture data.
-    const {configLoader} = require('playwright/lib/common');
+    const {configLoader, config: {defaultGrep}} = require('playwright/lib/common');
     const {projectUtils} = require('playwright/lib/runner');
     const config = await configLoader.loadConfigFromFile('playwright.config.cjs');
     const cache = new Map();
-    const specs = new Set();
+    const specs = new Set(), required = new Set();
     for (const project of config.projects) {
-        for (const file of await projectUtils.collectFilesForProject(project, cache)) specs.add(file);
+        const {grep, grepInvert} = project.project;
+        for (const file of await projectUtils.collectFilesForProject(project, cache)) {
+            specs.add(file);
+            if (grep === defaultGrep && !grepInvert) required.add(file);
+        }
     }
-    return [...specs];
+    // A file also selected by an unfiltered project must still run.
+    const selection = {runner: 'playwright', specs: [...specs]};
+    if (required.size !== specs.size) selection.grepSpecs = selection.specs.filter(file => !required.has(file));
+    return selection;
+}
+
+async function playwrightSpecFiles() {
+    return (await playwrightSelection()).specs;
 }
 
 function noSpecsMessage(runner) {
@@ -178,7 +209,8 @@ function nginxConfig(template, environment = process.env) {
     return ports.reduce((config, [key, value]) => config.replaceAll(`__${key}__`, String(Number(value))), template);
 }
 
-module.exports = {discover, files, writeRuntime, writeChanged, nginxConfig, specPatterns, playwrightSpecMatch, cypressSpecFiles, noSpecsMessage, withThemeRoots, isCoverageExcluded, readCoverageConfig, playwrightSpecFiles, readSpecSelection};
+module.exports = {discover, files, writeRuntime, writeChanged, nginxConfig, specPatterns, playwrightSpecMatch, cypressSpecFiles, noSpecsMessage, withThemeRoots, isCoverageExcluded, readCoverageConfig,
+    playwrightSpecFiles, playwrightSelection, readSelection, readSpecSelection, expectedSpecs};
 
 async function main() {
     const [runner, mode, selectionFile] = process.argv.slice(2);
@@ -188,13 +220,13 @@ async function main() {
         console.log(selectsDemo(runner, readSpecSelection(selectionFile, runner)) ? 1 : 0);
         return;
     }
-    const specs = runner === 'playwright' ? await playwrightSpecFiles() : cypressSpecFiles();
-    if (!specs.length) {
+    const selection = runner === 'playwright' ? await playwrightSelection() : {runner, specs: cypressSpecFiles()};
+    if (!selection.specs.length) {
         console.log(noSpecsMessage(runner));
         process.exitCode = 3;
         return;
     }
-    if (mode === '--write-selection') fs.writeFileSync(selectionFile, JSON.stringify({runner, specs}), {flag: 'wx'});
+    if (mode === '--write-selection') fs.writeFileSync(selectionFile, JSON.stringify(selection), {flag: 'wx'});
 }
 
 if (require.main === module) {

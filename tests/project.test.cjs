@@ -9,7 +9,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {discover, specPatterns, cypressSpecFiles, writeRuntime, withThemeRoots, isCoverageExcluded, playwrightSpecFiles} = require(projectFile('bin/project.cjs'));
+const {discover, specPatterns, cypressSpecFiles, writeRuntime, withThemeRoots, isCoverageExcluded,
+    playwrightSpecFiles, playwrightSelection, expectedSpecs} = require(projectFile('bin/project.cjs'));
 const {sourceHashes} = require(projectFile('bin/prepare.cjs'));
 
 test('warm-up visits the homepage and each fixture page once, without assuming an Admin path', () => {
@@ -113,6 +114,30 @@ test('Playwright discovers hidden and configured spec files without loading thei
     assert.deepEqual((await playwrightSpecFiles()).map(file => path.relative(process.cwd(), file)),
         [path.join('playwright', 'e2e', '.hidden', 'fixture.check.ts')]);
     assert.equal(fs.existsSync('coverage/project-fixtures.json'), false);
+});
+
+test('Playwright grep can exclude only existing files selected exclusively by filtered projects', async t => {
+    workspace(t);
+    fs.writeFileSync('playwright.config.cjs', `module.exports = {projects: [
+        {name: 'filtered', grep: /@cart/}, {name: 'all', testMatch: '**/shared.spec.js'}
+    ]};`);
+    const shared = path.resolve('shared.spec.js'), other = path.resolve('other.spec.js');
+    for (const file of [shared, other]) fs.writeFileSync(file, 'throw new Error("Preflight loaded a spec");');
+    const selection = await playwrightSelection();
+    assert.deepEqual(selection.grepSpecs, [other]);
+    fs.mkdirSync('coverage');
+    const writePlan = (run, specs) => fs.writeFileSync('coverage/playwright-selection.json',
+        JSON.stringify({runner: 'playwright', run, specs}));
+    const expected = () => expectedSpecs(selection, 'current');
+    assert.throws(expected, /playwright-selection/);
+    for (const [run, specs] of [['previous', [shared]], ['current', [other]], ['current', [shared, 'extra.spec.js']]]) {
+        writePlan(run, specs);
+        assert.throws(expected, /Invalid Playwright selection/);
+    }
+    writePlan('current', [shared]);
+    assert.deepEqual(expected(), [shared]);
+    fs.unlinkSync(other);
+    assert.throws(expected, /Invalid Playwright selection/);
 });
 
 test('all app/code files participate in source fingerprints regardless of namespace or purpose', t => {

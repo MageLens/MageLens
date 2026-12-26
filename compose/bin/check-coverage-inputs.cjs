@@ -50,7 +50,7 @@ function suiteOutcome(run, suite, results, exits, evidence) {
     const {testOutcome} = require('@magelens/core/browser-suite/v1');
     if (suite !== 'cli' && results.runner !== suite) throw new Error('Unsupported browser results');
     const outcome = testOutcome(results, suite === 'cli' ? {requireDetails: true} : {
-        expectedSpecs: require('./project.cjs').readSpecSelection('.runtime/browser-spec-selection.json', suite)
+        expectedSpecs: require('./project.cjs').readSpecSelection('.runtime/browser-spec-selection.json', suite, run.id)
     });
     const failed = outcome.failed > 0;
     if (!Number.isInteger(exits[suite]) || (exits[suite] !== 0) !== failed || (outcome.status === 'failed') !== failed) {
