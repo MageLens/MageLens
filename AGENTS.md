@@ -16,6 +16,10 @@ Repository commands run from this directory. Run installation, application and c
 
 Follow the [engineering-discipline skill](.agents/skills/engineering-discipline/SKILL.md) for implementation, documentation updates, testing and releases.
 
+## Shared tools
+
+Load shared tools from the pinned Core package. When adopting a tool, delete the local implementation and any tracked copies or fallbacks. Keep only verified loading, project configuration and calls to the public API. Test the integration against the pinned release.
+
 ## Copyright notices
 
 For first-party files owned by Vitalii Boiko, use `Copyright (c)  MageLens` (two spaces before `MageLens`, no years). Keep the existing license identifier and license reference. Apply this format to newly created files and files whose contents are already being changed for the task; leave untouched legacy notices valid. Never modify a file solely to replace its notice or introduce unrelated edits to make it eligible. Preserve third-party copyright notices, contributor credits, author metadata and license text. This attribution wording does not change ownership or licensing terms.

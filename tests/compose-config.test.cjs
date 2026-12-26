@@ -23,7 +23,7 @@ function workspace(t) {
 test('Compose inherits upstream services and uses the rebuilt PHP base with the selected patch', t => {
     if (spawnSync('docker', ['compose', 'version'], {stdio: 'ignore'}).status !== 0) return t.skip('Docker Compose CLI unavailable');
     const directory = workspace(t);
-    for (const file of ['compose.yaml', 'dependencies.yaml', 'bin/common', 'bin/compose-project', 'bin/core-compose.sh', 'bin/dependencies', 'bin/application-compose']) {
+    for (const file of ['compose.yaml', 'dependencies.yaml', 'bin/common', 'bin/compose-project', 'bin/dependencies', 'bin/application-compose']) {
         fs.mkdirSync(path.dirname(path.join(directory, file)), {recursive: true});
         fs.copyFileSync(path.join(root, file), path.join(directory, file));
     }
@@ -78,7 +78,7 @@ test('Compose inherits upstream services and uses the rebuilt PHP base with the 
 
 test('saved prebuilt overrides disable runner builds and retain the portable PHP parent for workspace jobs', t => {
     const directory = workspace(t);
-    for (const file of ['compose.yaml', 'dependencies.yaml', 'bin/common', 'bin/compose-project', 'bin/core-compose.sh', 'bin/dependencies', 'bin/application-compose']) {
+    for (const file of ['compose.yaml', 'dependencies.yaml', 'bin/common', 'bin/compose-project', 'bin/dependencies', 'bin/application-compose']) {
         fs.mkdirSync(path.dirname(path.join(directory, file)), {recursive: true});
         fs.copyFileSync(path.join(root, file), path.join(directory, file));
     }

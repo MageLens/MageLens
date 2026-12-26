@@ -196,7 +196,7 @@ Add `--cypress` to run the Cypress specs instead of Playwright.
 ## Requirements
 
 These requirements apply when MageLens creates the store with Docker Compose.
-- Docker Engine/Desktop with Compose **2.24.4+**, running Linux containers; Git, Bash, wget, and tar.
+- Docker Engine/Desktop with Compose **2.24.4+**, running Linux containers; Git, Bash, wget, OpenSSL and tar. The first use of a Core host tool needs network access. Later runs verify and reuse the archive in `${XDG_CACHE_HOME:-$HOME/.cache}/magelens/core`.
 - See the [wiki roadmap](https://github.com/MageLens/MageLens/wiki/Roadmap) for official host support and the configurations tested in CI.
 - Allocate at least **6 GB RAM** to Docker (8 GB recommended) and roughly **15 GB free disk** for the first build.
 - Internet access for container images, Composer/npm dependencies, and the selected browser download.

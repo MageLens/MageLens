@@ -24,12 +24,12 @@ function checkout(t) {
         '-c', 'commit.gpgsign=false', ...args], {cwd: root});
     git('init', '--quiet');
     write('.gitignore', fs.readFileSync(projectFile('.gitignore')));
-    for (const file of ['bin/compose-project', 'bin/core-compose.sh']) write(file, fs.readFileSync(projectFile(file)));
+    for (const file of ['bin/compose-project', 'bin/dependencies', 'dependencies.yaml']) write(file, fs.readFileSync(projectFile(file)));
     write('src/app/code/Client/Module.php', 'updated tracked module');
     git('add', '.');
     git('commit', '-qm', 'original layout');
     fs.mkdirSync(path.join(root, 'compose'));
-    for (const file of ['src', 'bin', '.gitignore']) git('mv', file, 'compose/');
+    for (const file of ['src', 'bin', '.gitignore', 'dependencies.yaml']) git('mv', file, 'compose/');
     write('.gitignore', fs.readFileSync(path.join(repository, '.gitignore')));
     write('migrate-checkout.sh', fs.readFileSync(path.join(repository, 'migrate-checkout.sh')), 0o755);
     git('add', '.');

@@ -5,7 +5,6 @@
 
 invocation=$PWD
 MAGELENS_DEFER_LEGACY_PHP=1 source "$(dirname "$0")/common"
-source "$ROOT/bin/environment"
 container_only=0
 build_from_source=0
 demo=0
@@ -119,6 +118,7 @@ if [[ "$MAGELENS_RUNNER" == playwright ]]; then
     [[ "$TEMPLATE_COVERAGE_VERSION" != 1.1.* && "$TEMPLATE_COVERAGE_VERSION" != 1.0.* || -n "${MAGELENS_TEMPLATE_COVERAGE_PACKAGE:-}" ]] \
         || fail 'Playwright requires template coverage 1.2 or newer. Update TEMPLATE_COVERAGE_VERSION in dependencies.yaml.'
 fi
+source_core environment-adapter/v1/markshust.sh
 source "$ROOT/bin/compose-project"
 resolve_compose_project "$requested_project"
 if [[ -z "$markshust" ]]; then preflight; fi
@@ -177,7 +177,6 @@ if [[ -n "${MAGELENS_TEMPLATE_COVERAGE_PACKAGE:-}" ]]; then
 else
     rm -f .runtime/template-coverage.tgz .runtime/template-package/template-coverage.tgz
 fi
-source "$ROOT/bin/application-domain"
 configure_application_domain .env "$requested_domain"
 UPSTREAM="refs/tags/$MARKSHUST_DOCKER_MAGENTO_VERSION"
 say "Acquiring Mark Shust Docker Magento $MARKSHUST_DOCKER_MAGENTO_VERSION from dependencies.yaml"

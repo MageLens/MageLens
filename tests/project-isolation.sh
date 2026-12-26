@@ -32,7 +32,7 @@ trap 'exit 143' TERM
 for checkout in first second; do
     directory="$scratch/$checkout"
     mkdir -p "$directory/bin" "$directory/.runtime"
-    cp "$original_root"/bin/{application-compose,common,compose-project,core-compose.sh,dependencies} "$directory/bin/"
+    cp "$original_root"/bin/{application-compose,common,compose-project,dependencies} "$directory/bin/"
     cp "$original_root/dependencies.yaml" "$directory/"
     printf 'APPLICATION_DOMAIN=%s.test\n' "$prefix-$checkout" > "$directory/.env"
     cat > "$directory/compose.yaml" <<'COMPOSE'

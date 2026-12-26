@@ -13,8 +13,8 @@ const {spawnSync} = require('node:child_process');
 function workspace(t, content = '') {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-project-'));
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
-    for (const file of ['install.sh', 'dependencies.yaml', 'docker/php/sync-source.php', 'bin/environment', 'bin/install', 'bin/common', 'bin/dependencies',
-        'bin/compose-project', 'bin/core-compose.sh', 'bin/application-domain', 'bin/application-compose', 'bin/expose-tools', 'bin/runner', 'bin/run-coverage', 'bin/coverage-cleanup']) {
+    for (const file of ['install.sh', 'dependencies.yaml', 'docker/php/sync-source.php', 'bin/install', 'bin/common', 'bin/dependencies',
+        'bin/compose-project', 'bin/application-compose', 'bin/expose-tools', 'bin/runner', 'bin/run-coverage', 'bin/coverage-cleanup']) {
         fs.mkdirSync(path.dirname(path.join(root, file)), {recursive: true});
         fs.copyFileSync(projectFile(file), path.join(root, file));
     }
@@ -512,11 +512,6 @@ test('a migrated workspace supports ordinary installation and routes mysql to th
     f.write('.runtime/markshust/database', 'magento\n');
     assert.equal(f.run('bin/mysql').status, 1);
     assert.equal(f.install().status, 1);
-});
-
-test('the standalone installer bundles the pinned Core Compose helper byte for byte', () => {
-    const upstream = require.resolve('@magelens/core/compose-project/v1');
-    assert.deepEqual(fs.readFileSync(projectFile('bin/core-compose.sh')), fs.readFileSync(upstream));
 });
 
 test('detached database volumes and competing first installs require ownership', t => {

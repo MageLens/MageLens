@@ -13,7 +13,7 @@ set -- "${adapter_arguments[@]}"
 export MAGELENS_DDEV_PROJECT
 MAGELENS_DDEV_PROJECT=$(cd -P -- "$1" && pwd)
 shift
-source "$ROOT/docker/ddev/adapter.sh"
+source_core environment-adapter/v1/ddev.sh
 preflight
 command -v ddev >/dev/null || fail 'Install DDEV and start the selected project first.'
 [[ ! -e .runtime/installed && ! -e .runtime/install-profile ]] || fail 'Use a separate MageLens checkout for DDEV coverage.'

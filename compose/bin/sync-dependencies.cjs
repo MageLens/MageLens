@@ -110,14 +110,9 @@ function syncDependencies(root, env = process.env, execute = execFileSync, {cont
     }
 }
 
-// Installation starts without node_modules. Verify the archive before reading
-// the Dockerfile or selecting runner versions, including on a runner switch.
-async function stageCore(root, env, request = fetch) {
+// Recheck the archive received over stdin before extracting it in the runner.
+function stageCore(root, env, archive) {
     const {CORE_VERSION: version, CORE_SHA512: digest} = env;
-    const response = await request('https://codeload.github.com/MageLens/Core/tar.gz/refs/tags/v' + version,
-        {signal: AbortSignal.timeout(60000)});
-    if (!response.ok) throw new Error(`Core download failed (HTTP ${response.status})`);
-    const archive = Buffer.from(await response.arrayBuffer());
     if (createHash('sha512').update(archive).digest('hex') !== digest) throw new Error('Core archive checksum mismatch');
     const target = path.join(root, '.runtime/core');
     fs.rmSync(target, {recursive: true, force: true});
@@ -129,10 +124,9 @@ async function stageCore(root, env, request = fetch) {
 }
 
 if (require.main === module) {
-    stageCore(process.cwd(), process.env).then(runnerPeers => {
-        console.log(syncDependencies(process.cwd(), process.env, execFileSync, {runnerPeers})
-            ? 'Updated package.json and package-lock.json from dependencies.yaml.'
-            : 'Browser dependency locks already match dependencies.yaml.');
-    }).catch(error => {console.error(error); process.exitCode = 1;});
+    const runnerPeers = stageCore(process.cwd(), process.env, fs.readFileSync(0));
+    console.log(syncDependencies(process.cwd(), process.env, execFileSync, {runnerPeers})
+        ? 'Updated package.json and package-lock.json from dependencies.yaml.'
+        : 'Browser dependency locks already match dependencies.yaml.');
 }
 module.exports = {syncDependencies, stageCore};
