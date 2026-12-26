@@ -205,6 +205,8 @@ These requirements apply when MageLens creates the store with Docker Compose.
 
 Magento Open Source installation uses Mark Shust's `bin/setup-composer-auth`. It reuses Composer credentials from the container or host, or asks for **Username** (public key) and **Password** (private key). Credentials are stored in the local `composerdata` Docker volume. Mage-OS skips this step. To configure Marketplace credentials separately after the PHP service starts, run `bin/setup-composer-auth`.
 
+Magento Open Source 2.4.9 requires Predis 2.x. For local development, the installer allows this dependency despite advisories about [client options](https://github.com/predis/predis/security/advisories/GHSA-wq5p-q267-q2qv) and [TLS on discovered nodes](https://github.com/predis/predis/security/advisories/GHSA-694h-p8j6-pw4j). Keep the local Redis configuration and use trusted client options. Run `bin/composer audit` to review the findings.
+
 By default, the installer adds the domain to your hosts file and uses Mark Shust's SSL tools to configure a trusted local HTTPS certificate. These steps request your system password when needed. With `--container-only`, the installer creates a self-signed certificate for the containers. The application and live viewer bind to `127.0.0.1`.
 
 ## Coverage reports

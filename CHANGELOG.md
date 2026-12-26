@@ -8,6 +8,7 @@ License: see LICENSE in the repository root.
 
 ## 1.12.1 - Unreleased
 
+- Restore fresh local Magento Open Source 2.4.9 installs after Composer blocked all compatible Predis 2.x versions. The installer allows PKSA-hqv4-17sz-1xjt and PKSA-9dc3-9gw5-3ypy only for this Magento version. `composer audit` still reports the affected dependencies.
 - Measure Hyvä CSP template execution in the Blog demo. SampleTests 3.1.0 opens and closes My Account while reading a published article. The Cypress and Playwright reports now show which Alpine bindings ran in the original customer menu template. ([#234](https://github.com/MageLens/MageLens/issues/234))
 
 ## 1.12.0 - Prerelease
