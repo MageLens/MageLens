@@ -39,11 +39,9 @@ for kind in $image_kinds; do
             --label "org.magelens.inputs=$fingerprint" --label "org.opencontainers.image.source=$release_source" \
             --build-arg "PHP_IMAGE=$APPLICATION_PHP_IMAGE" --build-arg "EXPECTED_PHP_VERSION=$PHP_VERSION" \
             --build-arg "OPENTELEMETRY_VERSION=$OPENTELEMETRY_VERSION" --build-arg "OPENTELEMETRY_SHA256=$OPENTELEMETRY_SHA256" \
-            --build-arg "PIE_VERSION=$PIE_VERSION" --build-arg "PCOV_VERSION=$PCOV_VERSION" .
+            --build-arg CORE_VERSION --build-arg CORE_SHA512 .
         docker run --rm --entrypoint php \
             --mount "type=bind,source=$TESTS_ROOT,target=/tests,readonly" \
-            --mount "type=bind,source=$ROOT/docker/php,target=/application/docker/php,readonly" \
-            --env MAGELENS_REPORT_DATA=/application/docker/php/report-data.php \
             "$image" -d pcov.directory=/tmp -d pcov.exclude= /tests/php-report.test.php
         docker run --rm --network none --memory 256m --cpus 1 --user root --entrypoint sh \
             --mount "type=bind,source=$TESTS_ROOT,target=/workspace/tests,readonly" \

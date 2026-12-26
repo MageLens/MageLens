@@ -40,7 +40,9 @@ function pins(root) {
     if (!fs.existsSync(file)) return [];
     const output = execFileSync('bash', ['-c', 'source "$1" && load_dependencies "$2" --print-pins',
         'magelens-pins', path.join(__dirname, 'dependencies'), file], {encoding: 'utf8'});
-    return output.trimEnd().split('\n').map(line => line.split('='));
+    const configured = output.trimEnd().split('\n').map(line => line.split('='));
+    const tools = require('@magelens/core/php-coverage/v1/composer.json').require;
+    return [...configured, ['PCOV_VERSION', tools['ext-pcov']], ['PHP_CODE_COVERAGE_VERSION', tools['phpunit/php-code-coverage']]];
 }
 
 function createMeasurer({directory = 'coverage', root = '.', environment = process.env, now = () => process.hrtime.bigint(), clock = () => new Date()} = {}) {

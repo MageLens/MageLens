@@ -25,8 +25,3 @@ updates:
     groups:
       coverage-tooling:
         patterns: ['*']
-  - package-ecosystem: composer
-    directory: /compose/docker/php
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 2

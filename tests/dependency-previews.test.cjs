@@ -53,15 +53,15 @@ test('PCOV source previews preserve every unrelated PHP recipe installation', ()
     const preview = pcovRecipe(recipe);
     const blocks = [...recipe.matchAll(/^RUN [^\n]*(?:\n[ \t]+[^\n]*)*/gm)].map(match => match[0]);
     for (const block of blocks) {
-        if (!block.includes('pie install "magelens/pcov:') && !block.startsWith('RUN mkdir /opt/pcov-tools')) {
+        if (!block.includes('build-pcov.sh')) {
             assert.ok(preview.includes(block), 'Unrelated PHP recipe blocks must be preserved');
         }
     }
     assert.ok(preview.includes('OPENTELEMETRY_SHA256'));
     assert.ok(preview.includes('COPY docker/php/dependency-preview-pcov /tmp/pcov-preview'));
-    assert.ok(preview.includes('cp -a /tmp/pcov-preview/tools/. /opt/pcov-tools/'));
-    assert.ok(!preview.includes('pie install "magelens/pcov:'));
-    assert.ok(!preview.includes('refs/tags/v${PCOV_VERSION}'));
-    assert.throws(() => pcovRecipe(recipe.replace('pie install "magelens/pcov:', 'pie install "other/pcov:')));
-    assert.throws(() => pcovRecipe(recipe.replace('RUN mkdir /opt/pcov-tools', 'RUN mkdir /opt/other-tools')));
+    assert.ok(preview.includes('cp -R modules/pcov.so LICENSE tools /opt/pcov/'));
+    assert.ok(preview.includes('php /opt/php-coverage/verify.php /opt/report/vendor/autoload.php'));
+    assert.ok(!preview.includes('build-pcov.sh'));
+    assert.throws(() => pcovRecipe(recipe.replace('build-pcov.sh', 'other.sh')));
+    assert.throws(() => pcovRecipe(recipe + recipe));
 });

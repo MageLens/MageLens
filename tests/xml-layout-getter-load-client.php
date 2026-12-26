@@ -76,9 +76,9 @@ if (count(array_unique($workers)) !== 1 || !ctype_digit($workers[0] ?? '')) {
 }
 
 // Acquiring the collection lock waits for the last FPM shutdown export.
-require '/application/docker/php/collection.php';
 require '/opt/pcov-tools/pcov_record_loader.php';
-$lock = coverageCollectionLock(LOCK_EX);
+$lock = fopen('/pcov-state/collection.lock', 'c+e');
+if (!$lock || !flock($lock, LOCK_EX)) throw new RuntimeException('Could not drain the fixture requests');
 $firstLines = null;
 foreach ($attempts as $id => $attempt) {
     $path = "/coverage/raw/php/$run/$id";

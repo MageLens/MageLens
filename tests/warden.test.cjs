@@ -11,7 +11,7 @@ const {overlay} = require('../compose/docker/warden/overlay.cjs');
 const shim = path.resolve(__dirname, '../compose/docker/warden/magelens-warden-compose');
 
 test('Warden uses the exact adapter from the pinned Core package', () => {
-    const core = require.resolve('@magelens/core/environmentAdapter/v1/warden.sh');
+    const core = require.resolve('@magelens/core/environment-adapter/v1/warden.sh');
     assert.deepEqual(fs.readFileSync(core), fs.readFileSync(path.resolve(__dirname, '../compose/docker/warden/adapter.sh')));
 });
 

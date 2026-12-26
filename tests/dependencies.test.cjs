@@ -106,7 +106,7 @@ test('committed browser dependencies and locks match the central version setting
     checkDependencyContext(root, runtimeRunner());
 });
 test('the bundled host adapter matches the pinned Core package byte for byte', () => {
-    const upstream = require.resolve('@magelens/core/environmentAdapter/v1/markshust.sh');
+    const upstream = require.resolve('@magelens/core/environment-adapter/v1/markshust.sh');
     assert.deepEqual(fs.readFileSync(path.join(root, 'bin/environment')), fs.readFileSync(upstream));
 });
 test('contributor tooling and the selected runtime validate their own runner and shared pins', () => {
@@ -238,10 +238,10 @@ test('PHP image pins require the selected series, exact patch version and offici
 test('dependency YAML rejects missing, duplicate, unknown and unsafe values', t => {
     const file = path.join(workspace(t), 'dependencies.yaml');
     for (const content of [
-        yaml.replace(/^PCOV_VERSION:.*\n/m, ''),
+        yaml.replace(/^OPENTELEMETRY_VERSION:.*\n/m, ''),
         yaml.replace(/^COMPOSER_VERSION:.*\n/m, ''),
         select(yaml, {COMPOSER_VERSION: 'latest'}),
-        yaml + 'PCOV_VERSION: "2.1.3"\n',
+        yaml + 'OPENTELEMETRY_VERSION: "1.2.3"\n',
         yaml + 'TYPO_VERSION: "1.2.3"\n',
         select(yaml, {MAGENTO_VERSION: '$(touch /tmp/magelens-must-not-execute)'}),
         yaml + 'CYPRESS_VERSION: "1.0.0"\n',
@@ -393,7 +393,7 @@ test(`installer selects ${platform}/${theme}/${runner}${demo ? ' demo' : ''} in 
     const phpSeries = containerOnly ? '8.4' : '8.5';
     const selectedPhp = containerOnly ? '8.4.27' : phpVersion;
     fs.writeFileSync(path.join(directory, 'dependencies.yaml'), select(yaml, {MARKSHUST_DOCKER_MAGENTO_VERSION: '54.0.0', MAGENTO_VERSION: '2.4.9',
-        PCOV_VERSION: '2.2.0', PHP_IMAGE_84: 'php:8.4.27-fpm-bookworm', ...browserVersions,
+        PHP_IMAGE_84: 'php:8.4.27-fpm-bookworm', ...browserVersions,
         RUNNER_IMAGE: 'cypress/base:24.16.0'}));
     const recipe = path.join(directory, '.runtime/docker-magento/images/php', phpSeries);
     fs.mkdirSync(recipe, {recursive: true});
@@ -413,7 +413,7 @@ test(`installer selects ${platform}/${theme}/${runner}${demo ? ' demo' : ''} in 
 const fs = require('node:fs');
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({command: require('node:path').basename(process.argv[1]), args,
-    magento: process.env.MAGENTO_VERSION, pcov: process.env.PCOV_VERSION, phpVersion: process.env.PHP_VERSION,
+    magento: process.env.MAGENTO_VERSION, core: process.env.CORE_VERSION, phpVersion: process.env.PHP_VERSION,
     platform: process.env.MAGELENS_PLATFORM, platformVersion: process.env.MAGELENS_PLATFORM_VERSION,
     templates: process.env.TEMPLATE_COVERAGE_VERSION,
     browserVersions: Object.fromEntries(${JSON.stringify(Object.keys(browserVersions))}.map(key => [key, process.env[key]])),
@@ -480,7 +480,7 @@ exit "$REPORT_EXIT"
     assert.equal(build.platformVersion, platform === 'mageos' ? configured('MAGEOS_VERSION') : '2.4.9');
     assert.equal(fs.existsSync(path.join(directory, '.runtime/compose.runner.yaml')), false, 'Retire the overlay that hid the Playwright viewer');
     assert.equal(build.magento, '2.4.9');
-    assert.equal(build.pcov, '2.2.0');
+    assert.equal(build.core, browserVersions.CORE_VERSION);
     assert.equal(build.php, phpBase(selectedPhp, '54.0.0'));
     assert.equal(build.phpVersion, selectedPhp);
     assert.ok(calls.indexOf(sync) < calls.indexOf(build));

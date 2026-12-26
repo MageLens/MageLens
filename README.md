@@ -257,7 +257,7 @@ This is the single place to choose the main dependency versions:
 | Mark Shust Docker Magento PHP recipe and service images | `MARKSHUST_DOCKER_MAGENTO_VERSION` |
 | Official PHP 8.5 and 8.4 base images | `PHP_IMAGE`, `PHP_IMAGE_84` |
 | Composer in the PHP image | `COMPOSER_VERSION` |
-| [PCOV fork](https://github.com/MageLens/PCOV) / PIE installer | `PCOV_VERSION` / `PIE_VERSION` |
+| [PCOV fork](https://github.com/MageLens/PCOV) and php-code-coverage | `CORE_VERSION` |
 | OpenTelemetry PHP extension for XML runtime hooks | `OPENTELEMETRY_VERSION` / `OPENTELEMETRY_SHA256` |
 | Cypress | `CORE_VERSION` (includes the compatible source build) |
 | Playwright | `PLAYWRIGHT_VERSION` |
@@ -412,7 +412,7 @@ No. MageLens installs a local developer environment with coverage instrumentatio
 Thank you to [Mark Shust](https://github.com/markshust) for creating and maintaining [Docker Magento](https://github.com/markshust/docker-magento), the Docker foundation that MageLens builds on.
 
 - [Magento template coverage](https://github.com/MageLens/MagentoTemplateCoverage): the standalone Cypress/Playwright template collector used here.
-- [PCOV fork](https://github.com/MageLens/PCOV): PHP line coverage with native export and manifest reuse, selected in `dependencies.yaml`.
+- [PCOV fork](https://github.com/MageLens/PCOV): PHP line coverage with native export and manifest reuse, selected by `CORE_VERSION` in `dependencies.yaml`.
 - [Magento 2 and Adobe Commerce PhpStorm plugin](https://github.com/VitaliyBoyko/magento2-phpstorm-plugin): code navigation, inspections, generators and Magento MCP tools for working with the source.
 
 For reproducible setup or reporting problems, [open an issue](https://github.com/MageLens/MageLens/issues) with the MageLens version, platform, theme, runner and relevant diagnostics. See [releases](https://github.com/MageLens/MageLens/releases) and the [changelog](CHANGELOG.md) for version changes.

@@ -12,7 +12,7 @@ const {setTimeout: delay} = require('node:timers/promises');
 const {overlay} = require('../compose/docker/ddev/overlay.cjs');
 
 test('DDEV uses the exact adapter from the pinned Core package', () => {
-    const core = require.resolve('@magelens/core/environmentAdapter/v1/ddev.sh');
+    const core = require.resolve('@magelens/core/environment-adapter/v1/ddev.sh');
     assert.deepEqual(fs.readFileSync(core), fs.readFileSync(path.resolve(__dirname, '../compose/docker/ddev/adapter.sh')));
 });
 
@@ -96,7 +96,7 @@ function launcherFixture(t) {
     for (const file of ['dependencies.yaml', 'bin/common', 'bin/dependencies', 'bin/coverage-cleanup', 'bin/host-process', 'bin/adapter-arguments',
         'bin/ddev-coverage', 'bin/run-coverage', 'docker/warden/runner-image', 'docker/ddev/adapter.sh',
         'docker/ddev/Dockerfile', 'docker/php/storefront-ready.sh', 'docker/php/store-preflight.php',
-        ...['composer.json', 'composer.lock', 'coverage.ini', 'collect.php', 'php-layout-compatibility.php',
+        ...['fetch-php-coverage.sh', 'coverage.ini', 'collect.php', 'php-layout-compatibility.php',
             'collection.php', 'opentelemetry-receiver-filter.patch'].map(file => 'docker/php/' + file)]) {
         const target = path.join(workspace, file);
         fs.mkdirSync(path.dirname(target), {recursive: true});
@@ -150,7 +150,7 @@ esac
     stub('php', `
 case "\${1:-}" in
     '') cat >/dev/null; echo 'https://shop.ddev.site/' ;;
-    -r) echo "$PCOV_VERSION" ;;
+    /opt/php-coverage/verify.php) test "$2" = /opt/report/vendor/autoload.php ;;
     */collection.php) rm "$WORKSPACE/coverage/.active-run" ;;
     */project-hooks.php) ;;
     *) exit 2 ;;

@@ -6,20 +6,22 @@
  */
 
 declare(strict_types=1);
+
+use MageLens\Core\PhpCoverage\V1 as Php;
+use SebastianBergmann\CodeCoverage\Report\Html\Facade;
+use SebastianBergmann\CodeCoverage\Report\Clover;
+
 require '/opt/report/vendor/autoload.php';
 require __DIR__ . '/manifest.php';
 require_once __DIR__ . '/coverage-validation.php';
-require __DIR__ . '/collection.php';
-require __DIR__ . '/report-data.php';
-stopCoverageCollection();
+require_once '/opt/php-coverage/index.php';
 
-use SebastianBergmann\CodeCoverage\Report\Html\Facade;
-use SebastianBergmann\CodeCoverage\Report\Clover;
+(new Php\Collection())->stop();
 
 $runData = json_decode(file_get_contents('/coverage/run.json'), true, flags: JSON_THROW_ON_ERROR);
 $run = $runData['id'];
 $state = json_decode(file_get_contents('/coverage/collector.json'), true, flags: JSON_THROW_ON_ERROR);
-$records = coverageReportRecords($runData, $state['records'] ?? null);
+coverageReportRecords($runData, $state['records'] ?? null);
 $identity = applicationIdentity()['identity'];
 if ($identity['id'] !== $state['identity']['id']) {
     $previous = $state['identity']['document'];
@@ -28,28 +30,9 @@ if ($identity['id'] !== $state['identity']['id']) {
         : coverageDeploymentDifference($previous['deployment'], $current['deployment']);
     coverageValidation($runData, 'php', "Deployment changed during the suite: $cause. Rerun coverage against stable sources and configuration.");
 }
-$merged = [];
-// Hits per test attempt (docs/coverage.md#test-attempts); 'unattributed' collects records without an attempt.
-$byAttempt = [];
 $requests = [];
 $commands = [];
-foreach ($records as $name => $path) {
-    $metadata = json_decode(file_get_contents("/coverage/raw/php/$run/$name.json"), true, flags: JSON_THROW_ON_ERROR);
-    if ($metadata['run'] !== $run || $metadata['pcov'] !== phpversion('pcov')) {
-        throw new RuntimeException('Stale request or incorrect PCOV distribution');
-    }
-    $record = pcov_record_load($path);
-    if ($record['php_version_id'] !== PHP_VERSION_ID || $record['environment_id'] !== $state['identity']['id']) {
-        throw new RuntimeException('Record runtime/deployment identity mismatch');
-    }
-    $owner = $metadata['attempt'] ?? 'unattributed';
-    foreach ($record['records'] as $file => $lines) {
-        foreach ($lines as $line => $hit) {
-            $merged[$file][$line] = max($merged[$file][$line] ?? -1, $hit);
-            // Only executed lines matter for attribution; expansion spreads executed lines only.
-            if ($hit > 0) $byAttempt[$owner][$file][$line] = 1;
-        }
-    }
+$onRecord = static function (string $name, array $metadata, array $records) use (&$requests, &$commands): void {
     unset($metadata['xml']);
     if (isset($metadata['commandId'])) {
         $id = $metadata['commandId'];
@@ -62,24 +45,18 @@ foreach ($records as $name => $path) {
     } else {
         $requests[] = $metadata;
     }
-}
-if ($state['manifest']) {
-    $result = pcov_manifest_merge($state['manifest'], array_values($records));
-    if (!$result['coverage_complete']) {
-        // Keep the immutable manifest and raw evidence, but fence it from reuse.
-        file_put_contents($state['manifestTarget'] . '.invalid', 'Native full fallback requires fresh discovery');
-        throw new RuntimeException('Native full fallback detected. This result is incomplete; rerun coverage to rebuild the manifest.');
-    }
-    $merged = $result['coverage'];
-} else {
+};
+$result = Php\mergeRecords("/coverage/raw/php/$run", $run, $state, $identity['id'], $onRecord);
+$merged = $result['merged'];
+$byAttempt = $result['byAttempt'];
+if ($state['manifest'] === null) {
     $files = array_keys($merged);
     sort($files, SORT_STRING);
-    if (array_diff($files, array_keys($state['scope']))) throw new RuntimeException('PHP collection contains files outside the discovered scope');
     // Unvisited files belong in the report with zero hits. A native manifest is
     // reusable only once execution has discovered every file in its scope.
     if ($files === array_keys($state['scope'])) {
         // New immutable generations are published at unique paths, never overwritten.
-        pcov_manifest_bootstrap($state['manifestTarget'], $state['identity']['id'], array_values($records));
+        pcov_manifest_bootstrap($state['manifestTarget'], $state['identity']['id'], array_values($result['paths']));
         if (pcov_record_load($state['manifestTarget'])['fingerprints'] !== $state['scope']) {
             throw new RuntimeException('Manifest fingerprints do not match the complete source inventory');
         }
@@ -87,7 +64,7 @@ if ($state['manifest']) {
     }
 }
 $runner = ($runData['runner'] ?? 'cypress') === 'playwright' ? 'Playwright' : 'Cypress';
-$coverage = applicationPhpReportData($state['scope'], $merged, $runData['sources'], "$runner run $run");
+$coverage = Php\reportData($state['scope'], $merged, $runData['sources'], "$runner run $run");
 $report = $coverage->getReport();
 (new Facade)->process($report, '/coverage/php');
 // Add an overview breadcrumb to each native PHP view, including the class and dashboard views.
@@ -118,7 +95,7 @@ file_put_contents('/coverage/php/coverage-summary.json', json_encode([
 if (glob('/coverage/raw/attempts/*.json')) {
     // The attempts that executed each covered line, for coverage/attribution/ (bin/report-attribution.cjs).
     $attribution = [];
-    $byTest = applicationPhpReportDataByTest($state['scope'], $byAttempt, $runData['sources'])->getData();
+    $byTest = Php\reportDataByTest($state['scope'], $byAttempt, $runData['sources'])->getData();
     // Line data is keyed by test index; `tests` maps the indexes to attempt IDs, so each ID is stored once.
     foreach ($byTest->lineCoverage() as $file => $hits) {
         foreach ($hits as $line => $tests) {
