@@ -14,7 +14,7 @@ function workspace(t, content = '') {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-project-'));
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
     for (const file of ['install.sh', 'dependencies.yaml', 'docker/php/sync-source.php', 'bin/environment', 'bin/install', 'bin/common', 'bin/dependencies',
-        'bin/compose-project', 'bin/application-domain', 'bin/application-compose', 'bin/expose-tools', 'bin/runner', 'bin/run-coverage', 'bin/coverage-cleanup']) {
+        'bin/compose-project', 'bin/core-compose.sh', 'bin/application-domain', 'bin/application-compose', 'bin/expose-tools', 'bin/runner', 'bin/run-coverage', 'bin/coverage-cleanup']) {
         fs.mkdirSync(path.dirname(path.join(root, file)), {recursive: true});
         fs.copyFileSync(projectFile(file), path.join(root, file));
     }
@@ -30,6 +30,11 @@ if (args[0] === 'ps') {
     if (process.env.TEST_STANDALONE && !args.includes('label=com.docker.compose.config-hash')) console.log('runner');
     if (process.env.TEST_CHECKOUT) console.log('runner\\t' + process.env.TEST_CHECKOUT);
     process.exit(Number(process.env.TEST_INSPECT_EXIT || 0));
+}
+if (args[0] === 'volume') {
+    if (args[1] === 'ls' && process.env.TEST_EXISTING_VOLUME) console.log(process.env.COMPOSE_PROJECT_NAME + '_dbdata');
+    if (args[1] === 'inspect') console.log(process.env.TEST_VOLUME_OWNER ?? fs.realpathSync(process.cwd()));
+    process.exit(0);
 }
 if (args.includes('version')) {console.log('2.24.4'); process.exit(0);}
 if (args.includes('/sync-source.php')) {
@@ -86,11 +91,11 @@ test('fresh installation without .env retains default ports and project name', t
     assert.match(f.read('.env'), /^APPLICATION_PORT=80\nAPPLICATION_HTTPS_PORT=443\nRUNNER_VIEW_PORT=6080$/m);
 });
 
-test('legacy installations with an unnamed .env retain their Compose directory name', t => {
+test('an unnamed project uses the configured default regardless of directory and installation markers', t => {
     const f = workspace(t, 'APPLICATION_PORT=18080\n');
     f.write('.runtime/installed', '3\n');
     f.write('.runtime/install-profile', 'luma cypress magento\n');
-    const expected = path.basename(f.root).toLowerCase();
+    const expected = 'magelens';
     assert.equal(f.resolve().stdout, expected);
     assert.equal(f.install().status, 29);
     assert.equal(f.read('.runtime/compose-project-name'), expected + '\n');
@@ -140,26 +145,24 @@ test('invalid and missing project names fail before mutating configuration or in
     assert.equal(fs.existsSync(path.join(f.root, 'should-not-exist')), false);
 });
 
-test('installed and legacy projects reject renames and preserve state; matching explicit names override a conflicting shell', t => {
-    for (const tracked of [false, true]) {
-        const f = workspace(t, 'COMPOSE_PROJECT_NAME=client-shop\n');
-        f.write('.runtime/installed', '3\n');
-        f.write('.runtime/install-profile', 'luma cypress magento\n');
-        if (tracked) f.write('.runtime/compose-project-name', 'client-shop\n');
-        for (const [args, env] of [[['--project-name', 'other-shop'], {}], [[], {COMPOSE_PROJECT_NAME: 'other-shop'}]]) {
-            const result = f.install(args, env);
-            assert.equal(result.status, 1);
-            assert.match(result.stderr, /different database volumes/);
-            assert.match(result.stderr, /separate directory/);
-            assert.equal(f.read('.env'), 'COMPOSE_PROJECT_NAME=client-shop\n');
-            assert.equal(f.read('.runtime/installed'), '3\n');
-            assert.equal(f.read('.runtime/install-profile'), 'luma cypress magento\n');
-        }
-        assert.equal(f.install(['--project-name', 'client-shop'], {COMPOSE_PROJECT_NAME: 'other-shop'}).status, 29);
-        assert.equal(f.read('.runtime/compose-project-name'), 'client-shop\n');
-        f.write('.env', 'COMPOSE_PROJECT_NAME=edited-shop\n');
-        assert.equal(f.resolve().status, 1, 'A manual .env edit cannot silently change the recorded project');
+test('pinned projects reject renames and preserve state; matching explicit names override a conflicting shell', t => {
+    const f = workspace(t, 'COMPOSE_PROJECT_NAME=client-shop\n');
+    f.write('.runtime/installed', '3\n');
+    f.write('.runtime/install-profile', 'luma cypress magento\n');
+    f.write('.runtime/compose-project-name', 'client-shop\n');
+    for (const [args, env] of [[['--project-name', 'other-shop'], {}], [[], {COMPOSE_PROJECT_NAME: 'other-shop'}]]) {
+        const result = f.install(args, env);
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, /different database volumes/);
+        assert.match(result.stderr, /separate directory/);
+        assert.equal(f.read('.env'), 'COMPOSE_PROJECT_NAME=client-shop\n');
+        assert.equal(f.read('.runtime/installed'), '3\n');
+        assert.equal(f.read('.runtime/install-profile'), 'luma cypress magento\n');
     }
+    assert.equal(f.install(['--project-name', 'client-shop'], {COMPOSE_PROJECT_NAME: 'other-shop'}).status, 29);
+    assert.equal(f.read('.runtime/compose-project-name'), 'client-shop\n');
+    f.write('.env', 'COMPOSE_PROJECT_NAME=edited-shop\n');
+    assert.equal(f.resolve().status, 1, 'A manual .env edit cannot silently change the recorded project');
 });
 
 test('exposing upstream tools omits Blackfire and retires only an unchanged helper', t => {
@@ -509,4 +512,26 @@ test('a migrated workspace supports ordinary installation and routes mysql to th
     f.write('.runtime/markshust/database', 'magento\n');
     assert.equal(f.run('bin/mysql').status, 1);
     assert.equal(f.install().status, 1);
+});
+
+test('the standalone installer bundles the pinned Core Compose helper byte for byte', () => {
+    const upstream = require.resolve('@magelens/core/compose-project/v1');
+    assert.deepEqual(fs.readFileSync(projectFile('bin/core-compose.sh')), fs.readFileSync(upstream));
+});
+
+test('detached database volumes and competing first installs require ownership', t => {
+    const f = workspace(t);
+    const other = workspace(t);
+    for (const owner of ['', other.root]) {
+        const env = {TEST_EXISTING_VOLUME: '1', TEST_VOLUME_OWNER: owner};
+        const result = f.install([], env);
+        assert.equal(result.status, 1, result.stderr);
+        assert.match(result.stderr, /Database volume magelens_dbdata/);
+        assert.ok(!fs.existsSync(path.join(f.root, '.env')));
+        assert.equal(f.run('bin/application-compose', ['down', '--volumes'], env).status, 1);
+    }
+    const race = f.run('bin/application-compose', ['up', 'db'], {TEST_VOLUME_OWNER: other.root});
+    assert.equal(race.status, 1, race.stderr);
+    assert.match(race.stderr, /another checkout/);
+    assert.ok(!fs.existsSync(path.join(f.root, 'calls.jsonl')));
 });

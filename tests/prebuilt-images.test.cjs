@@ -88,7 +88,7 @@ test('both installer entry points advertise the explicit source mode', () => {
 
 function prepareFixture(t) {
     const directory = temporary(t);
-    for (const file of ['dependencies.yaml', 'bin/common', 'bin/dependencies', 'bin/compose-project', 'bin/prepare-images']) {
+    for (const file of ['dependencies.yaml', 'bin/common', 'bin/dependencies', 'bin/compose-project', 'bin/core-compose.sh', 'bin/prepare-images']) {
         fs.mkdirSync(path.dirname(path.join(directory, file)), {recursive: true});
         fs.copyFileSync(path.join(root, file), path.join(directory, file));
     }

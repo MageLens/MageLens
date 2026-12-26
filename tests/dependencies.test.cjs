@@ -404,7 +404,7 @@ const checkDemo = platform === 'mageos' && theme === 'luma' && containerOnly;
 for (const [demo, debug] of checkDemo ? [[false, true], [true, false], [true, true]] : [[false, containerOnly]]) {
 test(`installer selects ${platform}/${theme}/${runner}${demo ? ' demo' : ''} in ${debug ? 'Debug' : 'Fast'} mode with ${containerOnly ? 'container-only' : 'host'} HTTPS`, t => {
     const directory = workspace(t);
-    for (const file of ['install.sh', 'bin/environment', 'bin/install', 'bin/common', 'bin/compose-project', 'bin/dependencies', 'bin/build-php-image', 'bin/prepare-images', 'bin/sync-runner-dependencies', 'bin/expose-tools', 'bin/application-domain', 'bin/production-deploy']) {
+    for (const file of ['install.sh', 'bin/environment', 'bin/install', 'bin/common', 'bin/compose-project', 'bin/core-compose.sh', 'bin/dependencies', 'bin/build-php-image', 'bin/prepare-images', 'bin/sync-runner-dependencies', 'bin/expose-tools', 'bin/application-domain', 'bin/production-deploy']) {
         fs.mkdirSync(path.dirname(path.join(directory, file)), {recursive: true});
         fs.copyFileSync(path.join(root, file), path.join(directory, file));
     }
@@ -437,6 +437,7 @@ fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({command: require('node
     browserVersions: Object.fromEntries(${JSON.stringify(Object.keys(browserVersions))}.map(key => [key, process.env[key]])),
     project: process.env.COMPOSE_PROJECT_NAME,
     theme: process.env.MAGELENS_THEME, runner: process.env.MAGELENS_RUNNER, php: process.env.MAGELENS_PHP_IMAGE}) + '\\n');
+if (args[0] === 'volume' && args[1] === 'inspect') console.log(fs.realpathSync(process.cwd()));
 if (args.includes('version')) console.log('2.24.4');
 if (args.includes('--print')) console.log('https://shop.magelens.test/');
 if (args.includes('--print-viewer')) console.log('https://shop.magelens.test:6080/');

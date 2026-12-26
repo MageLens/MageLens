@@ -24,7 +24,7 @@ function checkout(t) {
         '-c', 'commit.gpgsign=false', ...args], {cwd: root});
     git('init', '--quiet');
     write('.gitignore', fs.readFileSync(projectFile('.gitignore')));
-    write('bin/compose-project', fs.readFileSync(projectFile('bin/compose-project')));
+    for (const file of ['bin/compose-project', 'bin/core-compose.sh']) write(file, fs.readFileSync(projectFile(file)));
     write('src/app/code/Client/Module.php', 'updated tracked module');
     git('add', '.');
     git('commit', '-qm', 'original layout');
@@ -59,9 +59,9 @@ function checkout(t) {
 }
 
 for (const saved of [false, true]) {
-    test('upgrade an installed Git checkout with ' + (saved ? 'a saved project' : 'a directory-derived project'), t => {
+    test('upgrade an installed Git checkout with ' + (saved ? 'a saved project' : 'the default project'), t => {
         const {root, read, write, run} = checkout(t);
-        const project = saved ? 'client-07' : 'clientshop';
+        const project = saved ? 'client-07' : 'magelens';
         if (saved) {
             write('.env', read('.env') + 'COMPOSE_PROJECT_NAME=' + project + '\n');
             write('.runtime/compose-project-name', project + '\n');

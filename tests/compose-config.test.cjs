@@ -23,7 +23,7 @@ function workspace(t) {
 test('Compose inherits upstream services and uses the rebuilt PHP base with the selected patch', t => {
     if (spawnSync('docker', ['compose', 'version'], {stdio: 'ignore'}).status !== 0) return t.skip('Docker Compose CLI unavailable');
     const directory = workspace(t);
-    for (const file of ['compose.yaml', 'dependencies.yaml', 'bin/common', 'bin/compose-project', 'bin/dependencies', 'bin/application-compose']) {
+    for (const file of ['compose.yaml', 'dependencies.yaml', 'bin/common', 'bin/compose-project', 'bin/core-compose.sh', 'bin/dependencies', 'bin/application-compose']) {
         fs.mkdirSync(path.dirname(path.join(directory, file)), {recursive: true});
         fs.copyFileSync(path.join(root, file), path.join(directory, file));
     }
@@ -31,11 +31,12 @@ test('Compose inherits upstream services and uses the rebuilt PHP base with the 
     fs.mkdirSync(upstream, {recursive: true});
     fs.writeFileSync(path.join(upstream, 'compose.yaml'), JSON.stringify({services: {
         app: {image: 'fixture/nginx:9.0'}, phpfpm: {image: 'fixture/php:8.5'},
-        db: {image: 'fixture/db:12.0'}, redis: {image: 'fixture/cache:9.0'}, opensearch: {image: 'fixture/search:4.0'}
+        db: {image: 'fixture/db:12.0', volumes: ['dbdata:/var/lib/mysql']}, redis: {image: 'fixture/cache:9.0'}, opensearch: {image: 'fixture/search:4.0'}
     }}));
     const config = JSON.parse(execFileSync('bash', ['bin/application-compose', 'config', '--format', 'json'], {cwd: directory, encoding: 'utf8'}));
     assert.equal(config.services.app.image, 'fixture/nginx:9.0');
     assert.equal(config.services.db.image, 'fixture/db:12.0');
+    assert.equal(config.volumes.dbdata.labels['io.magelens.checkout'], fs.realpathSync(directory));
     assert.equal(config.services.redis.image, 'fixture/cache:9.0');
     assert.equal(config.services.opensearch.image, 'fixture/search:4.0');
     assert.equal(config.services.phpfpm.build.args.PHP_IMAGE, phpBase());
@@ -77,7 +78,7 @@ test('Compose inherits upstream services and uses the rebuilt PHP base with the 
 
 test('saved prebuilt overrides disable runner builds and retain the portable PHP parent for workspace jobs', t => {
     const directory = workspace(t);
-    for (const file of ['compose.yaml', 'dependencies.yaml', 'bin/common', 'bin/compose-project', 'bin/dependencies', 'bin/application-compose']) {
+    for (const file of ['compose.yaml', 'dependencies.yaml', 'bin/common', 'bin/compose-project', 'bin/core-compose.sh', 'bin/dependencies', 'bin/application-compose']) {
         fs.mkdirSync(path.dirname(path.join(directory, file)), {recursive: true});
         fs.copyFileSync(path.join(root, file), path.join(directory, file));
     }
