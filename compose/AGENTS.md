@@ -8,7 +8,9 @@ License: see LICENSE in the repository root.
 
 ## Test data and coverage
 
-SampleTests owns demo data. Each test prepares and verifies its fixtures before navigating. `./install.sh --demo` installs the selected suite, runs it and generates coverage. Keep fixture requests and commands outside measured traffic.
+Run `./install.sh --demo` once in a fresh, empty project to try MageLens. It installs the sample suite, runs it and generates coverage. Do not reinstall the demo or use `--demo` with a copied or existing application. To repeat the tests, run `./bin/run-coverage`. To try another demo configuration, start in a separate empty project.
+
+SampleTests owns demo data. Each test prepares and verifies its fixtures before navigating. Keep fixture requests and commands outside measured traffic.
 
 MageLens provides a local Magento Open Source or Mage-OS environment with Cypress or Playwright and PHP, JavaScript, template and XML configuration coverage. Commands in this guide run from the installed project root, which is `compose/` in a MageLens contributor checkout. Use [README.md](README.md) for installation and daily commands and [docs/coverage.md](docs/coverage.md) for coverage configuration.
 
@@ -38,10 +40,10 @@ Run commands from the installed project root. Docker with Compose 2.24.4+, Git, 
 | Playwright | `--playwright` |
 | Fast mode (Magento production) | Default |
 | Debug mode (Magento developer) | `--debug` |
-| Mage-OS Blog and the selected browser sample suite | `--demo` |
+| One-time showcase in an empty project | `--demo` |
 | Automated setup without host DNS or certificate changes | `--container-only [domain]` |
 
-Combine options as needed. For Mage-OS with Playwright:
+Combine options as needed. To try the demo in an empty project with Mage-OS and Playwright:
 
 ```bash
 ./install.sh --playwright --demo --debug
