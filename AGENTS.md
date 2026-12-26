@@ -6,6 +6,13 @@ License: see LICENSE in the repository root.
 
 # Maintain MageLens
 
+## Pull request targets
+
+- Base every non-release pull request on `release/next`. Start from the latest `origin/release/next` and explicitly select `release/next` as the PR base, including for fixes, dependency updates, documentation and CI changes.
+- For dependent work, merge the prerequisite into `release/next` first, then rebase the follow-up onto the updated branch. Never target another feature branch.
+- Only a release PR promoting `release/next` may target `main`. Follow the release qualification requirements below.
+- Check the actual GitHub base and head when opening a PR and again before merging. If the target is wrong, correct it and review the resulting diff before proceeding.
+
 ## Test data and coverage
 
 `./install.sh --demo` is a one-time showcase for a fresh, empty project. Demo reinstallation and use with copied or existing applications are outside the supported scope. When reviewing or testing the demo, use a separate empty project for each installation. Use `./bin/run-coverage` to repeat the tests in an installed demo.
@@ -17,6 +24,10 @@ This guide is for contributors maintaining MageLens. The installable project is 
 Repository commands run from this directory. Run installation, application and coverage commands from `compose/`. Keep the standalone project usable after it is copied out of this repository: do not add dependencies on repository-level `tests/`, `.github/` or maintainer skills.
 
 Follow the [engineering-discipline skill](.agents/skills/engineering-discipline/SKILL.md) for implementation, documentation updates, testing and releases.
+
+## Shared tools
+
+Load shared tools from the pinned Core package. When adopting a tool, delete the local implementation and any tracked copies or fallbacks. Keep only verified loading, project configuration and calls to the public API. Test the integration against the pinned release.
 
 ## Copyright notices
 
@@ -36,7 +47,7 @@ The CI workflow checks seven Linux combinations and Mage-OS/Luma/Cypress on `win
 
 Compare complete coverage outcomes within each theme across platforms, browser runners and operating systems: Luma with Luma and Hyvä CSP with Hyvä CSP. Include every measured application, theme and vendor file, PHP lines, JavaScript statements/functions/branches, template execution, DOM observations, XML declaration outcomes, source fingerprints and measurement warnings. Equal headline percentages are insufficient. Normalize only host paths, line endings, ordering, run metadata and repeated-hit frequencies; covered/uncovered outcomes, inventories and totals must match. Investigate discrepancies rather than excluding files or allowing a tolerance. Inspect `compose/coverage/equivalence.json.gz` and `theme-report-comparison.json` alongside the complete eight-way comparison before declaring CI complete.
 
-Local development and CI use the same runner Dockerfile and harness. The pinned Core browser runner owns the Cypress version, source patch and regression suite in `@magelens/core/browser-runner`; do not duplicate it in CI scripts or application code. Each Cypress case must pass the eleven runner regressions (nine cookie/authorization journeys, document initialization and a delayed-response check) and record matching source/patch provenance. Review the patch when updating Cypress; remove the source build after an upstream release passes the retained regressions. Existing installations must rerun installation with their saved selections to rebuild the runner.
+Local development and CI use the same runner Dockerfile and harness. The pinned Core browser runner pins both Cypress and Playwright and owns the Cypress source patch and regression suite in `@magelens/core/browser-runner`; do not duplicate it in CI scripts or application code. Each Cypress case must pass the eleven runner regressions (nine cookie/authorization journeys, document initialization and a delayed-response check) and record matching source/patch provenance. Review the patch when updating Cypress; remove the source build after an upstream release passes the retained regressions. Existing installations must rerun installation with their saved selections to rebuild the runner.
 
 CI runs on pull requests, including forks, against the exact merge candidate only when a maintainer applies the `run-ci` label. Remove and reapply the label to request a new run after changes. CI is optional for merging; release qualification remains mandatory for the final candidate. Merges and release tags do not rerun the matrix. Retrieve the `case-*-attempt-N` and `qualification-N` artifacts; see [tests/README.md](tests/README.md) for setup and diagnostics.
 

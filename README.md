@@ -194,7 +194,7 @@ Add `--cypress` to run the Cypress specs instead of Playwright.
 ## Requirements
 
 These requirements apply when MageLens creates the store with Docker Compose.
-- Docker Engine/Desktop with Compose **2.24.4+**, running Linux containers; Git, Bash, wget, and tar.
+- Docker Engine/Desktop with Compose **2.24.4+**, running Linux containers; Git, Bash, wget, OpenSSL and tar. The first use of a Core host tool needs network access. Later runs verify and reuse the archive in `${XDG_CACHE_HOME:-$HOME/.cache}/magelens/core`.
 - See the [wiki roadmap](https://github.com/MageLens/MageLens/wiki/Roadmap) for official host support and the configurations tested in CI.
 - Allocate at least **6 GB RAM** to Docker (8 GB recommended) and roughly **15 GB free disk** for the first build.
 - Internet access for container images, Composer/npm dependencies, and the selected browser download.
@@ -202,6 +202,8 @@ These requirements apply when MageLens creates the store with Docker Compose.
 - Free local ports **80** and **443**, plus **6080** for the live test viewer. Configure `APPLICATION_PORT`, `APPLICATION_HTTPS_PORT`, and `RUNNER_VIEW_PORT` in `.env` to use different ports. Existing `CYPRESS_VIEW_PORT` settings still work for both runners; `RUNNER_VIEW_PORT` takes precedence when set.
 
 Magento Open Source installation uses Mark Shust's `bin/setup-composer-auth`. It reuses Composer credentials from the container or host, or asks for **Username** (public key) and **Password** (private key). Credentials are stored in the local `composerdata` Docker volume. Mage-OS skips this step. To configure Marketplace credentials separately after the PHP service starts, run `bin/setup-composer-auth`.
+
+Magento Open Source 2.4.9 requires Predis 2.x. For local development, the installer allows this dependency despite advisories about [client options](https://github.com/predis/predis/security/advisories/GHSA-wq5p-q267-q2qv) and [TLS on discovered nodes](https://github.com/predis/predis/security/advisories/GHSA-694h-p8j6-pw4j). Keep the local Redis configuration and use trusted client options. Run `bin/composer audit` to review the findings.
 
 By default, the installer adds the domain to your hosts file and uses Mark Shust's SSL tools to configure a trusted local HTTPS certificate. These steps request your system password when needed. With `--container-only`, the installer creates a self-signed certificate for the containers. The application and live viewer bind to `127.0.0.1`.
 
@@ -257,10 +259,10 @@ This is the single place to choose the main dependency versions:
 | Mark Shust Docker Magento PHP recipe and service images | `MARKSHUST_DOCKER_MAGENTO_VERSION` |
 | Official PHP 8.5 and 8.4 base images | `PHP_IMAGE`, `PHP_IMAGE_84` |
 | Composer in the PHP image | `COMPOSER_VERSION` |
-| [PCOV fork](https://github.com/MageLens/PCOV) / PIE installer | `PCOV_VERSION` / `PIE_VERSION` |
+| [PCOV fork](https://github.com/MageLens/PCOV) and php-code-coverage | `CORE_VERSION` |
 | OpenTelemetry PHP extension for XML runtime hooks | `OPENTELEMETRY_VERSION` / `OPENTELEMETRY_SHA256` |
 | Cypress | `CORE_VERSION` (includes the compatible source build) |
-| Playwright | `PLAYWRIGHT_VERSION` |
+| Playwright | `CORE_VERSION` |
 | n98-magerun2 for CLI tests | `MAGERUN_VERSION` / `MAGERUN_SHA256` |
 | Hyvä CSP theme | `HYVA_VERSION` |
 | Cypress JavaScript coverage adapter | `CYPRESS_CODE_COVERAGE_VERSION` |
@@ -273,7 +275,7 @@ This is the single place to choose the main dependency versions:
 
 Use exact release versions and keep values quoted. `RUNNER_IMAGE` is an image with a version tag. PHP images use `php:X.Y.Z-fpm-bookworm`, optionally pinned with `@sha256:<digest>`. Choose a PHP version supported by both the selected Mark Shust release and your platform. The defaults pair Magento Open Source 2.4.9 and Mage-OS 4.2.0, which share the same Magento foundation.
 
-The PHP image uses PIE 1.5.9 to install PCOV 2.1.4. The service update includes MariaDB 11.8. Back up your database and review the upgrade before rerunning the installer with your saved platform, theme, runner, PHP and mode selections.
+MageLens Core compiles PCOV from source during the PHP image build. The service update includes MariaDB 11.8. Back up your database and review the upgrade before rerunning the installer with your saved platform, theme, runner, PHP and mode selections.
 
 The installer updates `package.json` and `package-lock.json` for your selected runner and coverage tools. You do not need to install Cypress or Playwright separately. Hyvä upgrades also require a matching package list in `docker/php/hyva-packages.json` for the selected `HYVA_VERSION`.
 
@@ -293,17 +295,17 @@ Maintenance instructions and CI qualification stay at the repository root: see [
 
 ### Upgrade an installed Git checkout
 
-Back up the database and local files, including ignored files. Finish any install or coverage run. Before updating Git, run `./bin/application-compose down` from the old checkout root. Use plain `down` to retain the named database and Composer volumes.
+Back up the database and local files, including ignored files. Record the project's exact name in `.env` before migrating. Finish any install or coverage run. Before updating Git, run `./bin/application-compose down` from the old checkout root. Use plain `down` to retain the named database and Composer volumes.
 
 After updating Git, run the following from the repository root, before installing or running maintainer checks. The copy requires rsync and enough disk space for a second copy of the local application.
 
 ```bash
-./migrate-checkout.sh && cd compose && ./bin/start && ./bin/magento --version
+./migrate-checkout.sh && cd compose
 ```
 
 If you already updated Git with containers present, the helper prints their IDs and owning directories. For the IDs belonging to this checkout, run `docker stop <ids>` and then `docker rm <ids>`, without volume flags. Rerun the helper. If another checkout owns the project, resolve that ownership before continuing.
 
-The helper copies the Magento source, environment, runtime profile, generated commands, browser tests and coverage output. It pins the original Compose project name so the recreated services mount the existing database. If a destination file differs, reconcile the listed paths and rerun. The originals stay at the repository root. Review custom files outside the copied directories, links to external paths and absolute host paths in local overrides. Confirm your existing storefront data, domain and test suite from `compose/` before removing old copies.
+The helper copies the Magento source, environment, runtime profile, generated commands, browser tests and coverage output. It pins the selected Compose project name. Moving files does not transfer volume ownership. If the database belongs to the old path or has no checkout label, keep it intact and restore your backup into a separate project before using the new layout. If a destination file differs, reconcile the listed paths and rerun. The originals stay at the repository root. Review custom files outside the copied directories, links to external paths and absolute host paths in local overrides. Confirm your existing storefront data, domain and test suite from `compose/` before removing old copies.
 
 ## Work with the source
 
@@ -362,7 +364,9 @@ The default Docker project name is `magelens`. To name a new installation, run `
 
 The installer selects the name from `--project-name`, then a nonempty `COMPOSE_PROJECT_NAME` environment variable, then the saved `.env` value, then `magelens`. It saves the selection in `.env` for installation reruns, coverage, runner and service commands. Existing installations reject a conflicting name; unset conflicting environment overrides and keep the saved name to reuse the same database volumes. Use a separate directory for another project.
 
-For multiple copies, choose a different project name and domain for each and set non-conflicting `APPLICATION_PORT`, `APPLICATION_HTTPS_PORT` and `RUNNER_VIEW_PORT` values in each `.env` before installing. Commands reject application containers belonging to another checkout with the same project name; run commands from the owning checkout. Project naming does not change the domain or ports. Stopping or removing one project's services and volumes leaves the other projects running.
+For multiple copies, choose a different project name and domain for each and set non-conflicting `APPLICATION_PORT`, `APPLICATION_HTTPS_PORT` and `RUNNER_VIEW_PORT` values in each `.env` before installing. Commands check every Compose service and the database volume, even after the containers have been removed. Run commands from the owning checkout. Project naming does not change the domain or ports. Stopping or removing one project's services and volumes leaves the other projects running.
+
+**Before upgrading an older installation**, record its actual Compose project name and back up the database. If the name was derived from the directory, set `COMPOSE_PROJECT_NAME` explicitly in `.env`. Volumes without a checkout label cannot be attached automatically. Keep the original volume and restore a verified backup into a separate project.
 
 Rerun `./install.sh` with your platform, theme, runner and mode flags to resume interrupted setup or rebuild after Dockerfile changes. Existing database contents, configuration, and media are preserved.
 
@@ -412,7 +416,7 @@ No. MageLens installs a local developer environment with coverage instrumentatio
 Thank you to [Mark Shust](https://github.com/markshust) for creating and maintaining [Docker Magento](https://github.com/markshust/docker-magento), the Docker foundation that MageLens builds on.
 
 - [Magento template coverage](https://github.com/MageLens/MagentoTemplateCoverage): the standalone Cypress/Playwright template collector used here.
-- [PCOV fork](https://github.com/MageLens/PCOV): PHP line coverage with native export and manifest reuse, selected in `dependencies.yaml`.
+- [PCOV fork](https://github.com/MageLens/PCOV): PHP line coverage with native export and manifest reuse, selected by `CORE_VERSION` in `dependencies.yaml`.
 - [Magento 2 and Adobe Commerce PhpStorm plugin](https://github.com/VitaliyBoyko/magento2-phpstorm-plugin): code navigation, inspections, generators and Magento MCP tools for working with the source.
 
 For reproducible setup or reporting problems, [open an issue](https://github.com/MageLens/MageLens/issues) with the MageLens version, platform, theme, runner and relevant diagnostics. See [releases](https://github.com/MageLens/MageLens/releases) and the [changelog](CHANGELOG.md) for version changes.

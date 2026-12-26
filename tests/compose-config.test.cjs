@@ -31,16 +31,17 @@ test('Compose inherits upstream services and uses the rebuilt PHP base with the 
     fs.mkdirSync(upstream, {recursive: true});
     fs.writeFileSync(path.join(upstream, 'compose.yaml'), JSON.stringify({services: {
         app: {image: 'fixture/nginx:9.0'}, phpfpm: {image: 'fixture/php:8.5'},
-        db: {image: 'fixture/db:12.0'}, redis: {image: 'fixture/cache:9.0'}, opensearch: {image: 'fixture/search:4.0'}
+        db: {image: 'fixture/db:12.0', volumes: ['dbdata:/var/lib/mysql']}, redis: {image: 'fixture/cache:9.0'}, opensearch: {image: 'fixture/search:4.0'}
     }}));
     const config = JSON.parse(execFileSync('bash', ['bin/application-compose', 'config', '--format', 'json'], {cwd: directory, encoding: 'utf8'}));
     assert.equal(config.services.app.image, 'fixture/nginx:9.0');
     assert.equal(config.services.db.image, 'fixture/db:12.0');
+    assert.equal(config.volumes.dbdata.labels['io.magelens.checkout'], fs.realpathSync(directory));
     assert.equal(config.services.redis.image, 'fixture/cache:9.0');
     assert.equal(config.services.opensearch.image, 'fixture/search:4.0');
     assert.equal(config.services.phpfpm.build.args.PHP_IMAGE, phpBase());
     assert.equal(config.services.phpfpm.build.args.EXPECTED_PHP_VERSION, phpVersion);
-    assert.equal(config.services.phpfpm.image, `magelens-php:${configured('MAGENTO_VERSION')}-php${phpVersion}-pcov${configured('PCOV_VERSION')}-markshust${configured('MARKSHUST_DOCKER_MAGENTO_VERSION')}`);
+    assert.equal(config.services.phpfpm.image, `magelens-php:${configured('MAGENTO_VERSION')}-php${phpVersion}-core${configured('CORE_VERSION')}-markshust${configured('MARKSHUST_DOCKER_MAGENTO_VERSION')}`);
     assert.equal(config.services.phpfpm.environment.MAGENTO_VERSION, configured('MAGENTO_VERSION'));
     assert.equal(config.services.phpfpm.environment.MAGELENS_PLATFORM, 'magento');
     assert.equal(config.services.phpfpm.environment.MAGELENS_PLATFORM_VERSION, configured('MAGENTO_VERSION'));

@@ -6,11 +6,14 @@
  */
 
 declare(strict_types=1);
-require '/opt/report/vendor/autoload.php';
-require getenv('MAGELENS_REPORT_DATA') ?: (require __DIR__ . '/project-root.php') . '/docker/php/report-data.php';
 
+use MageLens\Core\PhpCoverage\V1 as Php;
 use SebastianBergmann\CodeCoverage\Report\Clover;
 use SebastianBergmann\CodeCoverage\Report\Html\Facade;
+
+require '/opt/report/vendor/autoload.php';
+require_once '/opt/php-coverage/index.php';
+require_once '/opt/pcov-tools/pcov_manifest_tools.php';
 
 function check(bool $condition, string $message): void
 {
@@ -81,8 +84,22 @@ PHTML;
     $matchLines = [lineOf($source, '$classes = array_filter'), lineOf($source, '}, [new stdClass')];
     foreach ($matchLines as $line) check(($raw[$mixed][$line] ?? 0) > 0, "PCOV missed match boundary $line");
     check($classes === [stdClass::class], 'Match fixture did not execute its callbacks');
-    $coverage = applicationPhpReportData($scope, $raw, $hashes, 'Playwright HTTP fixture', $root . '/original', $root . '/runtime');
+    $coverage = Php\reportData($scope, $raw, $hashes, 'Playwright HTTP fixture', $root . '/original', $root . '/runtime');
     $data = $coverage->getData()->lineCoverage();
+
+    // Exercise the same native record boundary as the request collector.
+    $run = str_repeat('a', 32);
+    $deployment = str_repeat('b', 64);
+    $state = ['identity' => ['id' => $deployment], 'manifest' => null,
+        'scope' => pcov_manifest_source_inventory(array_keys($scope)), 'records' => 'compressed'];
+    mkdir("$root/requests");
+    $attempt = str_repeat('c', 32);
+    Php\exportRecord("$root/requests/request", $run, $state, ['attempt' => $attempt, 'xml' => ['run' => $run]]);
+    $records = Php\mergeRecords("$root/requests", $run, $state, $deployment);
+    $attributed = Php\reportDataByTest($scope, $records['byAttempt'], $hashes, "$root/original", "$root/runtime")->getData();
+    check(array_values($attributed->testIds()) === [$attempt], 'Lost the request owner');
+    check($attributed->lineCoverage() == $data, 'Compressed attribution differs from aggregate lines');
+
     $lines = $data[$root . '/original/app/code/Fixture/mixed.phtml'];
     check(!empty($lines[lineOf($source, "\$label = 'visible'")]), 'Executed PHP is missing');
     $unexecuted = lineOf($source, "\$label = 'never-php'");
@@ -124,7 +141,7 @@ PHTML;
     check($reported === array_sum(array_map('count', $data)), 'Clover denominator differs from filtered data');
     // Per-test data expands lines exactly as the aggregate does, and lists the tests of each line.
     $only = $root . '/runtime/app/code/Fixture/only.php';
-    $byTestData = applicationPhpReportDataByTest($scope, ['first' => [$mixed => $raw[$mixed]], 'second' => [$only => $raw[$only]],
+    $byTestData = Php\reportDataByTest($scope, ['first' => [$mixed => $raw[$mixed]], 'second' => [$only => $raw[$only]],
         'unattributed' => [$mixed => $raw[$mixed]]], $hashes, $root . '/original', $root . '/runtime')->getData();
     $byTest = $byTestData->lineCoverage();
     foreach ($data as $file => $fileLines) {
@@ -139,21 +156,19 @@ PHTML;
     check($testsOf($byTest[$root . '/original/app/code/Fixture/only.php'][2]) === ['second'], 'Per-test data mixed up files');
     // Native manifest records carry executed lines only; their per-test data covers the same lines.
     $executed = array_filter($raw[$mixed], static fn(int $hit): bool => $hit > 0);
-    $hitOnly = applicationPhpReportDataByTest($scope, ['first' => [$mixed => $executed]], $hashes, $root . '/original', $root . '/runtime')
+    $hitOnly = Php\reportDataByTest($scope, ['first' => [$mixed => $executed]], $hashes, $root . '/original', $root . '/runtime')
         ->getData()->lineCoverage()[$root . '/original/app/code/Fixture/mixed.phtml'];
     check(array_keys(array_filter($hitOnly)) === array_keys(array_filter($lines)), 'Hit-only records cover different lines');
-    $tokens = applicationPhpTokenLines("<?php\r\n/* comment */\r\necho 'yes';\r\n?>\r\n<script>never()</script>");
+    $tokens = Php\phpTokenLines("<?php\r\n/* comment */\r\necho 'yes';\r\n?>\r\n<script>never()</script>");
     check(array_keys($tokens) === [3], 'CRLF/comment/tag handling is incorrect');
     file_put_contents($root . '/original/app/code/Fixture/mixed.phtml', $source . "\n<?php echo 'changed'; ?>");
     try {
-        applicationPhpReportData($scope, $raw, $hashes, 'fixture', $root . '/original', $root . '/runtime');
+        Php\reportData($scope, $raw, $hashes, 'fixture', $root . '/original', $root . '/runtime');
         throw new RuntimeException('Changed original source was accepted');
     } catch (RuntimeException $error) {
         check(str_contains($error->getMessage(), 'missing or changed'), $error->getMessage());
     }
     // Fast mode stores records compressed: they must load, bootstrap a manifest and merge exactly as raw records.
-    require_once '/opt/pcov-tools/pcov_manifest_tools.php';
-    require_once dirname(getenv('MAGELENS_REPORT_DATA') ?: (require __DIR__ . '/project-root.php') . '/docker/php/report-data.php') . '/collection.php';
     $environment = str_repeat('e', 64);
     $exported = static function (string $name, ?string $manifest) use ($root, $scope, $mixed, $environment): void {
         pcov\start();
@@ -163,13 +178,13 @@ PHTML;
         pcov\stop();
         check(pcov\export("$root/raw/$name.pcov", $manifest, $environment, pcov\inclusive, array_keys($scope)) !== false, "PCOV did not export $name");
         copy("$root/raw/$name.pcov", "$root/compressed/$name.pcov");
-        coverageRecordCompress("$root/compressed/$name.pcov");
+        Php\compressRecord("$root/compressed/$name.pcov");
     };
     mkdir("$root/raw");
     mkdir("$root/compressed");
     $exported('full', null);
-    $rawRecords = coverageRecords("$root/raw", null);
-    $compressedRecords = coverageRecords("$root/compressed", 'compressed');
+    $rawRecords = Php\recordPaths("$root/raw", null);
+    $compressedRecords = Php\recordPaths("$root/compressed", 'compressed');
     check(pcov_record_load($rawRecords['full']) === pcov_record_load($compressedRecords['full']), 'Compressed record loads differently');
     pcov_manifest_bootstrap("$root/raw.manifest", $environment, array_values($rawRecords));
     pcov_manifest_bootstrap("$root/compressed.manifest", $environment, array_values($compressedRecords));
@@ -179,7 +194,7 @@ PHTML;
     unlink("$root/compressed/full.pcov.gz");
     $exported('hits', "$root/raw.manifest");
     $merged = static fn(string $storage): array => pcov_manifest_merge("$root/raw.manifest",
-        array_values(coverageRecords("$root/$storage", $storage)));
+        array_values(Php\recordPaths("$root/$storage", $storage)));
     $rawMerge = $merged('raw');
     check($rawMerge['coverage_complete'] && $rawMerge['coverage'] === $merged('compressed')['coverage'], 'Compressed records merge differently');
     echo "PASS: real PCOV hits, PHP-only lines, original source HTML, mixed lines, unvisited files and changed-source rejection.\n";
