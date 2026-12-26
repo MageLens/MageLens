@@ -125,7 +125,14 @@ process.exitCode = ${status};`
     });
 }
 
-const counts = {schema: 1, specs: ['playwright/e2e/shop.spec.js'], run: 'current-run', runner: 'playwright', totalTests: 3, totalPassed: 2, totalFailed: 0, totalPending: 0, totalSkipped: 1};
+function playwrightReport(status, ...states) {
+    const {playwrightResults} = require('@magelens/core/browser-suite/v1');
+    const cases = states.map((state, index) => ({
+        title: 'scenario ' + index, location: {file: 'playwright/e2e/shop.spec.js'},
+        results: state === 'pending' ? [] : [{status: state}]
+    }));
+    return playwrightResults('current-run', status, cases, {annotation: 'magelens-browser'});
+}
 
 test('Playwright exposes the project coverage adapter to DDEV and Warden specs', t => {
     const result = suite(t, 'run-playwright.cjs', {
@@ -138,7 +145,7 @@ test('Playwright exposes the project coverage adapter to DDEV and Warden specs',
             require('../../../ddev.spec.js');
             require('../../../warden.spec.js');
             require('node:fs').writeFileSync('coverage/playwright-results.json',
-                JSON.stringify({...${JSON.stringify(counts)}, status: 'passed', totalTests: 2, totalSkipped: 0}));
+                JSON.stringify(${JSON.stringify(playwrightReport('passed', 'passed', 'passed'))}));
         `
     }, [], {SAMPLE_PLAYWRIGHT_ADAPTER: undefined});
     assert.equal(result.status, 0, result.stderr);
@@ -146,19 +153,27 @@ test('Playwright exposes the project coverage adapter to DDEV and Warden specs',
 });
 
 test('Playwright: skipped tests do not fail the suite', t => {
-    const result = playwright(t, {...counts, status: 'passed'}, 0);
+    const result = playwright(t, playwrightReport('passed', 'passed', 'passed', 'skipped'), 0);
     assert.equal(result.status, 0, result.stderr);
 });
 
 test('Playwright rejects a missing selected spec even after a successful exit', t => {
-    const result = playwright(t, {...counts, status: 'passed', specs: ['other.spec.js']}, 0);
+    const result = playwright(t, {...playwrightReport('passed', 'passed'), specs: ['other.spec.js']}, 0);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /The full Playwright suite did not pass/);
+});
+
+test('Playwright rejects a failed test hidden by passing totals', t => {
+    const report = playwrightReport('passed', 'passed');
+    report.tests[0].status = 'failed';
+    const result = playwright(t, report, 0);
     assert.equal(result.status, 1);
     assert.match(result.stderr, /The full Playwright suite did not pass/);
 });
 
 test('Playwright: a failed test or an unfinished run fails the suite', t => {
-    assert.equal(playwright(t, {...counts, totalPassed: 1, totalFailed: 1, status: 'failed'}, 1).status, 1);
-    assert.equal(playwright(t, {...counts, totalSkipped: 0, totalPending: 1, status: 'timedout'}, 0).status, 1);
+    assert.equal(playwright(t, playwrightReport('failed', 'passed', 'failed', 'skipped'), 1).status, 1);
+    assert.equal(playwright(t, playwrightReport('timedout', 'passed', 'passed', 'pending'), 0).status, 1);
 });
 
 for (const [mode, runnerUi] of [['fast', false], ['debug', true], [null, true]]) {
