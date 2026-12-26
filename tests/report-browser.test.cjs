@@ -260,7 +260,8 @@ for (const runner of ['cypress', 'playwright']) {
         const run = {...JSON.parse(fs.readFileSync('coverage/run.json')), runner, incomplete: {xml: 'Configuration drift'}};
         write('coverage/run.json', JSON.stringify(run));
         phpReport(run, base, write);
-        browserResults(run, {totalPassed: 0, totalFailed: 1}, 1);
+        const specs = runner === 'cypress' ? [{path: 'shop.js', tests: 1}] : [path.resolve('shop.js')];
+        browserResults(run, {schema: 1, runner, specs, totalPassed: 0, totalFailed: 1}, 1);
         const outcome = () => suiteOutcome(run, runner, JSON.parse(fs.readFileSync(`coverage/${runner}-results.json`)),
             JSON.parse(fs.readFileSync('coverage/suite-status.json')));
         const attempt = (which, status) => {
@@ -269,6 +270,10 @@ for (const runner of ['cypress', 'playwright']) {
             if (status) finishAttempt({id, outcome: status});
             return id;
         };
+        const selection = '.runtime/browser-spec-selection.json';
+        write(selection, JSON.stringify({runner, specs: ['shop.js', 'missing.js']}));
+        assert.throws(outcome, /The full .* suite did not run/);
+        write(selection, JSON.stringify({runner, specs: ['shop.js']}));
         assert.throws(outcome, /No .* test was executed/);
         write('coverage/run.json', JSON.stringify({...run, id: 'previous'}));
         const stale = attempt(runner, 'failed');

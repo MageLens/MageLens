@@ -36,6 +36,7 @@ const server = http.createServer((request, response) => {
     if (request.url === '/admin.css') return setTimeout(() => send('body { color: blue; }', 'text/css'), 2000);
     if (request.url === '/admin-login/') return send('<html><head><link rel="stylesheet" href="/admin.css"></head><body data-mage-init="{}">Admin login</body></html>');
     if (request.url === '/unfinished-template.html') return; // Deliberate unresolved request.
+    if (request.url === '/' && scenario === 'error') return send('<script>throw new Error("broken application")</script>');
     if (request.url === '/' && scenario !== 'loaded') return send(`<html><body data-mage-init="{}"><script>
         window.requirejs = {s: {contexts: {_: {registry: ${scenario === 'module'
             ? "{unfinished: {enabled: true, map: {url: '/unfinished-template.html'}}}" : '{}'}}}}};
@@ -79,6 +80,7 @@ async function browser(warmup, shouldFail = false) {
     } catch (error) {
         if (!shouldFail || error.code !== 1) {
             console.error(error.stdout, error.stderr);
+            if (warmup && fs.existsSync(path.join(scratch, 'coverage/warmup-results.json'))) console.error(read('coverage/warmup-results.json'));
             throw error;
         }
     }
@@ -86,9 +88,8 @@ async function browser(warmup, shouldFail = false) {
 
 (async () => {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    for (const file of ['cypress.config.cjs', 'bin/run-browser.cjs', 'bin/project.cjs', 'bin/browser-navigation.cjs',
-        'cypress/support/warmup.js', 'cypress/support/e2e.js', 'cypress/support/javascript-coverage.js', 'cypress/warmup/storefront.cy.js']) {
-        write(file, fs.readFileSync(path.join(root, file)));
+    for (const file of ['cypress.config.cjs', 'bin', 'cypress/support', 'cypress/warmup']) {
+        fs.cpSync(path.join(root, file), path.join(scratch, file), {recursive: true});
     }
     fs.symlinkSync(path.dirname(path.dirname(require.resolve('cypress/package.json'))), path.join(scratch, 'node_modules'));
     write('coverage/project-fixtures.json', JSON.stringify({Admin: {warmupPaths: ['/admin-login/']}}));
@@ -107,6 +108,11 @@ async function browser(warmup, shouldFail = false) {
     assert.ok(!fs.existsSync(path.join(scratch, 'coverage/raw')), 'Warm-up wrote raw coverage');
     assert.ok(requests.every(request => !request.cookie.includes('application_coverage=')), 'Warm-up sent a PHP collection cookie');
 
+    scenario = 'error';
+    await browser(true, true);
+    assert.equal(read('coverage/warmup-results.json').totalFailed, 1);
+    assert.ok(!fs.existsSync(path.join(scratch, '.nyc_output')));
+    scenario = 'loaded';
     write('cypress/e2e/fresh.cy.js', `it('starts the coverage suite with fresh browser state', () => {
         cy.visit('/fresh');
         cy.window().then(win => {

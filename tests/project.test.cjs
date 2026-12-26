@@ -4,11 +4,12 @@
 
 const {projectFile} = require('./project-path.cjs');
 const {test} = require('node:test');
+const {warmupPaths} = require('@magelens/core/browser-suite/v1');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {discover, specPatterns, cypressSpecFiles, writeRuntime, withThemeRoots, isCoverageExcluded, warmupPaths, playwrightSpecFiles} = require(projectFile('bin/project.cjs'));
+const {discover, specPatterns, cypressSpecFiles, writeRuntime, withThemeRoots, isCoverageExcluded, playwrightSpecFiles} = require(projectFile('bin/project.cjs'));
 const {sourceHashes} = require(projectFile('bin/prepare.cjs'));
 
 test('warm-up visits the homepage and each fixture page once, without assuming an Admin path', () => {

@@ -23,7 +23,13 @@ function suite(t, script, stubs, args = [], env = {}) {
     write('coverage/run.json', JSON.stringify({id: 'current-run'}));
     write('coverage/project-fixtures.json', '{}');
     for (const [file, content] of Object.entries(stubs)) write(file, content);
-    return spawnSync(process.execPath, [`bin/${script}`, ...args], {cwd: root, encoding: 'utf8', env: {...process.env, ...env}});
+    if (script === 'run-playwright.cjs') {
+        write('selection.json', JSON.stringify({runner: 'playwright', specs: ['playwright/e2e/shop.spec.js']}));
+        args = ['--selection', 'selection.json'];
+    }
+    return spawnSync(process.execPath, [`bin/${script}`, ...args], {cwd: root, encoding: 'utf8', env: {
+        ...process.env, NODE_PATH: path.dirname(path.dirname(require.resolve('playwright/package.json'))), ...env
+    }});
 }
 
 function cypress(t, tests, args = []) {
@@ -69,7 +75,8 @@ test('Cypress launches a large suite from its config and verifies the reported s
                     assert.ok(options.spec === undefined, 'Cypress must discover specs from its config');
                     assert.ok(options.config?.specPattern === undefined, 'Keep the configured spec patterns');
                     const specs = JSON.parse(fs.readFileSync('reported-specs.json', 'utf8'));
-                    return {status: 'finished', totalTests: specs.length, totalFailed: 0,
+                    return {status: 'finished', totalTests: specs.length, totalPassed: specs.length,
+                        totalSkipped: 0, totalPending: 0, totalFailed: 0,
                         runs: specs.map(relative => ({spec: {relative}, tests: [{title: ['passes'], state: 'passed'}]}))};
                 };
             `,
@@ -118,7 +125,7 @@ process.exitCode = ${status};`
     });
 }
 
-const counts = {run: 'current-run', runner: 'playwright', totalTests: 3, totalPassed: 2, totalFailed: 0, totalPending: 0, totalSkipped: 1};
+const counts = {schema: 1, specs: ['playwright/e2e/shop.spec.js'], run: 'current-run', runner: 'playwright', totalTests: 3, totalPassed: 2, totalFailed: 0, totalPending: 0, totalSkipped: 1};
 
 test('Playwright exposes the project coverage adapter to DDEV and Warden specs', t => {
     const result = suite(t, 'run-playwright.cjs', {
@@ -131,7 +138,7 @@ test('Playwright exposes the project coverage adapter to DDEV and Warden specs',
             require('../../../ddev.spec.js');
             require('../../../warden.spec.js');
             require('node:fs').writeFileSync('coverage/playwright-results.json',
-                JSON.stringify({status: 'passed', totalTests: 2, totalFailed: 0}));
+                JSON.stringify({...${JSON.stringify(counts)}, status: 'passed', totalTests: 2, totalSkipped: 0}));
         `
     }, [], {SAMPLE_PLAYWRIGHT_ADAPTER: undefined});
     assert.equal(result.status, 0, result.stderr);
@@ -141,6 +148,12 @@ test('Playwright exposes the project coverage adapter to DDEV and Warden specs',
 test('Playwright: skipped tests do not fail the suite', t => {
     const result = playwright(t, {...counts, status: 'passed'}, 0);
     assert.equal(result.status, 0, result.stderr);
+});
+
+test('Playwright rejects a missing selected spec even after a successful exit', t => {
+    const result = playwright(t, {...counts, status: 'passed', specs: ['other.spec.js']}, 0);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /The full Playwright suite did not pass/);
 });
 
 test('Playwright: a failed test or an unfinished run fails the suite', t => {

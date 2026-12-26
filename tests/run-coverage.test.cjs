@@ -91,7 +91,7 @@ dc() {
         *app\\ test*) [[ "$TEST_FAILURE" != publish && "$TEST_FAILURE" != tests+publish ]] || return 1 ;;
         *app\\ sh*) [[ "$TEST_FAILURE" != mount ]] || return 1 ;;
         *run-browser.cjs\\ --warmup|*run-playwright.cjs\\ --warmup) [[ "$TEST_FAILURE" != warmup ]] || return 124 ;;
-        *run-browser.cjs\\ --selection\\ *|*run-playwright.cjs)
+        *run-browser.cjs\\ --selection\\ *|*run-playwright.cjs\\ --selection\\ *)
             # docker exec returns on an interrupt while the suite and its record stay in the runner;
             # an early interrupt can return before the record exists.
             case "$TEST_FAILURE" in interrupt|terminate|signal|slow-cleanup|term-signal|stop|second-interrupt) echo '7 1' > .runtime/runner-suite ;; esac
@@ -574,7 +574,7 @@ for (const kind of ['file', 'directory', 'symlink']) test(`${runner}: preserves 
 });
 
 const browserScript = runner === 'cypress' ? 'run-browser.cjs' : 'run-playwright.cjs';
-const browserSelection = runner === 'cypress' ? ' --selection .runtime/browser-spec-selection.json' : '';
+const browserSelection = ' --selection .runtime/browser-spec-selection.json';
 test(`${runner}: default run preserves running services, configuration and caches`, t => {
     const result = workflow(t, [], '', false, runner);
     assert.equal(result.status, 0, result.stderr);
@@ -820,7 +820,7 @@ test('coverage uses the installed Playwright runner without a command-line overr
     const result = workflow(t, [], '', false, 'playwright');
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.calls, /run-playwright.cjs --warmup/);
-    assert.match(result.calls, /runner bash bin\/runner-suite run node bin\/run-playwright.cjs\n/);
+    assert.match(result.calls, /runner bash bin\/runner-suite run node bin\/run-playwright.cjs --selection \.runtime\/browser-spec-selection\.json\n/);
     assert.doesNotMatch(result.calls, /run-browser.cjs/);
 });
 

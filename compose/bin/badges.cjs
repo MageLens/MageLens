@@ -55,9 +55,8 @@ function badge(type, percent, status) {
 }
 // Skipped and pending tests are not counted: the outcome covers the executed tests only.
 function testOutcome(results) {
-    const counts = ['totalTests', 'totalPassed', 'totalFailed', 'totalPending', 'totalSkipped'].map(key => results[key]);
-    if (counts.some(count => !Number.isSafeInteger(count) || count < 0) ||
-        counts.slice(1).reduce((sum, count) => sum + count, 0) !== results.totalTests) {
+    const {validCounts} = require('@magelens/core/browser-suite/v1');
+    if (!validCounts(results)) {
         throw new Error('Invalid test result counts');
     }
     const failed = results.totalFailed > 0 || results.failures > 0 || ![undefined, 'passed', 'finished'].includes(results.status);

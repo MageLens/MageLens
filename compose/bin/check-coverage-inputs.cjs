@@ -54,6 +54,15 @@ function suiteOutcome(run, suite, results, exits, evidence) {
         throw new Error(`The ${name} suite ended with exit status ${exits[suite]} and run status ${results.status ?? 'none'} but reported ${outcome.failed} failed tests`);
     }
     if (suite !== 'cli') {
+        // Recheck the selection even when the suite already exited for a failed test.
+        if (results.schema !== undefined) {
+            const {matchesSpecs} = require('@magelens/core/browser-suite/v1');
+            const selection = '.runtime/browser-spec-selection.json';
+            if (results.schema !== 1 || results.runner !== suite) throw new Error('Unsupported browser results');
+            if (fs.existsSync(selection) && !matchesSpecs(results, require('./project.cjs').readSpecSelection(selection, suite))) {
+                throw new Error(`The full ${name} suite did not run`);
+            }
+        }
         // An expected Playwright failure can count a launch error as a pass.
         evidence ??= browserEvidence(run.id, suite);
         const executed = suite === 'playwright' ? evidence.snapshots.length : evidence.attempts.size;
