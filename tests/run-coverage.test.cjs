@@ -337,15 +337,22 @@ for (const spec of ['blog', 'blog-admin', 'shopping/wishlist', 'shopping/compare
     });
 }
 
-test(`${runner}: an empty selected suite preserves the previous report and leaves services alone`, t => {
-    const result = workflow(t, ['--start', '--refresh-assets'], 'empty-suite', false, runner, currentRuntime, directory => {
-        fs.writeFileSync(path.join(directory, 'coverage/index.html'), 'previous report');
+for (const options of [[], ['--start', '--refresh-assets', '--refresh-cache', '--restart-php', '--update-readme']]) {
+    test(`${runner}: an empty selected suite preserves publication and services with ${options.join(' ') || 'default options'}`, t => {
+        const result = workflow(t, options, 'empty-suite', false, runner, currentRuntime, directory => {
+            fs.writeFileSync(path.join(directory, 'coverage/index.html'), 'previous report');
+            fs.mkdirSync(path.join(directory, 'src/pub/media'), {recursive: true});
+            fs.symlinkSync('../../../coverage', path.join(directory, 'src/pub/media/coverage'));
+        });
+        assert.equal(result.status, 3, result.stderr);
+        assert.match(result.stdout, new RegExp(`No ${runner === 'playwright' ? 'Playwright' : 'Cypress'} tests available`));
+        assert.equal(fs.readFileSync(path.join(result.directory, 'coverage/index.html'), 'utf8'), 'previous report');
+        assert.equal(fs.readlinkSync(path.join(result.directory, 'src/pub/media/coverage')), '../../../coverage');
+        const calls = result.calls.trim().split('\n');
+        assert.equal(calls.length, 1, result.calls);
+        assert.match(calls[0], new RegExp(`node bin/project\\.cjs ${runner} --write-selection `));
     });
-    assert.equal(result.status, 3, result.stderr);
-    assert.match(result.stdout, new RegExp(`No ${runner === 'playwright' ? 'Playwright' : 'Cypress'} tests available`));
-    assert.equal(fs.readFileSync(path.join(result.directory, 'coverage/index.html'), 'utf8'), 'previous report');
-    assert.doesNotMatch(result.calls, /up --wait|prepare\.cjs|collection\.php/);
-});
+}
 
 test(`${runner}: README flag reaches preparation and finalization only when requested`, t => {
     const defaultRun = workflow(t, [], '', false, runner);
@@ -802,6 +809,45 @@ test('the XML hook extension requires rebuilding an older Playwright installatio
     const result = workflow(t, [], '', false, 'playwright', '4');
     assert.equal(result.status, 1);
     assert.match(result.stderr, /Rerun/);
+});
+
+test('offline help, unsupported flags and saved runner conflicts stop before Docker or Core bootstrap', t => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-offline-'));
+    t.after(() => fs.rmSync(cwd, {recursive: true, force: true}));
+    fs.mkdirSync(path.join(cwd, 'bin'));
+    for (const file of ['dependencies.yaml', 'bin/common', 'bin/dependencies', 'bin/run-coverage', 'bin/coverage-cleanup']) {
+        fs.copyFileSync(projectFile(file), path.join(cwd, file));
+    }
+    for (const name of ['docker', 'wget', 'curl']) {
+        fs.writeFileSync(path.join(cwd, 'bin', name), '#!/bin/sh\necho "$0" >> calls\nexit 1\n', {mode: 0o755});
+    }
+    const run = (...args) => spawnSync('bash', ['bin/run-coverage', ...args], {
+        cwd, encoding: 'utf8', env: {HOME: cwd, PATH: path.join(cwd, 'bin') + path.delimiter + process.env.PATH}
+    });
+    for (const flag of ['--help', '-h']) {
+        const result = run(flag);
+        assert.equal(result.status, 0, result.stderr);
+        assert.match(result.stdout, /--runner=cypress\|playwright/);
+    }
+    for (const flag of ['--unknown', '--playwright', '--runner=other']) {
+        const result = run('--start', flag);
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, /Unknown option/);
+    }
+    assert.equal(fs.existsSync(path.join(cwd, '.runtime')), false);
+    fs.mkdirSync(path.join(cwd, '.runtime'));
+    const profile = path.join(cwd, '.runtime/install-profile');
+    for (const [installed, requested] of [['cypress', 'playwright'], ['playwright', 'cypress']]) {
+        const saved = `luma ${installed} mageos 8.4 debug\n`;
+        fs.writeFileSync(profile, saved);
+        const result = run('--start', '--runner=' + requested);
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, /not installed/);
+        assert.equal(fs.readFileSync(profile, 'utf8'), saved);
+    }
+    assert.deepEqual(fs.readdirSync(path.join(cwd, '.runtime')), ['install-profile']);
+    assert.equal(fs.existsSync(path.join(cwd, 'calls')), false);
+    assert.equal(fs.existsSync(path.join(cwd, '.cache')), false);
 });
 
 test('help and invalid options do not touch the environment', t => {
