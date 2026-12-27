@@ -5,9 +5,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-function readCoverageConfig() {
-    return fs.existsSync('coverage.config.json') ? JSON.parse(fs.readFileSync('coverage.config.json', 'utf8')) : {};
-}
+const command = require('@magelens/core/coverage-command/v1');
+const {readConfig: readCoverageConfig, readSelection, playwrightSelection} = command;
 
 function directories(directory) {
     if (!fs.existsSync(directory)) return [];
@@ -32,80 +31,35 @@ function discover(source = 'src') {
         if (!moduleName) throw new Error(`Missing Magento module name: ${definition}`);
         return [{name: moduleName, root: directory}];
     }));
-    for (const root of readCoverageConfig().vendorRoots || []) {
-        if (typeof root !== 'string' || !/^vendor\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(root)
-            || root.split('/').some(part => part === '.' || part === '..') || roots.some(existing => root === existing || root.startsWith(existing + '/') || existing.startsWith(root + '/'))) {
-            throw new Error(`Invalid or overlapping vendor coverage root: ${root}`);
-        }
-        if (fs.existsSync(`${source}/${root}`)) {
-            if (fs.realpathSync(`${source}/${root}`) !== path.resolve(source, root)) throw new Error(`Symlinked source is unsupported: ${root}`);
-            roots.push(root);
-        }
-    }
+    roots.push(...command.vendorRoots(source, readCoverageConfig()));
     return {roots, modules};
 }
 
 function specPatterns() {
-    return ['cypress/e2e/**/*.cy.js', ...discover().modules.map(module => `src/${module.root}/Test/Cypress/**/*.cy.js`)];
+    return command.specPatterns('cypress', {
+        config: readCoverageConfig(),
+        defaults: discover().modules.map(module => `src/${module.root}/Test/Cypress/**/*.cy.js`)
+    });
 }
 
 function playwrightSpecMatch() {
-    const directories = ['playwright/e2e', ...discover().modules.map(module => `src/${module.root}/Test/Playwright`)];
-    return directories.map(directory => {
-        // Playwright's string patterns can also match copies nested beneath testDir.
-        const prefix = (path.resolve(directory) + path.sep).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        return new RegExp(`^${prefix}.*\\.spec\\.(?:js|ts)$`);
+    return command.playwrightSpecMatch({
+        config: readCoverageConfig(),
+        defaults: discover().modules.map(module => `src/${module.root}/Test/Playwright/**/*.spec.{js,ts}`)
     });
 }
 
-function cypressSpecFiles() {
-    // Cypress uses Globby for spec discovery, including ordered negated patterns.
-    const {sync: matchSpecs} = require('@magelens/cypress-globby');
+function cypressSelection() {
     const {e2e = {}} = require(path.resolve('cypress.config.cjs'));
-    const cwd = process.cwd();
-    const prefix = path.join(cwd, path.sep);
-    const patterns = [].concat(e2e.specPattern ?? 'cypress/e2e/**/*.cy.{js,jsx,ts,tsx}');
-    const excludes = [].concat(e2e.excludeSpecPattern ?? '*.hot-update.js');
-    if (!cwd.includes('node_modules') && !patterns.some(pattern => pattern.includes('node_modules'))) {
-        excludes.push('**/node_modules/**');
-    }
-    const globs = patterns.map(pattern => {
-        const relative = pattern.startsWith(prefix) ? pattern.slice(prefix.length) : pattern;
-        return relative.split(path.sep).join('/');
+    return command.discoverSpecs('cypress', {
+        patterns: e2e.specPattern ?? 'cypress/e2e/**/*.cy.{js,jsx,ts,tsx}',
+        exclude: e2e.excludeSpecPattern ?? '*.hot-update.js'
     });
-    const specs = matchSpecs(globs, {cwd, absolute: true, onlyFiles: true, ignore: excludes})
-        .map(file => path.relative(cwd, file).split(path.sep).join('/'));
-    return [...new Set(specs)].sort();
 }
 
-function readSelection(file, runner) {
-    const selection = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (selection?.runner !== runner || !Array.isArray(selection.specs) || !selection.specs.length ||
-        selection.specs.some(spec => typeof spec !== 'string' || !spec.trim() || spec.includes('\0')) ||
-        new Set(selection.specs).size !== selection.specs.length) {
-        throw new Error('Invalid browser spec selection');
-    }
-    return selection;
-}
-
-function readSpecSelection(file, runner, run) {
-    return expectedSpecs(readSelection(file, runner), run);
-}
-
-function expectedSpecs(selection, run) {
-    if (run === undefined || selection.runner !== 'playwright' || selection.grepSpecs === undefined) return selection.specs;
-    if (!Array.isArray(selection.grepSpecs)) throw new Error('Invalid Playwright grep selection');
-    const plan = readSelection('coverage/playwright-selection.json', 'playwright');
-    const discovered = new Set(selection.specs);
-    const filtered = new Set(selection.grepSpecs);
-    const planned = new Set(plan.specs);
-    // Only a file still present and subject to grep in every project can be absent.
-    const missing = selection.specs.filter(file => !planned.has(file));
-    if (plan.run !== run || plan.specs.some(file => !discovered.has(file)) ||
-        missing.some(file => !filtered.has(file) || !fs.existsSync(file))) {
-        throw new Error('Invalid Playwright selection for this run');
-    }
-    return plan.specs;
+function selectionOptions(selection, run) {
+    const plan = selection.grepSpecs ? readSelection('coverage/playwright-selection.json', 'playwright') : undefined;
+    return {run, plan};
 }
 
 function selectsDemo(runner, specs) {
@@ -113,35 +67,6 @@ function selectsDemo(runner, specs) {
     const [directory, suffix] = runner === 'playwright' ? ['Playwright', '.spec.js'] : ['Cypress', '.cy.js'];
     const samples = ['blog', 'blog-admin', 'shopping/wishlist', 'shopping/compare', 'store/appStateMutation'].map(name => path.resolve(demo, 'Test', directory, name + suffix));
     return fs.existsSync(path.join(demo, '.magelens-demo')) && specs.some(file => samples.includes(path.resolve(file)));
-}
-
-async function playwrightSelection() {
-    // Use the pinned Playwright runner's config and file matcher. Unlike test --list,
-    // file discovery never evaluates a spec that may need prepared fixture data.
-    const {configLoader, config: {defaultGrep}} = require('playwright/lib/common');
-    const {projectUtils} = require('playwright/lib/runner');
-    const config = await configLoader.loadConfigFromFile('playwright.config.cjs');
-    const cache = new Map();
-    const specs = new Set(), required = new Set();
-    for (const project of config.projects) {
-        const {grep, grepInvert} = project.project;
-        for (const file of await projectUtils.collectFilesForProject(project, cache)) {
-            specs.add(file);
-            if (grep === defaultGrep && !grepInvert) required.add(file);
-        }
-    }
-    // A file also selected by an unfiltered project must still run.
-    const selection = {runner: 'playwright', specs: [...specs]};
-    if (required.size !== specs.size) selection.grepSpecs = selection.specs.filter(file => !required.has(file));
-    return selection;
-}
-
-async function playwrightSpecFiles() {
-    return (await playwrightSelection()).specs;
-}
-
-function noSpecsMessage(runner) {
-    return `No ${runner === 'playwright' ? 'Playwright' : 'Cypress'} tests available`;
 }
 
 function isCoverageExcluded(file) {
@@ -209,24 +134,19 @@ function nginxConfig(template, environment = process.env) {
     return ports.reduce((config, [key, value]) => config.replaceAll(`__${key}__`, String(Number(value))), template);
 }
 
-module.exports = {discover, files, writeRuntime, writeChanged, nginxConfig, specPatterns, playwrightSpecMatch, cypressSpecFiles, noSpecsMessage, withThemeRoots, isCoverageExcluded, readCoverageConfig,
-    playwrightSpecFiles, playwrightSelection, readSelection, readSpecSelection, expectedSpecs};
+module.exports = {discover, files, writeRuntime, writeChanged, nginxConfig, specPatterns, playwrightSpecMatch,
+    cypressSelection, withThemeRoots, isCoverageExcluded, readCoverageConfig, selectionOptions};
 
 async function main() {
     const [runner, mode, selectionFile] = process.argv.slice(2);
     if (!['cypress', 'playwright'].includes(runner)) throw new Error('Expected cypress or playwright');
     if (mode === '--read-selection') {
         // Read separately from config output. DDEV reports every non-zero exit as a failure.
-        console.log(selectsDemo(runner, readSpecSelection(selectionFile, runner)) ? 1 : 0);
+        console.log(selectsDemo(runner, readSelection(selectionFile, runner).specs) ? 1 : 0);
         return;
     }
-    const selection = runner === 'playwright' ? await playwrightSelection() : {runner, specs: cypressSpecFiles()};
-    if (!selection.specs.length) {
-        console.log(noSpecsMessage(runner));
-        process.exitCode = 3;
-        return;
-    }
-    if (mode === '--write-selection') fs.writeFileSync(selectionFile, JSON.stringify(selection), {flag: 'wx'});
+    await command.discoverForCommand(mode === '--write-selection' ? selectionFile : undefined,
+        runner === 'playwright' ? playwrightSelection : cypressSelection);
 }
 
 if (require.main === module) {

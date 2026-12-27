@@ -21,7 +21,7 @@ const composerInstall = 'RUN curl -sS https://getcomposer.org/installer | php --
 const browserVersions = {
     ISTANBUL_LIB_REPORT_VERSION: '3.0.1',
     ISTANBUL_REPORTS_VERSION: '3.2.0',
-    CYPRESS_GLOBBY_VERSION: '11.1.0', TEMPLATE_COVERAGE_VERSION: '1.5.2',
+    TEMPLATE_COVERAGE_VERSION: '1.5.2',
     ISTANBUL_LIB_COVERAGE_VERSION: '3.2.3',
     ISTANBUL_LIB_INSTRUMENT_VERSION: '6.0.4', NYC_VERSION: '18.0.1', HTML_VALIDATE_VERSION: '11.21.0',
     MUSTACHE_VERSION: '4.2.0', CORE_VERSION: configured('CORE_VERSION'), CORE_SHA512: configured('CORE_SHA512')
@@ -30,7 +30,7 @@ const browserPackages = {
     ISTANBUL_LIB_REPORT_VERSION: 'istanbul-lib-report',
     ISTANBUL_REPORTS_VERSION: 'istanbul-reports',
     PLAYWRIGHT_VERSION: '@playwright/test',
-    CYPRESS_VERSION: 'cypress', CYPRESS_GLOBBY_VERSION: '@magelens/cypress-globby', TEMPLATE_COVERAGE_VERSION: '@magelens/magento-template-coverage',
+    CYPRESS_VERSION: 'cypress', TEMPLATE_COVERAGE_VERSION: '@magelens/magento-template-coverage',
     CYPRESS_CODE_COVERAGE_VERSION: '@cypress/code-coverage', ISTANBUL_LIB_COVERAGE_VERSION: 'istanbul-lib-coverage',
     ISTANBUL_LIB_INSTRUMENT_VERSION: 'istanbul-lib-instrument', NYC_VERSION: 'nyc', HTML_VALIDATE_VERSION: 'html-validate',
     MUSTACHE_VERSION: 'mustache', CORE_VERSION: '@magelens/core'
@@ -38,7 +38,6 @@ const browserPackages = {
 const manifestPin = (key, version) => {
     if (runnerVersions[browserPackages[key]]) return '*';
     if (key === 'CORE_VERSION') return 'https://codeload.github.com/MageLens/Core/tar.gz/refs/tags/v' + version;
-    if (key === 'CYPRESS_GLOBBY_VERSION') return 'npm:globby@' + version;
     return version;
 };
 const lockedPin = (pin, name) => {
@@ -63,7 +62,7 @@ function checkDependencyContext(directory, runner) {
     const selected = Object.entries(browserPackages).filter(([key]) => {
         if (runner === 'contributor') return true;
         if (runner === 'cypress') return key !== 'PLAYWRIGHT_VERSION';
-        return !['CYPRESS_VERSION', 'CYPRESS_CODE_COVERAGE_VERSION', 'CYPRESS_GLOBBY_VERSION'].includes(key);
+        return !['CYPRESS_VERSION', 'CYPRESS_CODE_COVERAGE_VERSION'].includes(key);
     });
     assert.deepEqual(Object.keys(manifest.devDependencies).sort(), selected.map(([, name]) => name).sort());
     assert.deepEqual(lock.packages[''].devDependencies, manifest.devDependencies);
@@ -79,9 +78,6 @@ function checkDependencyContext(directory, runner) {
             for (const [runner, version] of Object.entries(runnerVersions)) assert.equal(entry.peerDependencies[runner], version);
         } else if (runnerVersions[name]) {
             assert.equal(entry.version, runnerVersions[name]);
-        } else if (key === 'CYPRESS_GLOBBY_VERSION') {
-            assert.equal(entry.name, 'globby');
-            assert.equal(entry.version, configured(key));
         } else if (local) {
             assert.ok(fs.existsSync(path.join(directory, '.runtime/template-coverage.tgz')));
         } else {
@@ -93,7 +89,7 @@ function checkDependencyContext(directory, runner) {
 function checkContributorDependencies(contributorRoot, runtimeRoot, runner) {
     const contributor = checkDependencyContext(contributorRoot, 'contributor');
     const runtime = checkDependencyContext(runtimeRoot, runner);
-    const runnerPackages = new Set(['cypress', '@cypress/code-coverage', '@playwright/test', '@magelens/cypress-globby']);
+    const runnerPackages = new Set(['cypress', '@cypress/code-coverage', '@playwright/test']);
     for (const [name, version] of Object.entries(contributor.manifest.devDependencies)) {
         if (runnerPackages.has(name)) continue;
         assert.equal(version, runtime.manifest.devDependencies[name], name);
@@ -135,7 +131,7 @@ test('E2E verifies installed versions and the identities of pinned tarballs and 
         '@playwright/test': '*',
         'html-validate': '11.24.0',
         '@magelens/core': manifestPin('CORE_VERSION', '0.1.0'),
-        '@magelens/cypress-globby': manifestPin('CYPRESS_GLOBBY_VERSION', '11.1.0'),
+        'fixture-alias': 'npm:globby@11.1.0',
         '@magelens/magento-template-coverage': 'file:.runtime/template-coverage.tgz',
     };
     const packages = {'': {devDependencies: dependencies}};
@@ -146,7 +142,7 @@ test('E2E verifies installed versions and the identities of pinned tarballs and 
         '@playwright/test': {version: runnerVersions['@playwright/test']},
         'html-validate': {version: dependencies['html-validate']},
         '@magelens/core': lockedPin(dependencies['@magelens/core']),
-        '@magelens/cypress-globby': lockedPin(dependencies['@magelens/cypress-globby']),
+        'fixture-alias': lockedPin(dependencies['fixture-alias']),
         '@magelens/magento-template-coverage': {version: '2.1.5', resolved: dependencies['@magelens/magento-template-coverage']},
     })) {
         const key = `node_modules/${name}`;
@@ -167,14 +163,14 @@ test('E2E verifies installed versions and the identities of pinned tarballs and 
     }
     fs.writeFileSync(lockPath, JSON.stringify({packages}));
 
-    const alias = 'node_modules/@magelens/cypress-globby';
+    const alias = 'node_modules/fixture-alias';
     const installedAlias = path.join(directory, alias, 'package.json');
     fs.writeFileSync(installedAlias, JSON.stringify({name: 'wrong-package', version: '11.1.0'}));
-    assert.throws(() => verifyInstalledDependencies(directory), /Installed package name differs: @magelens\/cypress-globby/);
+    assert.throws(() => verifyInstalledDependencies(directory), /Installed package name differs: fixture-alias/);
     fs.writeFileSync(installedAlias, JSON.stringify({name: 'globby', version: '11.1.0'}));
     packages[alias].name = 'wrong-package';
     fs.writeFileSync(lockPath, JSON.stringify({packages}));
-    assert.throws(() => verifyInstalledDependencies(directory), /Locked dependency differs: @magelens\/cypress-globby/);
+    assert.throws(() => verifyInstalledDependencies(directory), /Locked dependency differs: fixture-alias/);
     packages[alias].name = 'globby';
 
     const core = packages['node_modules/@magelens/core'];
@@ -568,7 +564,9 @@ exit "$REPORT_EXIT"
             'Record the compiled DI provenance after the deployment');
         assert.ok(calls.indexOf(deploy) < calls.indexOf(provenance));
     }
-    assert.equal(fs.readFileSync(path.join(directory, '.runtime/installed'), 'utf8'), '9\n');
+    assert.equal(fs.readFileSync(path.join(directory, '.runtime/installed'), 'utf8'), '10\n');
+    assert.equal(fs.readFileSync(path.join(directory, '.runtime/coverage-profile'), 'utf8'),
+        `1 ${demo ? 'demo' : 'application'} ${runner} managed\n${fs.realpathSync(directory)}\n`);
 });
 }
 }

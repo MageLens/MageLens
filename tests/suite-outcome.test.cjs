@@ -24,7 +24,7 @@ function suite(t, script, stubs, args = [], env = {}) {
     write('coverage/project-fixtures.json', '{}');
     for (const [file, content] of Object.entries(stubs)) write(file, content);
     if (script === 'run-playwright.cjs') {
-        write('selection.json', JSON.stringify({runner: 'playwright', specs: ['playwright/e2e/shop.spec.js']}));
+        write('selection.json', JSON.stringify({schema: 1, runner: 'playwright', specs: ['playwright/e2e/shop.spec.js']}));
         args = ['--selection', 'selection.json'];
     }
     return spawnSync(process.execPath, [`bin/${script}`, ...args], {cwd: root, encoding: 'utf8', env: {
@@ -42,7 +42,7 @@ function cypress(t, tests, args = []) {
         'cypress.config.cjs': 'module.exports = {e2e: {specPattern: "cypress/e2e/**/*.cy.js"}};',
         'node_modules/cypress/index.js': `module.exports = {run: async () => (${JSON.stringify(results)})};`,
         'node_modules/@magelens/core/browser-runner.js': 'module.exports = {verifyInstalled: () => null};'
-    }, args, {NODE_PATH: path.resolve(require.resolve('@magelens/cypress-globby/package.json'), '../../..')});
+    }, args);
 }
 
 const attempt = (title, state) => ({title: [title], state});
@@ -65,7 +65,7 @@ test('Cypress launches a large suite from its config and verifies the reported s
     assert.ok(Buffer.byteLength(specs.join(',')) > 128 * 1024);
     function run(reported) {
         return suite(t, 'run-browser.cjs', {
-            '.runtime/browser-spec-selection.json': JSON.stringify({runner: 'cypress', specs}),
+            '.runtime/browser-spec-selection.json': JSON.stringify({schema: 1, runner: 'cypress', specs}),
             'reported-specs.json': JSON.stringify(reported),
             'cypress.config.cjs': 'module.exports = {e2e: {specPattern: "src/app/code/**/Test/Cypress/**/*.cy.js"}};',
             'node_modules/cypress/index.js': `
@@ -190,7 +190,7 @@ for (const [mode, runnerUi] of [['fast', false], ['debug', true], [null, true]])
                         totalFailed: 0, totalPending: 0, totalSkipped: 0, runs: [{spec: {relative: ${JSON.stringify(spec)}}, tests: [{title: ['passes'], state: 'passed'}]}]};
                 }};`,
                 'node_modules/@magelens/core/browser-runner.js': 'module.exports = {verifyInstalled: () => null};'
-            }, args, {NODE_PATH: path.resolve(require.resolve('@magelens/cypress-globby/package.json'), '../../..')});
+            }, args);
             assert.equal(result.status, 0, result.stderr);
         });
     }

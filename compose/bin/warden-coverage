@@ -9,6 +9,7 @@ source "$ROOT/bin/host-process"
 source "$ROOT/bin/adapter-arguments"
 parse_adapter_arguments 'Usage: bin/warden-coverage /absolute/warden/project ([--cypress] [--include-machine-report] | --restore)' "$@"
 set -- "${adapter_arguments[@]}"
+load_coverage_command
 [[ ${2:-} == --restore ]] || validate_record_storage
 export MAGELENS_WARDEN_PROJECT
 MAGELENS_WARDEN_PROJECT=$(cd -P -- "$1" && pwd)

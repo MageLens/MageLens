@@ -7,7 +7,7 @@ invocation=$PWD
 MAGELENS_DEFER_LEGACY_PHP=1 source "$(dirname "$0")/common"
 container_only=0
 build_from_source=0
-demo=0
+install_options=()
 requested_domain=''
 requested_project=''
 requested_platform=''
@@ -22,7 +22,7 @@ installed_platform=''
 if [[ -f .runtime/install-profile && ( -f src/.application-source-copying || -f src/.application-source-ready || -f .runtime/installed ) ]]; then
     installed_platform=$MAGELENS_PLATFORM
 fi
-export MAGELENS_THEME=luma MAGELENS_RUNNER=cypress MAGELENS_MODE=fast
+export MAGELENS_THEME=luma MAGELENS_MODE=fast
 while (( $# )); do
     argument=$1
     case "$argument" in
@@ -47,13 +47,12 @@ while (( $# )); do
         --php=*) select_php "${argument#*=}"; php_requested=1 ;;
         --container-only) container_only=1 ;;
         --build-from-source) build_from_source=1 ;;
-        --demo) demo=1 ;;
+        --demo|--playwright) install_options+=("$argument") ;;
         --magento|--mageos)
             [[ -z "$requested_platform" || "$requested_platform" == "${argument#--}" ]] || fail 'Choose either --magento or --mageos.'
             requested_platform=${argument#--} ;;
         --hyva) MAGELENS_THEME=hyva ;;
         --nocsp|-nocsp) unsupported_legacy_hyva ;;
-        --playwright) MAGELENS_RUNNER=playwright ;;
         --debug) MAGELENS_MODE=debug ;;
         --help|-h)
             printf '%s\n' "$usage"
@@ -96,6 +95,11 @@ elif [[ -n "$installed_platform" ]]; then
 elif [[ ! -f .runtime/install-profile ]]; then
     MAGELENS_PLATFORM=mageos
 fi
+load_coverage_command
+core_install_options ${install_options[@]+"${install_options[@]}"}
+export MAGELENS_RUNNER=$CORE_RUNNER
+demo=0
+[[ "$CORE_KIND" != demo ]] || demo=1
 if [[ -n "$markshust" ]]; then
     source "$ROOT/bin/install-markshust"
     plan_migration
@@ -278,6 +282,7 @@ if (( migrated )); then
     php_exec bash /application/docker/php/storefront-ready.sh "$(php_exec bash /application/docker/php/base-url.sh --print)" migrated
     say "Edit the independent copy in $ROOT/src/."
 fi
+core_save_profile .runtime/coverage-profile "$CORE_KIND" "$MAGELENS_RUNNER" managed "$MAGELENS_CHECKOUT"
 printf '%s\n' "$MAGELENS_RUNTIME_VERSION" > .runtime/installed
 say "MageLens is ready. Open $(php_exec bash /application/docker/php/base-url.sh --print)"
 say "Watch tests at $(php_exec bash /application/docker/php/base-url.sh --print-viewer)"

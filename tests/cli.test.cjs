@@ -41,7 +41,8 @@ process.stdout.write(JSON.stringify({code: request.tool === 'magerun' ? 2 : 0, s
         fs.writeFileSync(path.join(root, file), contents);
     };
     return {root, write, run: () => spawnSync('bash', ['bin/cli-relay'], {
-        cwd: root, env: process.env, encoding: 'utf8', timeout: 5000,
+        cwd: root, encoding: 'utf8', timeout: 5000,
+        env: {...process.env, NODE_PATH: path.dirname(path.dirname(require.resolve('playwright/package.json')))},
     }), results: () => JSON.parse(fs.readFileSync(path.join(root, 'coverage/cli-results.json'), 'utf8'))};
 }
 

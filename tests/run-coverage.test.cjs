@@ -11,7 +11,7 @@ const path = require('node:path');
 const {spawnSync} = require('node:child_process');
 const {DatabaseSync} = require('node:sqlite');
 
-const currentRuntime = '9';
+const currentRuntime = '10';
 const runId = '0123456789abcdef0123456789abcdef';
 function workflow(t, args = [], failure = '', interrupted = false, runner = 'cypress', installedVersion = currentRuntime, setup = () => {}) {
     const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-workflow-')));
@@ -22,6 +22,7 @@ function workflow(t, args = [], failure = '', interrupted = false, runner = 'cyp
         fs.copyFileSync(projectFile('bin', file), path.join(directory, 'bin', file));
     }
     fs.writeFileSync(path.join(directory, '.runtime/installed'), installedVersion + '\n');
+    fs.writeFileSync(path.join(directory, '.runtime/coverage-profile'), '1 application ' + runner + ' managed\n' + directory + '\n');
     if (interrupted) fs.writeFileSync(path.join(directory, '.runtime/hooks-active'), '');
     fs.writeFileSync(path.join(directory, 'bin/cli-relay'), `#!/usr/bin/env bash
 echo cli-relay >> calls
@@ -35,7 +36,6 @@ MAGELENS_MODE=\${TEST_MODE-fast}
 preflight() { :; }
 say() { printf '%s\\n' \"$*\"; }
 fail() { echo "$*" >&2; exit 1; }
-lock_workflow() { mkdir .runtime/workflow.lock; trap 'rmdir .runtime/workflow.lock' EXIT; }
 [[ "$TEST_FAILURE" != mkfifo ]] || mkfifo() { return 1; }
 dc() {
     printf '%s\\n' "$*" >> calls
@@ -47,9 +47,9 @@ dc() {
             if [[ "$1" == run ]]; then shift 5; else shift 3; fi
             if [[ "$4" == --write-selection && ! -f src/app/code/MageOS/Blog/.magelens-demo ]]; then
                 if [[ "$TEST_FAILURE" == invalid-selection ]]; then
-                    printf '{"runner":"%s","specs":[]}' "$3" > "$5"
+                    printf '{"schema":1,"runner":"%s","specs":[]}' "$3" > "$5"
                 else
-                    printf '{"runner":"%s","specs":["custom-spec.js"]}' "$3" > "$5"
+                    printf '{"schema":1,"runner":"%s","specs":["custom-spec.js"]}' "$3" > "$5"
                 fi
                 return
             fi
@@ -131,6 +131,8 @@ dc() {
 }
 
 function demoInstallation(directory, runner, sample = true) {
+    const profile = path.join(directory, '.runtime/coverage-profile');
+    fs.writeFileSync(profile, fs.readFileSync(profile, 'utf8').replace('1 application ', '1 demo '));
     const module = path.join(directory, 'src/app/code/MageOS/Blog');
     const variant = runner === 'playwright' ? 'Playwright' : 'Cypress';
     const sampleSpec = runner === 'playwright' ? 'blog.spec.js' : 'blog.cy.js';
@@ -192,7 +194,8 @@ test('Playwright discovers project and installed module specs without their main
     assert.equal(result.status, 0, result.stderr);
     const selection = JSON.parse(fs.readFileSync(path.join(result.directory, '.runtime/browser-spec-selection.json')));
     assert.equal(selection.runner, 'playwright');
-    assert.deepEqual(selection.specs.sort(), specs.map(spec => path.join(result.directory, spec)).sort());
+    assert.equal(selection.schema, 1);
+    assert.deepEqual(selection.specs, specs);
 });
 
 function excludeCypressSample(directory) {
@@ -212,7 +215,7 @@ test('Cypress runs the configured custom spec while excluding the installed samp
     });
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, '.runtime/browser-spec-selection.json'))), {
-        runner: 'cypress', specs: ['custom-tests/shop.cypress.js']
+        schema: 1, runner: 'cypress', specs: ['custom-tests/shop.cypress.js']
     });
     assert.match(result.calls, /run-browser\.cjs --selection \.runtime\/browser-spec-selection\.json/);
     assert.doesNotMatch(result.calls, /docker\/demo|demo (Cypress|Playwright)|demo-fixtures/);
@@ -228,10 +231,46 @@ test('Cypress negated specPattern skips the installed sample and needs no demo f
     });
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, '.runtime/browser-spec-selection.json'))), {
-        runner: 'cypress', specs: ['cypress/e2e/custom.cy.js']
+        schema: 1, runner: 'cypress', specs: ['cypress/e2e/custom.cy.js']
     });
     assert.match(result.calls, /run-browser\.cjs --selection \.runtime\/browser-spec-selection\.json/);
     assert.doesNotMatch(result.calls, /docker\/demo|demo (Cypress|Playwright)|demo-fixtures/);
+});
+
+test('Cypress directory exclusions stop discovery before service or report changes', t => {
+    const result = workflow(t, ['--start', '--refresh-cache'], '', false, 'cypress', currentRuntime, directory => {
+        demoInstallation(directory, 'cypress');
+        fs.mkdirSync(path.join(directory, 'specs/omit'), {recursive: true});
+        fs.writeFileSync(path.join(directory, 'specs/omit/cart.cy.js'), '');
+        fs.writeFileSync(path.join(directory, 'cypress.config.cjs'),
+            "module.exports = {e2e: {specPattern: ['specs/omit/*.cy.js'], excludeSpecPattern: ['specs/omit']}};");
+        fs.writeFileSync(path.join(directory, 'coverage/index.html'), 'previous report');
+    });
+    assert.equal(result.status, 3, result.stderr);
+    assert.match(result.stdout, /No Cypress tests available.*specs\/omit/);
+    assert.equal(fs.readFileSync(path.join(result.directory, 'coverage/index.html'), 'utf8'), 'previous report');
+    assert.equal(result.calls.trim().split('\n').length, 1, result.calls);
+});
+
+test('a sample marker in an application cannot trigger demo setup', t => {
+    const result = workflow(t, ['--start'], '', false, 'cypress', currentRuntime, directory => {
+        demoInstallation(directory, 'cypress');
+        fs.writeFileSync(path.join(directory, '.runtime/coverage-profile'), '1 application cypress managed\n' + directory + '\n');
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Demo specs require a demo installation/);
+    assert.doesNotMatch(result.calls, /--configure-store|up --wait|prepare\.cjs|collection\.php/);
+});
+
+test('coverage refuses inconsistent profiles before accessing the runner', t => {
+    for (const profile of ['1 application playwright managed', '1 application cypress external', '2 application cypress managed']) {
+        const result = workflow(t, ['--start'], '', false, 'cypress', currentRuntime, directory => {
+            fs.writeFileSync(path.join(directory, '.runtime/coverage-profile'), profile + '\n' + directory + '\n');
+        });
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, /profile/i);
+        assert.equal(result.calls, '');
+    }
 });
 
 test('Cypress keeps the previous report when its config excludes every spec', t => {
@@ -282,7 +321,7 @@ test(`${runner}: demo install with only a custom spec runs without sample data`,
     assert.equal(result.status, 0, result.stderr);
     // DDEV reports any non-zero command status as a failure, even when the caller accepts it.
     const read = spawnSync(process.execPath, ['bin/project.cjs', runner, '--read-selection', '.runtime/browser-spec-selection.json'],
-        {cwd: result.directory, encoding: 'utf8'});
+        {cwd: result.directory, encoding: 'utf8', env: {...process.env, NODE_PATH: path.dirname(path.dirname(require.resolve('playwright/package.json')))}});
     assert.equal(read.status, 0, read.stderr);
     assert.match(result.calls, /collection\.php start/);
     assert.doesNotMatch(result.calls, /docker\/demo|demo (Cypress|Playwright)|demo-fixtures/);
@@ -637,6 +676,10 @@ if (runner === 'playwright') {
             const result = workflow(t, [], '', false, runner, currentRuntime, directory => {
                 fs.appendFileSync(path.join(directory, 'bin/common'), `
 source_core() {
+    if [[ "$1" == coverage-command/v1/command.sh ]]; then
+        source ${JSON.stringify(require.resolve('@magelens/core/coverage-command/v1/command.sh'))}
+        return
+    fi
     [[ "$1" == environment-adapter/v1/${adapter}.sh ]] || return 1
     source ${JSON.stringify(require.resolve('@magelens/core/environment-adapter/v1/markshust.sh'))}
 }
@@ -795,7 +838,7 @@ for (const version of ['7', '8']) test(`${runner}: runtime ${version} keeps the 
 });
 
 test(`${runner}: old installations require an update before launching a headed browser`, t => {
-    for (const version of ['2', '3', '4', '5', '6', '7', '8']) {
+    for (const version of ['2', '3', '4', '5', '6', '7', '8', '9']) {
         const result = workflow(t, [], '', false, runner, version);
         assert.equal(result.status, 1);
         assert.match(result.stderr, /saved platform, theme and runner flags/);

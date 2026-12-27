@@ -246,6 +246,8 @@ The browser report and per-test attribution read `.mtc` files in `coverage/raw/t
 
 For a Cypress installation, follow the [source setup instructions](../README.md#work-with-the-source), then add scenarios in `cypress/e2e/**/*.cy.js` or a module's `Test/Cypress/**/*.cy.js`. All matching scenarios run with `./bin/run-coverage`.
 
+To replace the default paths for one runner, set `tests.cypress` or `tests.playwright` in `coverage.config.json` to a nonempty array of project-relative globs, such as `["specs/**/*.cy.js"]`. The other runner keeps its defaults. If no specs match, the command exits with status 3 before restarting services, refreshing caches or replacing the report.
+
 For Playwright, install with `./install.sh --playwright` (add `--hyva` for Hyvä and `--magento` for Magento Open Source), then add specs in `playwright/e2e/**/*.spec.{js,ts}` or a module’s `Test/Playwright/` directory. Import `test` and `expect` from the project’s `playwright/support.cjs` so all collectors run. `./bin/run-coverage` reads the saved platform and runner selection.
 
 Rerun `./install.sh` with the same platform, theme, runner and mode flags after adding modules or themes, changing setup code, or updating dependencies. Selecting another installed theme updates the next run's scope automatically. Coverage commands and report locations are the same on Magento Open Source and Mage-OS.

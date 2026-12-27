@@ -5,15 +5,15 @@
 const fs = require('node:fs');
 const cypress = require('cypress');
 require('@magelens/core/browser-runner').verifyInstalled();
-const {cypressSpecFiles, noSpecsMessage, readSpecSelection} = require('./project.cjs');
+const {readSelection} = require('@magelens/core/coverage-command/v1');
+const {cypressSelection} = require('./project.cjs');
 const {cypressWarmupOptions, cypressResults, suitePassed} = require('@magelens/core/browser-suite/v1');
 const warmup = process.argv.includes('--warmup');
 const run = JSON.parse(fs.readFileSync('coverage/run.json'));
 const projectFixtures = JSON.parse(fs.readFileSync('coverage/project-fixtures.json'));
 const selectionIndex = process.argv.indexOf('--selection');
 const expectedSpecs = warmup ? ['cypress/warmup/storefront.cy.js'] :
-    selectionIndex === -1 ? cypressSpecFiles() : readSpecSelection(process.argv[selectionIndex + 1], 'cypress');
-if (!expectedSpecs.length) throw new Error(noSpecsMessage('cypress'));
+    (selectionIndex === -1 ? cypressSelection() : readSelection(process.argv[selectionIndex + 1], 'cypress')).specs;
 // Regular runs use the configured patterns to keep large spec lists out of the command line.
 const options = warmup ? cypressWarmupOptions({
     projectFixtures, specPattern: expectedSpecs, supportFile: 'cypress/support/warmup.js',

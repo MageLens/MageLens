@@ -18,13 +18,12 @@ function syncDependencies(root, env = process.env, execute = execFileSync, {cont
     const lock = fs.existsSync(lockPath) ? JSON.parse(fs.readFileSync(lockPath, 'utf8')) : null;
     const core = '@magelens/core';
     const peers = runnerPeers ?? lock?.packages?.['node_modules/@magelens/core']?.peerDependencies;
-    const matcher = '@magelens/cypress-globby';
-    const excluded = contributor ? [] : runner === 'cypress' ? ['@playwright/test', 'playwright', 'playwright-core'] : ['cypress', '@cypress/code-coverage', matcher];
+    const excluded = ['@magelens/cypress-globby'];
+    if (!contributor) excluded.push(...(runner === 'cypress' ? ['@playwright/test', 'playwright', 'playwright-core'] : ['cypress', '@cypress/code-coverage']));
     const requested = {
         ...(contributor || runner === 'cypress' ? {
             cypress: peers?.cypress,
-            '@cypress/code-coverage': peers?.['@cypress/code-coverage'],
-            [matcher]: env.CYPRESS_GLOBBY_VERSION
+            '@cypress/code-coverage': peers?.['@cypress/code-coverage']
         } : {}),
         ...(contributor || runner === 'playwright' ? {'@playwright/test': peers?.['@playwright/test']} : {}),
         '@magelens/magento-template-coverage': env.TEMPLATE_COVERAGE_VERSION,
@@ -41,7 +40,6 @@ function syncDependencies(root, env = process.env, execute = execFileSync, {cont
             throw new Error(`Missing or invalid configured version for ${name}`);
         }
     }
-    if (contributor || runner === 'cypress') requested[matcher] = 'npm:globby@' + requested[matcher];
     const coreVersion = env.CORE_VERSION;
     if (!/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(coreVersion || '')) {
         throw new Error('Missing or invalid configured Core version');
@@ -59,7 +57,6 @@ function syncDependencies(root, env = process.env, execute = execFileSync, {cont
     for (const name of runners) requested[name] = '*';
     const matchesPackage = (lock, name, version) => {
         const resolved = lock?.packages?.[`node_modules/${name}`];
-        if (name === matcher) return resolved?.name === 'globby' && 'npm:globby@' + resolved.version === version;
         if (name === core) return resolved?.resolved === version && resolved.version === coreVersion && resolved.integrity === coreIntegrity &&
             runners.every(runner => resolved.peerDependencies?.[runner] === peers[runner]);
         if (runners.includes(name)) return resolved?.version === peers[name];

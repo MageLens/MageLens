@@ -9,6 +9,7 @@ source "$ROOT/bin/host-process"
 source "$ROOT/bin/adapter-arguments"
 parse_adapter_arguments 'Usage: bin/ddev-coverage /absolute/ddev/project ([--cypress] [--include-machine-report] | --restore)' "$@"
 set -- "${adapter_arguments[@]}"
+load_coverage_command
 [[ ${2:-} == --restore ]] || validate_record_storage
 export MAGELENS_DDEV_PROJECT
 MAGELENS_DDEV_PROJECT=$(cd -P -- "$1" && pwd)

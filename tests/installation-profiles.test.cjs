@@ -11,7 +11,7 @@ const path = require('node:path');
 const {spawnSync} = require('node:child_process');
 const {syncDependencies} = require(projectFile('bin/sync-dependencies.cjs'));
 const {runnerVersions} = require('@magelens/core/browser-runner/v1');
-const versions = {CYPRESS_GLOBBY_VERSION: '11.1.0',
+const versions = {
     ISTANBUL_LIB_REPORT_VERSION: '3.0.1', ISTANBUL_REPORTS_VERSION: '3.2.0',
     TEMPLATE_COVERAGE_VERSION: '1.1.2',
     ISTANBUL_LIB_COVERAGE_VERSION: '3.2.2', ISTANBUL_LIB_INSTRUMENT_VERSION: '6.0.3', NYC_VERSION: '18.0.0',
@@ -20,7 +20,7 @@ const versions = {CYPRESS_GLOBBY_VERSION: '11.1.0',
 test('switching runners prunes only runner dependencies and preserves Globby brought in by del', t => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-profile-'));
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
-    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({name: 'profile-fixture', devDependencies: {unrelated: '1.0.0', del: '6.1.1'}}));
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({name: 'profile-fixture', devDependencies: {unrelated: '1.0.0', del: '6.1.1', '@magelens/cypress-globby': 'npm:globby@11.1.0'}}));
     let resolutions = 0;
     const resolve = (_command, _args, {cwd}) => {
         resolutions++;
@@ -31,7 +31,6 @@ test('switching runners prunes only runner dependencies and preserves Globby bro
             ...Object.fromEntries(Object.entries(manifest.devDependencies).map(([name, version]) => [
                 `node_modules/${name}`, name === '@magelens/core'
                     ? {peerDependencies: runnerVersions, version: versions.CORE_VERSION, resolved: version, integrity: 'sha512-' + Buffer.from(versions.CORE_SHA512, 'hex').toString('base64')}
-                    : name === '@magelens/cypress-globby' ? {name: 'globby', version: versions.CYPRESS_GLOBBY_VERSION}
                     : {version: runnerVersions[name] ?? version}
             ]))
         }}));
@@ -40,7 +39,7 @@ test('switching runners prunes only runner dependencies and preserves Globby bro
         syncDependencies(root, {...versions, MAGELENS_RUNNER: runner}, resolve, {runnerPeers: runnerVersions});
         const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json')));
         const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json')));
-        for (const name of ['cypress', '@cypress/code-coverage', '@playwright/test', '@magelens/cypress-globby']) {
+        for (const name of ['cypress', '@cypress/code-coverage', '@playwright/test']) {
             const expected = runner === 'playwright' ? name === '@playwright/test' : name !== '@playwright/test';
             assert.equal(name in manifest.devDependencies, expected, `${runner}: ${name}`);
             assert.equal(`node_modules/${name}` in lock.packages, expected, `${runner} lock: ${name}`);
@@ -56,7 +55,7 @@ test('switching runners prunes only runner dependencies and preserves Globby bro
         if (runner === 'cypress') {
             assert.equal(manifest.devDependencies['@cypress/code-coverage'], '*');
             assert.equal(lock.packages['node_modules/@cypress/code-coverage'].version, runnerVersions['@cypress/code-coverage']);
-            assert.equal(manifest.devDependencies['@magelens/cypress-globby'], 'npm:globby@11.1.0');
+            assert.ok(!('@magelens/cypress-globby' in manifest.devDependencies));
         }
         const core = 'https://codeload.github.com/MageLens/Core/tar.gz/refs/tags/v' + versions.CORE_VERSION;
         assert.equal(manifest.devDependencies['@magelens/core'], core);

@@ -3,35 +3,10 @@
 # SPDX-License-Identifier: Elastic-2.0
 # License: see LICENSE in the repository root.
 
-source "$(dirname "$0")/common"
-source "$ROOT/bin/coverage-cleanup"
-if [[ -n ${MAGELENS_STORE_ADAPTER:-} ]]; then
-    [[ $MAGELENS_STORE_ADAPTER == warden || $MAGELENS_STORE_ADAPTER == ddev ]] || fail "Unknown store adapter: $MAGELENS_STORE_ADAPTER"
-    MAGELENS_RUNNER=${MAGELENS_STORE_RUNNER:-playwright}
-    [[ $MAGELENS_RUNNER == playwright || $MAGELENS_RUNNER == cypress ]] || fail "Unknown browser runner: $MAGELENS_RUNNER"
-    export MAGELENS_RUNNER
-fi
-start_services=0
-refresh_cache=0
-refresh_assets=0
-restart_php=0
-measure=0
-readme_options=()
-report_options=()
-runner=${MAGELENS_RUNNER:-cypress}
+# Help must also work in a fresh checkout with no cached Core archive.
 for option in "$@"; do
-    case "$option" in
-        --start) start_services=1 ;;
-        --refresh-cache) refresh_cache=1 ;;
-        --refresh-assets) refresh_assets=1 ;;
-        --restart-php) restart_php=1 ;;
-        --update-readme) readme_options=(--update-readme) ;;
-        --include-machine-report) report_options=(--include-machine-report) ;;
-        --measure) measure=1 ;;
-        --runner=cypress) runner=cypress ;;
-        --runner=playwright) runner=playwright ;;
-        --help|-h)
-            cat <<'HELP'
+    [[ "$option" == --help || "$option" == -h ]] || continue
+    cat <<'HELP'
 Usage: ./bin/run-coverage [options]
 
 Run the selected browser suite and shared CLI tests, then create fresh coverage reports using the running environment.
@@ -49,44 +24,70 @@ Run the selected browser suite and shared CLI tests, then create fresh coverage 
 
 In Debug mode source edits and theme selections are picked up automatically. In Fast mode run ./bin/deploy-production after code changes. Options can be combined.
 HELP
-            exit 0 ;;
-        *) fail "Unknown option: $option. Use --help for available refresh options." ;;
-    esac
+    exit 0
 done
-(( !measure || ${#report_options[@]} )) \
-    || fail '--measure requires --include-machine-report: measurements are stored in coverage/report.sqlite.'
-(( measure )) && report_options+=(--measure)
-validate_record_storage
+
+MAGELENS_DEFER_LEGACY_PHP=1 source "$(dirname "$0")/common"
+source "$ROOT/bin/coverage-cleanup"
+if [[ -n ${MAGELENS_STORE_ADAPTER:-} ]]; then
+    [[ $MAGELENS_STORE_ADAPTER == warden || $MAGELENS_STORE_ADAPTER == ddev ]] || fail "Unknown store adapter: $MAGELENS_STORE_ADAPTER"
+    MAGELENS_RUNNER=${MAGELENS_STORE_RUNNER:-playwright}
+    [[ $MAGELENS_RUNNER == playwright || $MAGELENS_RUNNER == cypress ]] || fail "Unknown browser runner: $MAGELENS_RUNNER"
+    export MAGELENS_RUNNER
+fi
+runner=$MAGELENS_RUNNER
 reinstall='./install.sh'
 if [[ ${MAGELENS_MODE:-} == debug ]]; then reinstall+=' --debug'; fi
-[[ "$runner" == "${MAGELENS_RUNNER:-cypress}" ]] || fail "This runner is not installed. Rerun $reinstall with the required runner selection."
-preflight
+# Reject unsupported public arguments without bootstrapping a dependency.
+CORE_COVERAGE_FLAGS='start refresh-cache refresh-assets restart-php update-readme include-machine-report measure'
+for option in "$@"; do
+    case "$option" in
+        --runner="$runner") continue ;;
+        --runner=cypress|--runner=playwright) fail "This runner is not installed. Rerun $reinstall with the required runner selection." ;;
+    esac
+    [[ "$option" == --* && "$option" != *" "* && " $CORE_COVERAGE_FLAGS " == *" ${option#--} "* ]] ||
+        fail "Unknown option: $option. Use --help for available refresh options."
+done
+load_coverage_command
+core_coverage_options "$@"
+readme_options=()
+report_options=()
+(( CORE_UPDATE_README )) && readme_options+=(--update-readme)
+(( CORE_INCLUDE_MACHINE_REPORT )) && report_options+=(--include-machine-report)
+(( CORE_MEASURE )) && report_options+=(--measure)
+validate_record_storage
 if [[ -z ${MAGELENS_STORE_ADAPTER:-} ]]; then
     [[ -f .runtime/installed ]] || fail 'Run ./install.sh first.'
+    lock_workflow
     installed_runtime=$(cat .runtime/installed)
     [[ "$installed_runtime" == "$MAGELENS_RUNTIME_VERSION" ]] \
         || fail "Rerun $reinstall with your saved platform, theme and runner flags to install the current browser runner and PHP image with MageLens Core."
+    core_read_profile .runtime/coverage-profile '' "$MAGELENS_CHECKOUT"
+    [[ "$CORE_RUNNER" == "$runner" && "$CORE_SESSION" == managed ]] || fail "Installation profile conflict. Rerun $reinstall."
 fi
+preflight
 source_core "environment-adapter/v1/${MAGELENS_STORE_ADAPTER:-markshust}.sh"
 case ${MAGELENS_STORE_ADAPTER:-} in
     warden) [[ .runtime/workflow.lock -ef .runtime/warden-session/workflow.lock ||
                 .runtime/workflow.lock -ef .runtime/warden-session/workflow ]] || fail 'Start Warden coverage through bin/warden-coverage.' ;;
     ddev)   [[ .runtime/workflow.lock -ef .runtime/ddev-session/workflow.lock ]] || fail 'Start DDEV coverage through bin/ddev-coverage.' ;;
-    '')     lock_workflow ;;
 esac
 # Discover specs before checking fixtures, starting coverage or replacing the previous report.
 discovery=(runner_exec)
-if (( start_services )); then discovery=(dc run --rm --no-deps -T runner); fi
+if (( CORE_START )); then discovery=(dc run --rm --no-deps -T runner); fi
 selection_file=.runtime/browser-spec-selection.json
 rm -f -- "$selection_file"
 "${discovery[@]}" node bin/project.cjs "$runner" --write-selection "$selection_file" || {
     status=$?
-    (( status != 3 && ! start_services )) || exit "$status"
+    (( status != 3 && ! CORE_START )) || exit "$status"
     fail 'Cannot discover tests on the browser runner. If services are stopped, use ./bin/run-coverage --start.'
 }
 if ! demo_selected=$("${discovery[@]}" node bin/project.cjs "$runner" --read-selection "$selection_file") \
     || [[ $demo_selected != 0 && $demo_selected != 1 ]]; then
     fail 'Cannot read the selected browser specs.'
+fi
+if (( demo_selected )) && [[ -n ${MAGELENS_STORE_ADAPTER:-} || ${CORE_KIND:-} != demo ]]; then
+    fail 'Demo specs require a demo installation. Check the application test selection.'
 fi
 if (( demo_selected )) && [[ -s .runtime/demo-install.json ]]; then
     say "Demo revisions: $(cat .runtime/demo-install.json)"
@@ -102,10 +103,10 @@ fi
 if [[ -e "$report_link" || -L "$report_link" ]]; then
     fail "Cannot publish coverage: $report_link already exists and is not the MageLens report symlink. Move it aside first."
 fi
-if (( start_services )); then
+if (( CORE_START )); then
     start_environment || fail 'A required service could not start. See its logs above.'
 fi
-if (( restart_php )); then
+if (( CORE_RESTART_PHP )); then
     restart_php_process
 fi
 runner_exec true || fail 'Cannot access the browser runner. Check the diagnostics above; if services are stopped, use ./bin/run-coverage --start.'
@@ -261,16 +262,16 @@ if [[ -n "$report_link" ]]; then
         || fail "Rerun $reinstall with your saved platform, theme and runner flags to enable report publication."
     mkdir -p src/pub/media
 fi
-if (( refresh_cache && !refresh_assets )); then
+if (( CORE_REFRESH_CACHE && !CORE_REFRESH_ASSETS )); then
     php_exec php bin/magento cache:clean
 fi
-(( measure )) && start_measuring
+(( CORE_MEASURE )) && start_measuring
 measure_event start preparation
 say 'Preparing fresh coverage'
 php_exec php /application/docker/php/theme-scope.php > .runtime/active-themes.json
 runner_exec -e MAGELENS_RUNNER="$runner" -e MAGELENS_MODE="$mode" -e MAGENTO_MODE="$magento_mode" -e MAGELENS_RECORDS="$records" node bin/prepare.cjs --theme-roots .runtime/active-themes.json ${readme_options[@]+"${readme_options[@]}"}
 measure_event prepared
-if (( refresh_assets )); then
+if (( CORE_REFRESH_ASSETS )); then
     php_exec bash /application/docker/php/refresh-assets.sh
 fi
 touch .runtime/hooks-active
@@ -348,7 +349,7 @@ validate_report() {
 }
 validate_report php-report /application/docker/php/report.php
 validate_report xml-check /application/docker/php/xml-manifest.php check
-if (( measure )); then
+if (( CORE_MEASURE )); then
     # Separate runner commands give each report step its own stage.
     browser_report
     for step in xml-report:report-xml attribution-report:report-attribution; do

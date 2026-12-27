@@ -55,7 +55,7 @@ function browserResults(run, statuses = ['passed'], status = 0) {
         if (run.runner === 'playwright') fs.writeFileSync(playwrightSnapshot(id), '{}');
     }
     fs.writeFileSync('coverage/suite-status.json', JSON.stringify({run: run.id, [run.runner]: status, cli: 0}));
-    fs.writeFileSync('.runtime/browser-spec-selection.json', JSON.stringify({runner: run.runner, specs: ['shop.js']}));
+    fs.writeFileSync('.runtime/browser-spec-selection.json', JSON.stringify({schema: 1, runner: run.runner, specs: ['shop.js']}));
     fs.writeFileSync(`coverage/${run.runner}-results.json`, JSON.stringify(browserReport(run.id, run.runner, statuses)));
 }
 
@@ -277,7 +277,7 @@ for (const declaration of ['test', 'test.fail']) test(`Playwright ${declaration}
     assert.equal(results.totalFailed, expectedFailure ? 0 : 1);
     assert.equal(results.totalPassed, expectedFailure ? 1 : 0);
     assert.equal(results.browser, null);
-    write('.runtime/browser-spec-selection.json', JSON.stringify({runner: 'playwright', specs: ['launch.spec.js']}));
+    write('.runtime/browser-spec-selection.json', JSON.stringify({schema: 1, runner: 'playwright', specs: ['launch.spec.js']}));
     write('coverage/suite-status.json', JSON.stringify({run: run.id, playwright: launch.status, cli: 0}));
     const report = spawnSync(process.execPath, [projectFile('bin/report-browser.cjs'), '--include-machine-report'], {encoding: 'utf8'});
     assert.notEqual(report.status, 0);
@@ -306,9 +306,9 @@ for (const runner of ['cypress', 'playwright']) {
             return id;
         };
         const selection = '.runtime/browser-spec-selection.json';
-        write(selection, JSON.stringify({runner, specs: ['shop.js', 'missing.js']}));
+        write(selection, JSON.stringify({schema: 1, runner, specs: ['shop.js', 'missing.js']}));
         assert.throws(outcome, /The full .* suite did not run/);
-        write(selection, JSON.stringify({runner, specs: ['shop.js']}));
+        write(selection, JSON.stringify({schema: 1, runner, specs: ['shop.js']}));
         assert.throws(outcome, /No .* test was executed/);
         write('coverage/run.json', JSON.stringify({...run, id: 'previous'}));
         const stale = attempt(runner, 'failed');
@@ -328,13 +328,13 @@ for (const runner of ['cypress', 'playwright']) {
         const resultsFile = `coverage/${runner}-results.json`;
         const results = JSON.parse(fs.readFileSync(resultsFile));
         const specs = runner === 'cypress' ? [{path: 'shop.js', tests: 2}] : ['shop.js', 'other.js'];
-        write(selection, JSON.stringify({runner, specs: runner === 'cypress' ? ['shop.js'] : specs}));
+        write(selection, JSON.stringify({schema: 1, runner, specs: runner === 'cypress' ? ['shop.js'] : specs}));
         write(resultsFile, JSON.stringify({...results, specs}));
         assert.throws(outcome, /spec counts/);
         write(resultsFile, JSON.stringify(results));
         fs.unlinkSync(selection);
         assert.throws(outcome, /browser-spec-selection/);
-        write(selection, JSON.stringify({runner, specs: ['shop.js']}));
+        write(selection, JSON.stringify({schema: 1, runner, specs: ['shop.js']}));
         assert.deepEqual(outcome().failedTests, ['test 0']);
         execFileSync(process.execPath, [projectFile('bin/report-browser.cjs'), '--include-machine-report']);
         const db = new DatabaseSync('coverage/report.sqlite', {readOnly: true});

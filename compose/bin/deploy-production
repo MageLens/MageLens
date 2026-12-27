@@ -4,6 +4,7 @@
 # License: see LICENSE in the repository root.
 
 source "$(dirname "$0")/common"
+load_coverage_command
 source_core environment-adapter/v1/markshust.sh
 [[ $# == 0 ]] || fail 'Usage: ./bin/deploy-production'
 preflight

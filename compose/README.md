@@ -66,7 +66,7 @@ bash -c "$(wget -qO- https://raw.githubusercontent.com/MageLens/MageLens/main/bo
 
 To select a specific release or prerelease, prefix the command with `MAGELENS_VERSION=TAG`, replacing `TAG` with its published tag.
 
-When upgrading an existing installation, repeat its platform, theme, runner and mode flags to install the PHP extension required for XML coverage.
+When upgrading an existing installation, repeat its platform, theme, runner and mode flags to update the browser runner and PHP extension and save the checkout’s coverage profile. Use a fresh project for a new demo.
 
 New installations use PHP 8.5 by default. Add `--php 8.4` to select PHP 8.4. Reinstalling keeps the saved PHP series. For older profiles, MageLens checks the installed container and saved build inputs, with PHP 8.4 as the fallback. Use `--php 8.5` to switch an existing installation. PHP 8.6 is planned.
 

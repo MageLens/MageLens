@@ -70,7 +70,7 @@ function reports(t, covered, runner = 'cypress') {
             statements: [{id: 'binding:1', start: {line: 4}, hits: covered * 2}], functions: [{id: 'script:1:f:0', hits: covered}],
             branches: [{id: 'script:1:b:0', hits: covered}], scripts: []}]});
     fs.mkdirSync(path.join(root, '.runtime'));
-    json('.runtime/browser-spec-selection.json', {runner, specs: ['shop.js']});
+    json('.runtime/browser-spec-selection.json', {schema: 1, runner, specs: ['shop.js']});
     json(`coverage/${runner}-results.json`, browserReport('fixture', runner));
     json('coverage/cli-results.json', {run: 'fixture', totalTests: 0, totalPassed: 0, totalFailed: 0, totalPending: 0, totalSkipped: 0, commands: 0, tests: []});
     json('coverage/suite-status.json', {run: 'fixture', [runner]: 0, cli: 0});

@@ -10,7 +10,7 @@ source "$ROOT/bin/dependencies"
 load_dependencies "$ROOT/dependencies.yaml"
 export LOCAL_UID=$(id -u) LOCAL_GID=$(id -g)
 export MAGELENS_CHECKOUT=$(pwd -P)
-MAGELENS_RUNTIME_VERSION=9
+MAGELENS_RUNTIME_VERSION=10
 MAGELENS_THEME=luma MAGELENS_RUNNER=cypress MAGELENS_PLATFORM=magento
 unsupported_legacy_hyva() {
     printf '%s\n' 'Legacy non-CSP Hyva (--nocsp / hyva-legacy) is no longer supported.' \
@@ -137,11 +137,11 @@ start_php_for_setup() {
         fail 'PHP-FPM could not start. See its health-check results and container logs above.'
     fi
 }
+load_coverage_command() {
+    source_core coverage-command/v1/command.sh
+}
 validate_record_storage() {
-    case ${MAGELENS_RECORDS:-} in
-        ''|raw|compressed) ;;
-        *) fail 'MAGELENS_RECORDS must be raw or compressed.' ;;
-    esac
+    core_check_record_storage "${MAGELENS_RECORDS:-}" MAGELENS_RECORDS
 }
 prepare_output_directories() {
     local directory
@@ -152,15 +152,10 @@ prepare_output_directories() {
     mkdir -p coverage .nyc_output cypress/screenshots cypress/downloads
 }
 preflight() {
-    command -v docker >/dev/null || fail 'Install Docker with Compose v2.24.4 or newer, then rerun ./install.sh.'
-    docker info >/dev/null 2>&1 || fail 'Docker is unavailable. Start Docker and ensure your user can run docker info.'
-    local version
-    version=$(docker compose version --short | sed 's/^v//')
-    [[ "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+) ]] || fail 'Cannot determine Docker Compose version.'
-    (( BASH_REMATCH[1] > 2 || (BASH_REMATCH[1] == 2 && (BASH_REMATCH[2] > 24 || (BASH_REMATCH[2] == 24 && BASH_REMATCH[3] >= 4))) )) || fail 'Docker Compose v2.24.4+ is required for upstream service overrides.'
+    declare -F core_docker_preflight >/dev/null || load_coverage_command || return 1
+    core_docker_preflight
 }
 lock_workflow() {
     mkdir -p .runtime
-    mkdir .runtime/workflow.lock 2>/dev/null || fail 'Another install/coverage run is active. If interrupted, remove .runtime/workflow.lock after checking Docker.'
-    trap 'rmdir "$ROOT/.runtime/workflow.lock"' EXIT
+    core_acquire_workflow_lock "$ROOT/.runtime/workflow.lock"
 }

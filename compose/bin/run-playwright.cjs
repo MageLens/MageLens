@@ -8,7 +8,8 @@ const {spawnSync} = require('node:child_process');
 const {chromium} = require('@playwright/test');
 const {warmupPlaywright, suitePassed} = require('@magelens/core/browser-suite/v1');
 const {installPlaywrightAdminDependencies} = require('./browser-navigation.cjs');
-const {playwrightSelection, readSelection, expectedSpecs} = require('./project.cjs');
+const {playwrightSelection, readSelection, expectedSpecs} = require('@magelens/core/coverage-command/v1');
+const {selectionOptions} = require('./project.cjs');
 
 async function main() {
     if (process.argv.includes('--warmup')) {
@@ -35,7 +36,7 @@ async function main() {
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error('Playwright failed. Inspect coverage/playwright-results.json and coverage/playwright-artifacts.');
     const tests = JSON.parse(fs.readFileSync('coverage/playwright-results.json'));
-    if (tests.run !== run.id || !suitePassed(tests, expectedSpecs(selection, run.id), {allowSkipped: true})) {
+    if (tests.run !== run.id || !suitePassed(tests, expectedSpecs(selection, selectionOptions(selection, run.id)), {allowSkipped: true})) {
         throw new Error('The full Playwright suite did not pass.');
     }
 }
