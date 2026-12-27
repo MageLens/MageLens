@@ -10,7 +10,7 @@ source "$ROOT/bin/dependencies"
 load_dependencies "$ROOT/dependencies.yaml"
 export LOCAL_UID=$(id -u) LOCAL_GID=$(id -g)
 export MAGELENS_CHECKOUT=$(pwd -P)
-MAGELENS_RUNTIME_VERSION=8
+MAGELENS_RUNTIME_VERSION=9
 MAGELENS_THEME=luma MAGELENS_RUNNER=cypress MAGELENS_PLATFORM=magento
 unsupported_legacy_hyva() {
     printf '%s\n' 'Legacy non-CSP Hyva (--nocsp / hyva-legacy) is no longer supported.' \

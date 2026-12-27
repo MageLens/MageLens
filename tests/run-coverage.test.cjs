@@ -11,7 +11,7 @@ const path = require('node:path');
 const {spawnSync} = require('node:child_process');
 const {DatabaseSync} = require('node:sqlite');
 
-const currentRuntime = '8';
+const currentRuntime = '9';
 const runId = '0123456789abcdef0123456789abcdef';
 function workflow(t, args = [], failure = '', interrupted = false, runner = 'cypress', installedVersion = currentRuntime, setup = () => {}) {
     const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-workflow-')));
@@ -91,7 +91,7 @@ dc() {
         *app\\ test*) [[ "$TEST_FAILURE" != publish && "$TEST_FAILURE" != tests+publish ]] || return 1 ;;
         *app\\ sh*) [[ "$TEST_FAILURE" != mount ]] || return 1 ;;
         *run-browser.cjs\\ --warmup|*run-playwright.cjs\\ --warmup) [[ "$TEST_FAILURE" != warmup ]] || return 124 ;;
-        *run-browser.cjs\\ --selection\\ *|*run-playwright.cjs)
+        *run-browser.cjs\\ --selection\\ *|*run-playwright.cjs\\ --selection\\ *)
             # docker exec returns on an interrupt while the suite and its record stay in the runner;
             # an early interrupt can return before the record exists.
             case "$TEST_FAILURE" in interrupt|terminate|signal|slow-cleanup|term-signal|stop|second-interrupt) echo '7 1' > .runtime/runner-suite ;; esac
@@ -574,7 +574,7 @@ for (const kind of ['file', 'directory', 'symlink']) test(`${runner}: preserves 
 });
 
 const browserScript = runner === 'cypress' ? 'run-browser.cjs' : 'run-playwright.cjs';
-const browserSelection = runner === 'cypress' ? ' --selection .runtime/browser-spec-selection.json' : '';
+const browserSelection = ' --selection .runtime/browser-spec-selection.json';
 test(`${runner}: default run preserves running services, configuration and caches`, t => {
     const result = workflow(t, [], '', false, runner);
     assert.equal(result.status, 0, result.stderr);
@@ -767,11 +767,11 @@ test(`${runner}: warm-up timeout cleans hooks before collection and does not run
     assert.equal(fs.existsSync(path.join(result.directory, '.runtime/hooks-active')), false);
 });
 
-test(`${runner}: runtime 7 keeps the previous report and gives mode-specific reinstall guidance`, t => {
+for (const version of ['7', '8']) test(`${runner}: runtime ${version} keeps the previous report and gives mode-specific reinstall guidance`, t => {
     t.after(() => { delete workflow.env; });
     for (const mode of ['debug', 'fast']) {
         workflow.env = {TEST_MODE: mode};
-        const result = workflow(t, ['--start'], '', false, runner, '7', directory => {
+        const result = workflow(t, ['--start'], '', false, runner, version, directory => {
             fs.mkdirSync(path.join(directory, 'src/pub/media'), {recursive: true});
             fs.mkdirSync(path.join(directory, 'coverage/.site'));
             fs.writeFileSync(path.join(directory, 'coverage/.site/index.html'), 'previous report');
@@ -788,7 +788,7 @@ test(`${runner}: runtime 7 keeps the previous report and gives mode-specific rei
 });
 
 test(`${runner}: old installations require an update before launching a headed browser`, t => {
-    for (const version of ['2', '3', '4', '5', '6', '7']) {
+    for (const version of ['2', '3', '4', '5', '6', '7', '8']) {
         const result = workflow(t, [], '', false, runner, version);
         assert.equal(result.status, 1);
         assert.match(result.stderr, /saved platform, theme and runner flags/);
@@ -820,7 +820,7 @@ test('coverage uses the installed Playwright runner without a command-line overr
     const result = workflow(t, [], '', false, 'playwright');
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.calls, /run-playwright.cjs --warmup/);
-    assert.match(result.calls, /runner bash bin\/runner-suite run node bin\/run-playwright.cjs\n/);
+    assert.match(result.calls, /runner bash bin\/runner-suite run node bin\/run-playwright.cjs --selection \.runtime\/browser-spec-selection\.json\n/);
     assert.doesNotMatch(result.calls, /run-browser.cjs/);
 });
 

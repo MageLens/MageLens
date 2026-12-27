@@ -23,7 +23,7 @@ function syncDependencies(root, env = process.env, execute = execFileSync, {cont
     const requested = {
         ...(contributor || runner === 'cypress' ? {
             cypress: peers?.cypress,
-            '@cypress/code-coverage': env.CYPRESS_CODE_COVERAGE_VERSION,
+            '@cypress/code-coverage': peers?.['@cypress/code-coverage'],
             [matcher]: env.CYPRESS_GLOBBY_VERSION
         } : {}),
         ...(contributor || runner === 'playwright' ? {'@playwright/test': peers?.['@playwright/test']} : {}),
@@ -55,7 +55,7 @@ function syncDependencies(root, env = process.env, execute = execFileSync, {cont
     const integrity = localPackage ? 'sha512-' + createHash('sha512').update(fs.readFileSync(path.join(root, localPackage))).digest('base64') : null;
     if (localPackage) requested[library] = `file:${localPackage}`;
     // Select runners in the manifest. Core's exact optional peers constrain npm resolution.
-    const runners = ['cypress', '@playwright/test'].filter(name => Object.hasOwn(requested, name));
+    const runners = ['cypress', '@cypress/code-coverage', '@playwright/test'].filter(name => Object.hasOwn(requested, name));
     for (const name of runners) requested[name] = '*';
     const matchesPackage = (lock, name, version) => {
         const resolved = lock?.packages?.[`node_modules/${name}`];

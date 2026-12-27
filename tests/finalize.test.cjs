@@ -3,6 +3,7 @@
 // License: see LICENSE in the repository root.
 
 const {projectFile} = require('./project-path.cjs');
+const {browserReport} = require('./browser-results.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -68,8 +69,10 @@ function reports(t, covered, runner = 'cypress') {
             status: covered ? 'observed' : 'unobserved', observations: covered * 3, lineHits: {4: {hits: covered * 2}},
             statements: [{id: 'binding:1', start: {line: 4}, hits: covered * 2}], functions: [{id: 'script:1:f:0', hits: covered}],
             branches: [{id: 'script:1:b:0', hits: covered}], scripts: []}]});
-    json(`coverage/${runner}-results.json`, {run: 'fixture', totalTests: 1, totalPassed: 1, totalFailed: 0, totalPending: 0, totalSkipped: 0});
-    json('coverage/cli-results.json', {run: 'fixture', totalTests: 0, totalPassed: 0, totalFailed: 0, totalPending: 0, totalSkipped: 0, commands: 0});
+    fs.mkdirSync(path.join(root, '.runtime'));
+    json('.runtime/browser-spec-selection.json', {runner, specs: ['shop.js']});
+    json(`coverage/${runner}-results.json`, browserReport('fixture', runner));
+    json('coverage/cli-results.json', {run: 'fixture', totalTests: 0, totalPassed: 0, totalFailed: 0, totalPending: 0, totalSkipped: 0, commands: 0, tests: []});
     json('coverage/suite-status.json', {run: 'fixture', [runner]: 0, cli: 0});
     return {root, json, run: (args = []) => spawnSync(process.execPath, [projectFile('bin/finalize.cjs'), ...args], {cwd: root, encoding: 'utf8'})};
 }
@@ -298,8 +301,10 @@ for (const runner of ['cypress', 'playwright']) {
         const fixture = reports(t, 1, runner);
         const file = path.join(fixture.root, 'README.md');
         fs.writeFileSync(file, '<!-- coverage-badges:start -->\nCoverage has not completed for the current run.\n<!-- coverage-badges:end -->');
-        fixture.json(`coverage/${runner}-results.json`, {run: 'fixture', totalTests: 4, totalPassed: 2, totalFailed: 1, totalPending: 0, totalSkipped: 1,
-            tests: [{title: 'opens <the> cart', status: 'passed'}, {title: 'checks out', status: 'failed'}, {title: 'pays', status: 'passed'}, {title: 'ships', status: 'skipped'}]});
+        const results = browserReport('fixture', runner, ['passed', 'failed', 'passed', 'skipped']);
+        results.tests[0].title = 'opens <the> cart';
+        results.tests[1].title = 'checks out';
+        fixture.json(`coverage/${runner}-results.json`, results);
         fixture.json('coverage/suite-status.json', {run: 'fixture', [runner]: 1, cli: 0});
         const result = fixture.run(['--update-readme']);
         assert.equal(result.status, 0, result.stderr);
@@ -317,7 +322,7 @@ for (const runner of ['cypress', 'playwright']) {
     });
     test(`${runner}: skipped and pending tests are not counted`, t => {
         const fixture = reports(t, 1, runner);
-        fixture.json(`coverage/${runner}-results.json`, {run: 'fixture', totalTests: 4, totalPassed: 2, totalFailed: 0, totalPending: 1, totalSkipped: 1});
+        fixture.json(`coverage/${runner}-results.json`, browserReport('fixture', runner, ['passed', 'passed', 'pending', 'skipped']));
         const result = fixture.run(['--update-readme']);
         assert.equal(result.status, 0, result.stderr);
         assert.doesNotMatch(result.stderr, /Failed/);
@@ -328,7 +333,7 @@ for (const runner of ['cypress', 'playwright']) {
     });
     test(`${runner}: a run without an executed test publishes nothing`, t => {
         const fixture = reports(t, 1, runner);
-        fixture.json(`coverage/${runner}-results.json`, {run: 'fixture', totalTests: 2, totalPassed: 0, totalFailed: 0, totalPending: 1, totalSkipped: 1});
+        fixture.json(`coverage/${runner}-results.json`, browserReport('fixture', runner, ['pending', 'skipped']));
         const result = fixture.run();
         assert.notEqual(result.status, 0);
         assert.match(result.stderr, new RegExp(`No ${label} test was executed`));
@@ -345,12 +350,33 @@ for (const runner of ['cypress', 'playwright']) {
             assert.equal(fs.existsSync(path.join(fixture.root, 'coverage', file)), false);
         }
     });
+    for (const [problem, message] of [
+        ['contradictory outcomes', /Individual test outcomes/],
+        ['missing tests', /Invalid test result details/],
+        ['missing selection', /browser-spec-selection/],
+        ['missing schema', /Unsupported browser results/]
+    ]) {
+        test(`${runner}: a failed suite with ${problem} publishes nothing`, t => {
+            const fixture = reports(t, 1, runner);
+            const results = browserReport('fixture', runner, ['failed']);
+            if (problem === 'contradictory outcomes') results.tests[0].status = 'passed';
+            if (problem === 'missing selection') fs.unlinkSync(path.join(fixture.root, '.runtime/browser-spec-selection.json'));
+            if (problem === 'missing tests') delete results.tests;
+            if (problem === 'missing schema') delete results.schema;
+            fixture.json(`coverage/${runner}-results.json`, results);
+            fixture.json('coverage/suite-status.json', {run: 'fixture', [runner]: 1, cli: 0});
+            const result = fixture.run(['--update-readme']);
+            assert.notEqual(result.status, 0);
+            assert.match(result.stderr, message);
+            for (const file of ['summary.json', 'index.html', 'badges']) assert.ok(!fs.existsSync(`${fixture.root}/coverage/${file}`), file);
+        });
+    }
     // A suite status that disagrees with its failed tests is a runner error, not a test failure.
-    const counts = {run: 'fixture', totalTests: 2, totalPassed: 2, totalFailed: 0, totalPending: 0, totalSkipped: 0};
+    const counts = browserReport('fixture', runner, ['passed', 'passed']);
     for (const [name, results, exits] of [
         ['a failed suite without a failed test', counts, {[runner]: 1, cli: 0}],
         ['a failed run status without a failed test', {...counts, status: runner === 'cypress' ? 'failed' : 'timedout'}, {[runner]: 0, cli: 0}],
-        ['a failed test in a suite that exited successfully', {...counts, totalPassed: 1, totalFailed: 1}, {[runner]: 0, cli: 0}],
+        ['a failed test in a suite that exited successfully', browserReport('fixture', runner, ['passed', 'failed']), {[runner]: 0, cli: 0}],
         ['a failed CLI suite without a failed test', counts, {[runner]: 0, cli: 1}],
         ['a missing suite status', counts, {cli: 0}]
     ]) test(`${runner}: ${name} publishes nothing`, t => {
@@ -404,7 +430,8 @@ test('suite statuses from another run block publication', t => {
 test('CLI results require the current run and coverage for every command', t => {
     const fixture = reports(t, 1);
     const file = 'coverage/cli-results.json';
-    const results = {run: 'fixture', totalTests: 1, totalPassed: 1, totalFailed: 0, totalPending: 0, totalSkipped: 0, commands: 0};
+    const results = {run: 'fixture', totalTests: 1, totalPassed: 1, totalFailed: 0, totalPending: 0, totalSkipped: 0, commands: 0,
+        tests: [{title: 'reindexes', status: 'passed'}]};
     for (const change of [{run: 'stale'}, {commands: 1}, {totalTests: 2}]) {
         fixture.json(file, {...results, ...change});
         assert.notEqual(fixture.run().status, 0);

@@ -6,7 +6,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {randomUUID} = require('node:crypto');
 const {isDeepStrictEqual} = require('node:util');
-const {testOutcome} = require('./badges.cjs');
 const {browserEvidence} = require('./test-attempts.cjs');
 
 function checkValidation(run) {
@@ -48,7 +47,11 @@ function checkSources(run) {
 function suiteOutcome(run, suite, results, exits, evidence) {
     const name = {cypress: 'Cypress', playwright: 'Playwright', cli: 'CLI'}[suite];
     if (!name || results.run !== run.id || exits.run !== run.id) throw new Error('Suite results belong to another run');
-    const outcome = testOutcome(results);
+    const {testOutcome} = require('@magelens/core/browser-suite/v1');
+    if (suite !== 'cli' && results.runner !== suite) throw new Error('Unsupported browser results');
+    const outcome = testOutcome(results, suite === 'cli' ? {requireDetails: true} : {
+        expectedSpecs: require('./project.cjs').readSpecSelection('.runtime/browser-spec-selection.json', suite, run.id)
+    });
     const failed = outcome.failed > 0;
     if (!Number.isInteger(exits[suite]) || (exits[suite] !== 0) !== failed || (outcome.status === 'failed') !== failed) {
         throw new Error(`The ${name} suite ended with exit status ${exits[suite]} and run status ${results.status ?? 'none'} but reported ${outcome.failed} failed tests`);

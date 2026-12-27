@@ -6,39 +6,36 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {spawnSync} = require('node:child_process');
 const {chromium} = require('@playwright/test');
-const {warmupPaths} = require('./project.cjs');
-const {disablePageTransitions, installPlaywrightAdminDependencies} = require('./browser-navigation.cjs');
+const {warmupPlaywright, suitePassed} = require('@magelens/core/browser-suite/v1');
+const {installPlaywrightAdminDependencies} = require('./browser-navigation.cjs');
+const {playwrightSelection, readSelection, expectedSpecs} = require('./project.cjs');
 
 async function main() {
     if (process.argv.includes('--warmup')) {
-        const browser = await chromium.launch({channel: 'chrome', headless: false});
-        try {
-            const page = await browser.newPage({ignoreHTTPSErrors: true});
-            const checkAdminDependencies = await installPlaywrightAdminDependencies(page.context());
-            await page.context().addInitScript(disablePageTransitions);
-            await require('@magelens/magento-template-coverage/playwright').installTemplateRuntime(page.context());
-            const paths = warmupPaths(JSON.parse(fs.readFileSync('coverage/project-fixtures.json')));
-            const baseUrl = process.env.PLAYWRIGHT_BASE_URL || process.env.CYPRESS_BASE_URL;
-            for (const path of paths) {
-                const response = await page.goto(new URL(path, baseUrl).href, {timeout: 180000});
-                if (!response?.ok()) throw new Error(`Warm-up ${path} HTTP ${response?.status()}`);
-                await page.waitForLoadState('networkidle', {timeout: 180000});
+        const report = await warmupPlaywright({
+            chromium, baseURL: process.env.PLAYWRIGHT_BASE_URL || process.env.CYPRESS_BASE_URL,
+            projectFixtures: JSON.parse(fs.readFileSync('coverage/project-fixtures.json')),
+            async initialize(context) {
+                const checkAdminDependencies = await installPlaywrightAdminDependencies(context);
+                await require('@magelens/magento-template-coverage/playwright').installTemplateRuntime(context);
+                return checkAdminDependencies;
             }
-            checkAdminDependencies();
-            fs.writeFileSync('coverage/warmup-results.json', JSON.stringify({runner: 'playwright', status: 'passed',
-                browser: {name: 'chrome-for-testing', version: browser.version()}}));
-        } finally { await browser.close(); }
+        });
+        fs.writeFileSync('coverage/warmup-results.json', JSON.stringify(report));
         return;
     }
+    const run = JSON.parse(fs.readFileSync('coverage/run.json'));
+    const index = process.argv.indexOf('--selection');
+    const selection = index === -1 ? await playwrightSelection() : readSelection(process.argv[index + 1], 'playwright');
     const result = spawnSync(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '--config=playwright.config.cjs'], {
         stdio: 'inherit',
-        env: {...process.env, SAMPLE_PLAYWRIGHT_ADAPTER: path.resolve('playwright/support.cjs')}
+        env: {...process.env, MAGELENS_PLAYWRIGHT_GREP: selection.grepSpecs ? '1' : '0',
+            SAMPLE_PLAYWRIGHT_ADAPTER: path.resolve('playwright/support.cjs')}
     });
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error('Playwright failed. Inspect coverage/playwright-results.json and coverage/playwright-artifacts.');
     const tests = JSON.parse(fs.readFileSync('coverage/playwright-results.json'));
-    // Skipped tests do not fail the suite; tests left unexecuted leave the run status other than passed.
-    if (tests.status !== 'passed' || !tests.totalTests || tests.totalFailed) {
+    if (tests.run !== run.id || !suitePassed(tests, expectedSpecs(selection, run.id), {allowSkipped: true})) {
         throw new Error('The full Playwright suite did not pass.');
     }
 }

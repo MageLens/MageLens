@@ -3,6 +3,7 @@
 // License: see LICENSE in the repository root.
 
 const fs = require('node:fs');
+const {playwrightBrowser} = require('@magelens/core/browser-suite/v1');
 const path = require('node:path');
 const {randomUUID} = require('node:crypto');
 const {createCoverageMap} = require('istanbul-lib-coverage');
@@ -138,9 +139,7 @@ function withCoverage(base = playwright.test) {
         }, {auto: 'all-hooks-included', timeout: snapshotTimeoutMs + 800}],
         recordXmlBrowserEvidence: async ({}, use) => { await use(recordXmlBrowserEvidence); },
         browserIdentity: [async ({browser}, use, testInfo) => {
-            testInfo.annotations.push({type: 'magelens-browser', description: JSON.stringify({
-                name: testInfo.project.use.channel, version: browser.version()
-            })});
+            testInfo.annotations.push({type: 'magelens-browser', description: JSON.stringify(await playwrightBrowser(browser))});
             await use();
         }, {auto: true}],
         applicationErrors: [async ({context, failureSnapshots}, use) => {

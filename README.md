@@ -265,7 +265,7 @@ This is the single place to choose the main dependency versions:
 | Playwright | `CORE_VERSION` |
 | n98-magerun2 for CLI tests | `MAGERUN_VERSION` / `MAGERUN_SHA256` |
 | Hyvä CSP theme | `HYVA_VERSION` |
-| Cypress JavaScript coverage adapter | `CYPRESS_CODE_COVERAGE_VERSION` |
+| Cypress JavaScript coverage adapter | `CORE_VERSION` |
 | Istanbul coverage data / instrumentation | `ISTANBUL_LIB_COVERAGE_VERSION` / `ISTANBUL_LIB_INSTRUMENT_VERSION` |
 | Istanbul report CLI (nyc) | `NYC_VERSION` |
 | [HTML validation](compose/docs/coverage.md#html-validation) engine (html-validate) | `HTML_VALIDATE_VERSION` |

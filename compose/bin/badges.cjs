@@ -4,6 +4,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const {testOutcome} = require('@magelens/core/browser-suite/v1');
 const START = '<!-- coverage-badges:start -->';
 const END = '<!-- coverage-badges:end -->';
 const icons = {
@@ -52,17 +53,6 @@ function badge(type, percent, status) {
     if (percent === null) return renderBadge(type, value, '#555');
     const color = percent >= 80 ? '#4c1' : percent >= 50 ? '#a4a61d' : '#e05d44';
     return renderBadge(type, value, color);
-}
-// Skipped and pending tests are not counted: the outcome covers the executed tests only.
-function testOutcome(results) {
-    const counts = ['totalTests', 'totalPassed', 'totalFailed', 'totalPending', 'totalSkipped'].map(key => results[key]);
-    if (counts.some(count => !Number.isSafeInteger(count) || count < 0) ||
-        counts.slice(1).reduce((sum, count) => sum + count, 0) !== results.totalTests) {
-        throw new Error('Invalid test result counts');
-    }
-    const failed = results.totalFailed > 0 || results.failures > 0 || ![undefined, 'passed', 'finished'].includes(results.status);
-    return {status: failed ? 'failed' : 'passed', passed: results.totalPassed, failed: results.totalFailed,
-        failedTests: (results.tests || []).filter(test => ['failed', 'timedOut', 'interrupted'].includes(test.status)).map(test => test.title)};
 }
 function cypressBadge(results, runner = 'cypress') {
     const outcome = testOutcome(results);

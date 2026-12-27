@@ -14,9 +14,10 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 3
-    # Core pins both runners and the Playwright dependency chain.
+    # Core pins Cypress, its coverage adapter and the Playwright dependency chain.
     ignore:
       - dependency-name: cypress
+      - dependency-name: '@cypress/code-coverage'
       - dependency-name: '@playwright/test'
       - dependency-name: playwright
       - dependency-name: playwright-core
@@ -28,9 +29,10 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 3
-    # Core pins both runners and the Playwright dependency chain.
+    # Core pins Cypress, its coverage adapter and the Playwright dependency chain.
     ignore:
       - dependency-name: cypress
+      - dependency-name: '@cypress/code-coverage'
       - dependency-name: '@playwright/test'
       - dependency-name: playwright
       - dependency-name: playwright-core
