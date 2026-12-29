@@ -68,7 +68,7 @@ else process.exit(2);
     const run = (published, cached, options = {}) => {
         fs.writeFileSync(trace, '');
         const result = spawnSync('bash', ['-euc',
-            'fail() { printf "%s\\n" "$*" >&2; exit 1; }; source "$2"; source "$1"; printf "%s\\n" "$runner_image"', 'bash',
+            'fail() { printf "%s\\n" "$*" >&2; exit 1; }; source "$2"; core_store_options usage /shop; export MAGELENS_STORE_RUNNER=${MAGELENS_STORE_RUNNER-"$CORE_RUNNER"}; source "$1"; printf "%s\\n" "$runner_image"', 'bash',
             projectFile('docker/warden/runner-image'), require.resolve('@magelens/core/coverage-command/v1/command.sh')], {encoding: 'utf8', env: {
             ...process.env, PATH: bin + path.delimiter + process.env.PATH, TRACE: trace, ROOT: workspace,
             LOCAL_UID: '1000', LOCAL_GID: '1000', PLAYWRIGHT_RUNNER_IMAGE: 'tooling', MAGELENS_RUNNER: 'cypress',
@@ -76,7 +76,7 @@ else process.exit(2);
         }});
         return {...result, calls: fs.readFileSync(trace, 'utf8').trim().split('\n')};
     };
-    // bin/common sets MAGELENS_RUNNER=cypress without an install profile, so only MAGELENS_STORE_RUNNER selects.
+    // Use Core’s store default when the launcher has no override. The unrelated application runner must not select the image.
     for (const [selected, runner] of [[undefined, 'playwright'], ['playwright', 'playwright'], ['cypress', 'cypress']]) {
         const publishedImage = `${imageRegistry}/runner-${runner}@${digest('a')}`;
         const selection = selected ? {MAGELENS_STORE_RUNNER: selected} : {};

@@ -9,6 +9,7 @@ runner_node() {
         --env WARDEN_PREPARED --entrypoint node "$PLAYWRIGHT_RUNNER_IMAGE" "$@"
 }
 browser=$MAGELENS_STORE_RUNNER
+core_validate_runner "$browser"
 runner_fingerprint=$(runner_node bin/image-inputs.cjs inputs "runner-$browser")
 architecture=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')
 # Resolve the release before considering the local build cache.
