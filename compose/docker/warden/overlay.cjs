@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const mount = (source, target, read_only = true) => ({type: 'bind', source, target, read_only,
     bind: {create_host_path: false}});
-function overlay({workspace, source, runner, php, nginx, url, address, uid, gid, browser = 'playwright', inputs = ['assets', 'bin', 'docker', 'cli', 'cypress', 'dependencies.yaml', 'playwright', 'playwright.config.cjs', 'cypress.config.cjs', 'coverage.config.json']}, roots) {
+function overlay({workspace, source, runner, php, nginx, url, address, uid, gid, browser, inputs}, roots) {
     const at = file => path.join(workspace, file);
     const copies = roots.map(root => mount(at('.runtime/' + root), '/var/www/html/' + root));
     const assets = ['pub/static', 'var/view_preprocessed'].map(root =>

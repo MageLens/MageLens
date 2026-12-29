@@ -31,7 +31,7 @@ test('PHP and nginx share disposable source and static files, and the runner rea
     const source = '/shop/web';
     const nginx = 'sha256:' + 'a'.repeat(64);
     const {services} = overlay({workspace, source, runner: 'runner', php: 'php', nginx, url: 'https://app.shop.test',
-        address: '172.20.0.5', uid: 1000, gid: 1000}, ['app/code/Example/Module']);
+        address: '172.20.0.5', uid: 1000, gid: 1000, browser: 'playwright', inputs: ['assets', 'custom tests']}, ['app/code/Example/Module']);
     assert.equal(services.nginx.image, nginx);
     assert.equal(services.nginx.pull_policy, 'never');
     for (const service of [services.nginx, services['php-fpm']]) {
@@ -49,6 +49,7 @@ test('PHP and nginx share disposable source and static files, and the runner rea
         type: 'bind', source: workspace + '/.nyc_output', target: '/workspace/.nyc_output',
         read_only: false, bind: {create_host_path: false}
     });
+    assert.equal(services.runner.volumes.find(v => v.target === '/workspace/custom tests').read_only, true);
     assert.deepEqual(services.runner.extra_hosts, {'app.shop.test': '172.20.0.5'});
 });
 

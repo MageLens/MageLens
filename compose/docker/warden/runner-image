@@ -8,8 +8,7 @@ runner_node() {
     docker run --rm --user "$LOCAL_UID:$LOCAL_GID" -v "$ROOT:/workspace:ro" -w /workspace \
         --env WARDEN_PREPARED --entrypoint node "$PLAYWRIGHT_RUNNER_IMAGE" "$@"
 }
-browser=${MAGELENS_STORE_RUNNER:-playwright}
-core_validate_runner "$browser"
+browser=$MAGELENS_STORE_RUNNER
 runner_fingerprint=$(runner_node bin/image-inputs.cjs inputs "runner-$browser")
 architecture=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')
 # Resolve the release before considering the local build cache.

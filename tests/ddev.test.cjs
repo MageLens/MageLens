@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {spawn, spawnSync} = require('node:child_process');
+const {execFileSync, spawn, spawnSync} = require('node:child_process');
 const {once} = require('node:events');
 const {setTimeout: delay} = require('node:timers/promises');
 const {overlay} = require('../compose/docker/ddev/overlay.cjs');
@@ -14,7 +14,7 @@ const {overlay} = require('../compose/docker/ddev/overlay.cjs');
 test('DDEV web serves disposable source and static files and loads the coverage scope for FPM and CLI', () => {
     const workspace = '/work/magelens';
     const source = '/shop';
-    const {services} = overlay({workspace, source, runner: 'runner:1', url: 'https://shop.ddev.site:30001/',
+    const {services} = overlay({workspace, source, runner: 'runner:1', browser: 'playwright', inputs: [], url: 'https://shop.ddev.site:30001/',
         uid: 501, gid: 20, name: 'shop', phpVersion: '8.4'}, ['app/code/Example/Module']);
     assert.deepEqual(Object.keys(services), ['web', 'runner']);
     const byTarget = Object.fromEntries(services.web.volumes.map(v => [v.target, v]));
@@ -32,7 +32,7 @@ test('DDEV web serves disposable source and static files and loads the coverage 
 });
 
 test('the DDEV runner belongs to the project and reaches the store through the DDEV router', () => {
-    const {services: {runner}} = overlay({workspace: '/work/magelens', source: '/shop', runner: 'runner:1',
+    const {services: {runner}} = overlay({workspace: '/work/magelens', source: '/shop', runner: 'runner:1', browser: 'playwright', inputs: [],
         url: 'https://shop.ddev.site:30001/', uid: 501, gid: 20, name: 'shop', phpVersion: '8.4'}, []);
     assert.equal(runner.container_name, 'ddev-shop-runner');
     assert.deepEqual(runner.labels, {'com.ddev.site-name': 'shop', 'com.ddev.approot': '/shop', 'org.magelens.workspace': '/work/magelens'});
@@ -43,13 +43,21 @@ test('the DDEV runner belongs to the project and reaches the store through the D
 });
 
 test('the DDEV runner service runs the selected browser runner, Playwright by default', () => {
-    const options = {workspace: '/work/magelens', source: '/shop', runner: 'runner:1',
+    const selected = (...args) => execFileSync('bash', ['-ec', `
+        source bin/common
+        source bin/adapter-arguments
+        parse_adapter_arguments usage /shop "$@"
+        printf '%s' "$MAGELENS_STORE_RUNNER"
+    `, 'bash', ...args], {cwd: path.resolve(__dirname, '../compose'), encoding: 'utf8'});
+    const options = {workspace: '/work/magelens', source: '/shop', runner: 'runner:1', browser: selected(),
+        inputs: ['cypress', 'cypress.config.cjs', 'qa [apps]'],
         url: 'https://shop.ddev.site:30001/', uid: 501, gid: 20, name: 'shop', phpVersion: '8.4'};
     assert.equal(overlay(options, []).services.runner.environment.MAGELENS_RUNNER, 'playwright');
-    const {environment} = overlay({...options, browser: 'cypress'}, []).services.runner;
+    const {environment} = overlay({...options, browser: selected('--cypress')}, []).services.runner;
     assert.equal(environment.MAGELENS_RUNNER, 'cypress');
     assert.equal(environment.CYPRESS_BASE_URL, 'https://shop.ddev.site:30001/');
     const {volumes} = overlay({...options, browser: 'cypress'}, []).services.runner;
+    assert.equal(volumes.find(volume => volume.target === '/workspace/qa [apps]').read_only, true);
     assert.deepEqual(volumes.find(volume => volume.target === '/workspace/cypress.config.cjs'), {type: 'bind',
         source: '/work/magelens/cypress.config.cjs', target: '/workspace/cypress.config.cjs', read_only: true, bind: {create_host_path: false}});
     // Cypress writes failure screenshots and downloads under the read-only cypress/ mount. Every runner can write

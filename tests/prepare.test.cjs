@@ -74,7 +74,7 @@ test('preparation advertises the published Compose viewer and omits it for exist
     };
     for (const adapter of ['ddev', 'warden']) {
         const {overlay} = require(projectFile('docker', adapter, 'overlay.cjs'));
-        const {services} = overlay({workspace: '/workspace', source: '/shop', url: 'https://shop.test/'}, []);
+        const {services} = overlay({workspace: '/workspace', source: '/shop', browser: 'playwright', inputs: [], url: 'https://shop.test/'}, []);
         assert.doesNotMatch(run(services.runner.environment), /Watch tests at/);
     }
     const environment = {APPLICATION_DOMAIN: 'shop.test', CYPRESS_VIEW_PORT: '6090'};
