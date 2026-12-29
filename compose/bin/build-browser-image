@@ -4,7 +4,8 @@
 # License: see LICENSE in the repository root.
 
 source "$(dirname "$0")/common"
-[[ $# == 2 && ( "$1" == cypress || "$1" == playwright ) ]] || fail "Usage: $0 cypress|playwright IMAGE"
+load_coverage_command
+[[ $# == 2 ]] && core_validate_runner "$1" || fail "Usage: $0 cypress|playwright IMAGE"
 export MAGELENS_RUNNER=$1 TEMPLATE_COVERAGE_PACKAGE=''
 image=$2
 tooling_node() {

@@ -9,7 +9,6 @@ source "$ROOT/bin/host-process"
 source "$ROOT/bin/adapter-arguments"
 parse_adapter_arguments 'Usage: bin/ddev-coverage /absolute/ddev/project ([--cypress] [--include-machine-report] | --restore)' "$@"
 set -- "${adapter_arguments[@]}"
-load_coverage_command
 [[ ${2:-} == --restore ]] || validate_record_storage
 export MAGELENS_DDEV_PROJECT
 MAGELENS_DDEV_PROJECT=$(cd -P -- "$1" && pwd)
@@ -47,7 +46,7 @@ require_no_mutagen() {
     fi
 }
 owns_workflow() {
-    [[ -L "$workflow_lock" && "$workflow_lock" -ef "$session/workflow.lock" ]]
+    core_owns_workflow "$ROOT" "$session"
 }
 owns_lease() {
     [[ -L "$lease" && "$lease" -ef "$session/.magelens-coverage.lock" ]]
@@ -64,7 +63,7 @@ release_image_pin() {
 release_session() {
     release_image_pin || return 1
     if owns_lease; then rm -- "$lease" || return 1; fi
-    if owns_workflow; then rm -- "$workflow_lock" || return 1; fi
+    core_release_reservation "$ROOT" "$session" || return 1
     rm -rf -- "$session"
 }
 remove_coverage_services() {
@@ -222,10 +221,10 @@ trap release_session EXIT
 launcher_start=$(process_identity "$$")
 printf '%s %s\n' "$$" "$launcher_start" > "$session/pid"
 printf '%s\n' "$MAGELENS_DDEV_PROJECT" > "$session/project"
-mkdir "$session/workflow.lock" "$session/.magelens-coverage.lock"
+mkdir "$session/.magelens-coverage.lock"
 printf '%s\n' "$ROOT" > "$session/.magelens-coverage.lock/workspace"
 # Give ln the parent directory so the link creation fails atomically on any existing entry.
-ln -s "$session/workflow.lock" "$ROOT/.runtime/" || fail 'Another install or coverage workflow owns this workspace.'
+core_reserve_workflow "$ROOT" "$session"
 name=$(php_exec printenv DDEV_PROJECT) || fail 'Start the selected DDEV project first.'
 [[ $(php_exec printenv DDEV_MUTAGEN_ENABLED) == false ]] || fail 'DDEV coverage requires a bind-mounted store with Mutagen disabled.'
 require_no_mutagen
@@ -263,6 +262,7 @@ trap 'exit 143' TERM
 for directory in "${asset_roots[@]}"; do
     [[ -d "$source_dir/$directory" ]] || printf '%s\n' "$directory" >> "$session/created-directories"
 done
+discover_store_suite
 prepare_output_directories
 mkdir -p .runtime/pcov
 for directory in "${asset_roots[@]}"; do mkdir -p "$session/assets/$directory"; done
@@ -273,7 +273,6 @@ for control in deployed_version.txt .htaccess; do
         cp "$source_dir/pub/static/$control" "$session/assets/pub/static/$control"
     fi
 done
-source "$ROOT/docker/warden/runner-image"
 write_overlay() {
     runner_node docker/ddev/overlay.cjs "$ROOT" "$source_dir" "$runner_image" "$url" "$LOCAL_UID" "$LOCAL_GID" "$name" "$php_version" "$1" "$MAGELENS_STORE_RUNNER" \
         > "$session/next.json"
@@ -295,7 +294,7 @@ context=$MAGELENS_DDEV_PROJECT/.ddev/web-build
 mkdir "$context/magelens"
 cp docker/php/{fetch-php-coverage.sh,coverage.ini,collect.php,php-layout-compatibility.php,collection.php,opentelemetry-receiver-filter.patch} "$context/magelens/"
 {
-    for key in CORE_VERSION CORE_SHA512 OPENTELEMETRY_VERSION OPENTELEMETRY_SHA256 MAGERUN_VERSION MAGERUN_SHA256; do
+    for key in CORE_VERSION CORE_REVISION CORE_SHA512 OPENTELEMETRY_VERSION OPENTELEMETRY_SHA256 MAGERUN_VERSION MAGERUN_SHA256; do
         printf 'ARG %s=%s\n' "$key" "${!key}"
     done
     cat docker/ddev/Dockerfile

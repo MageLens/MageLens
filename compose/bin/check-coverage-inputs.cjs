@@ -48,11 +48,9 @@ function suiteOutcome(run, suite, results, exits, evidence) {
     const name = {cypress: 'Cypress', playwright: 'Playwright', cli: 'CLI'}[suite];
     if (!name || results.run !== run.id || exits.run !== run.id) throw new Error('Suite results belong to another run');
     const {testOutcome} = require('@magelens/core/browser-suite/v1');
-    if (suite !== 'cli' && results.runner !== suite) throw new Error('Unsupported browser results');
-    const {readSelection, selectionOutcome} = require('@magelens/core/coverage-command/v1');
-    const selection = suite === 'cli' ? null : readSelection('.runtime/browser-spec-selection.json', suite);
-    const outcome = selection
-        ? selectionOutcome(selection, results, require('./project.cjs').selectionOptions(selection, run.id))
+    const {recordedOutcome} = require('@magelens/core/coverage-command/v1');
+    const outcome = suite !== 'cli'
+        ? recordedOutcome('.runtime/browser-spec-selection.json', {...run, runner: suite}, results)
         : testOutcome(results, {requireDetails: true});
     const failed = outcome.failed > 0;
     if (!Number.isInteger(exits[suite]) || (exits[suite] !== 0) !== failed || (outcome.status === 'failed') !== failed) {

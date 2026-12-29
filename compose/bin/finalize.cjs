@@ -30,7 +30,7 @@ assert.equal(xml.percent, xml.total ? xml.covered / xml.total * 100 : null, 'Inv
 assert.equal(xml.sourcesUnchanged, true);
 assert.deepEqual(xml.collectorErrors, []);
 const runner = run.runner || 'cypress';
-assert.ok(['cypress', 'playwright'].includes(runner));
+require('@magelens/core/coverage-command/v1').checkRunner(runner);
 const label = runner === 'playwright' ? 'Playwright' : 'Cypress';
 const tests = read(`coverage/${runner}-results.json`);
 const cli = read('coverage/cli-results.json');

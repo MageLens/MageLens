@@ -180,7 +180,10 @@ if (command === 'compose') {
     else console.log('sha256:' + (args.at(-1) === '1'.repeat(12) ? 'a' : 'b').repeat(64));
 } else if (command === 'version' && attach) console.log('linux/arm64');
 else if (command === 'run' && attach) {
-    if (args.includes('inputs')) console.log('fingerprint');
+    if (args.includes('--write-selection')) {
+        if (process.env.EMPTY_PROBE) process.exit(3);
+        fs.writeFileSync(workspace + '/.runtime/warden-session/probe/browser-spec-selection.json', '{}');
+    } else if (args.includes('inputs')) console.log('fingerprint');
     else if (args.includes('-e')) console.log(published);
     else if (args.includes('docker/warden/overlay.cjs') && args.includes(published)) console.log('{}');
     else process.exit(2);
@@ -221,6 +224,24 @@ test('Warden rejects invalid record storage before attachment but still allows r
     assert.match(result.stderr, /MAGELENS_RECORDS must be raw or compressed/);
     assert.equal(fs.readFileSync(env.TRACE, 'utf8'), '');
     for (const entry of [session, lease]) assert.equal(fs.existsSync(entry), false, entry);
+});
+
+test('Warden empty probes mount custom paths read-only before touching services', t => {
+    const {workspace, project, session, lease, command, env, calls} = recoveryFixture(t);
+    fs.rmdirSync(session);
+    fs.rmdirSync(lease);
+    fs.mkdirSync(path.join(project, 'app/etc'), {recursive: true});
+    fs.writeFileSync(path.join(project, 'app/etc/env.php'), '<?php return [];');
+    fs.mkdirSync(path.join(workspace, 'custom [tests]'));
+    for (const options of [[], ['--cypress']]) {
+        const result = spawnSync(command, [project, ...options], {encoding: 'utf8',
+            env: {...env, EMPTY_PROBE: '1', WARDEN_TEST_ATTACH: '1', HTTP_RESPONSES: '["200"]'}});
+        assert.equal(result.status, 3, result.stderr);
+        assert.ok(calls().some(call => call.includes('--write-selection') && call.includes('--read-only') &&
+            call.includes(workspace + '/custom [tests]:/workspace/custom [tests]:ro')));
+        assert.ok(!calls().some(call => ['up', 'start', 'stop', 'tag', 'build'].some(action => call.includes(action))));
+        assert.ok(!fs.existsSync(session) && !fs.existsSync(lease));
+    }
 });
 
 test('Warden can retry after host process lookup fails and enter coverage discovery through ps', t => {

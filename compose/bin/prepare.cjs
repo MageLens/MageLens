@@ -60,7 +60,7 @@ function javascriptBaseline(run) {
     return preparedJson(baselineFile, run.javascriptBaselineHash, 'JavaScript baseline');
 }
 
-function prepare({plain = false, runtimeOnly = false, updateReadme = false, themeRoots} = {}) {
+function prepare({selectionId, plain = false, runtimeOnly = false, updateReadme = false, themeRoots} = {}) {
     const discovered = discover();
     const project = themeRoots === undefined ? discovered : withThemeRoots(discovered, themeRoots);
     const inputs = sourceHashes(discovered.roots); // Reject symlinks before changing copies.
@@ -146,7 +146,7 @@ function prepare({plain = false, runtimeOnly = false, updateReadme = false, them
     }
     fs.rmSync('cypress/videos', {recursive: true, force: true});
     fs.mkdirSync('coverage/raw/templates', {recursive: true});
-    const run = {id: randomBytes(16).toString('hex'), runner: process.env.MAGELENS_RUNNER || 'cypress',
+    const run = {selectionId, id: randomBytes(16).toString('hex'), runner: process.env.MAGELENS_RUNNER || 'cypress',
         mode: {magelens: process.env.MAGELENS_MODE || null, magento: process.env.MAGENTO_MODE || null}, records: process.env.MAGELENS_RECORDS || null, startedAt: new Date().toISOString(), roots: project.roots,
         sources: Object.fromEntries(Object.entries(inputs).filter(([file]) => scoped(file))),
         browserRuntimeHash: browserDigest(outputs), javascriptBaselineHash, templateManifestHash};
@@ -170,7 +170,10 @@ function prepare({plain = false, runtimeOnly = false, updateReadme = false, them
 
 if (require.main === module) {
     const themeOption = process.argv.indexOf('--theme-roots');
-    prepare({plain: process.argv.includes('--plain'), runtimeOnly: process.argv.includes('--runtime-only'),
+    const index = process.argv.indexOf('--selection');
+    const selection = index < 0 ? undefined : require('@magelens/core/coverage-command/v1')
+        .selectedSuite(process.argv[index + 1], process.env.MAGELENS_RUNNER);
+    prepare({selectionId: selection?.id, plain: process.argv.includes('--plain'), runtimeOnly: process.argv.includes('--runtime-only'),
         updateReadme: process.argv.includes('--update-readme'),
         themeRoots: themeOption < 0 ? undefined : JSON.parse(fs.readFileSync(process.argv[themeOption + 1], 'utf8'))});
 }

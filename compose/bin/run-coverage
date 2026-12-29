@@ -3,9 +3,7 @@
 # SPDX-License-Identifier: Elastic-2.0
 # License: see LICENSE in the repository root.
 
-# Help must also work in a fresh checkout with no cached Core archive.
-for option in "$@"; do
-    [[ "$option" == --help || "$option" == -h ]] || continue
+adapter_usage() {
     cat <<'HELP'
 Usage: ./bin/run-coverage [options]
 
@@ -24,71 +22,48 @@ Run the selected browser suite and shared CLI tests, then create fresh coverage 
 
 In Debug mode source edits and theme selections are picked up automatically. In Fast mode run ./bin/deploy-production after code changes. Options can be combined.
 HELP
-    exit 0
-done
+}
+case ${1:-} in --help|-h) adapter_usage; exit 0 ;; esac
 
+CORE_CHECK_STATE=1
 MAGELENS_DEFER_LEGACY_PHP=1 source "$(dirname "$0")/common"
 source "$ROOT/bin/coverage-cleanup"
-if [[ -n ${MAGELENS_STORE_ADAPTER:-} ]]; then
-    [[ $MAGELENS_STORE_ADAPTER == warden || $MAGELENS_STORE_ADAPTER == ddev ]] || fail "Unknown store adapter: $MAGELENS_STORE_ADAPTER"
-    MAGELENS_RUNNER=${MAGELENS_STORE_RUNNER:-playwright}
-    [[ $MAGELENS_RUNNER == playwright || $MAGELENS_RUNNER == cypress ]] || fail "Unknown browser runner: $MAGELENS_RUNNER"
-    export MAGELENS_RUNNER
-fi
-runner=$MAGELENS_RUNNER
 reinstall='./install.sh'
 if [[ ${MAGELENS_MODE:-} == debug ]]; then reinstall+=' --debug'; fi
-# Reject unsupported public arguments without bootstrapping a dependency.
-CORE_COVERAGE_FLAGS='start refresh-cache refresh-assets restart-php update-readme include-machine-report measure'
-for option in "$@"; do
-    case "$option" in
-        --runner="$runner") continue ;;
-        --runner=cypress|--runner=playwright) fail "This runner is not installed. Rerun $reinstall with the required runner selection." ;;
-    esac
-    [[ "$option" == --* && "$option" != *" "* && " $CORE_COVERAGE_FLAGS " == *" ${option#--} "* ]] ||
-        fail "Unknown option: $option. Use --help for available refresh options."
-done
-load_coverage_command
-core_coverage_options "$@"
+
+adapter_missing_profile() { fail 'Run ./install.sh first.'; }
+check_installation() {
+    [[ -f .runtime/installed ]] || adapter_missing_profile
+    [[ $(cat .runtime/installed) == "$MAGELENS_RUNTIME_VERSION" ]] ||
+        fail "Rerun $reinstall with your saved platform, theme and runner flags to install the current browser runner and PHP image with MageLens Core."
+    validate_record_storage || return 1
+    preflight || return 1
+    source_core environment-adapter/v1/markshust.sh
+}
+
+select_tests() {
+    core_discover_managed core_runner_probe node bin/project.cjs "$CORE_RUNNER" --write-selection || return $?
+    read_demo_selection core_runner_probe
+}
+
+read_demo_selection() {
+    if ! demo_selected=$("$1" node bin/project.cjs "$CORE_RUNNER" --read-selection "$CORE_SELECTION") ||
+        [[ $demo_selected != 0 && $demo_selected != 1 ]]; then
+        fail 'Cannot read the selected browser specs.'
+    fi
+    if (( demo_selected )) && [[ $CORE_KIND != demo ]]; then
+        fail 'Demo specs require a demo installation. Check the application test selection.'
+    fi
+}
+
+run_coverage() {
+runner=$CORE_RUNNER
+selection_file=$CORE_SELECTION
 readme_options=()
 report_options=()
 (( CORE_UPDATE_README )) && readme_options+=(--update-readme)
 (( CORE_INCLUDE_MACHINE_REPORT )) && report_options+=(--include-machine-report)
 (( CORE_MEASURE )) && report_options+=(--measure)
-validate_record_storage
-if [[ -z ${MAGELENS_STORE_ADAPTER:-} ]]; then
-    [[ -f .runtime/installed ]] || fail 'Run ./install.sh first.'
-    lock_workflow
-    installed_runtime=$(cat .runtime/installed)
-    [[ "$installed_runtime" == "$MAGELENS_RUNTIME_VERSION" ]] \
-        || fail "Rerun $reinstall with your saved platform, theme and runner flags to install the current browser runner and PHP image with MageLens Core."
-    core_read_profile .runtime/coverage-profile '' "$MAGELENS_CHECKOUT"
-    [[ "$CORE_RUNNER" == "$runner" && "$CORE_SESSION" == managed ]] || fail "Installation profile conflict. Rerun $reinstall."
-fi
-preflight
-source_core "environment-adapter/v1/${MAGELENS_STORE_ADAPTER:-markshust}.sh"
-case ${MAGELENS_STORE_ADAPTER:-} in
-    warden) [[ .runtime/workflow.lock -ef .runtime/warden-session/workflow.lock ||
-                .runtime/workflow.lock -ef .runtime/warden-session/workflow ]] || fail 'Start Warden coverage through bin/warden-coverage.' ;;
-    ddev)   [[ .runtime/workflow.lock -ef .runtime/ddev-session/workflow.lock ]] || fail 'Start DDEV coverage through bin/ddev-coverage.' ;;
-esac
-# Discover specs before checking fixtures, starting coverage or replacing the previous report.
-discovery=(runner_exec)
-if (( CORE_START )); then discovery=(dc run --rm --no-deps -T runner); fi
-selection_file=.runtime/browser-spec-selection.json
-rm -f -- "$selection_file"
-"${discovery[@]}" node bin/project.cjs "$runner" --write-selection "$selection_file" || {
-    status=$?
-    (( status != 3 && ! CORE_START )) || exit "$status"
-    fail 'Cannot discover tests on the browser runner. If services are stopped, use ./bin/run-coverage --start.'
-}
-if ! demo_selected=$("${discovery[@]}" node bin/project.cjs "$runner" --read-selection "$selection_file") \
-    || [[ $demo_selected != 0 && $demo_selected != 1 ]]; then
-    fail 'Cannot read the selected browser specs.'
-fi
-if (( demo_selected )) && [[ -n ${MAGELENS_STORE_ADAPTER:-} || ${CORE_KIND:-} != demo ]]; then
-    fail 'Demo specs require a demo installation. Check the application test selection.'
-fi
 if (( demo_selected )) && [[ -s .runtime/demo-install.json ]]; then
     say "Demo revisions: $(cat .runtime/demo-install.json)"
 fi
@@ -215,7 +190,7 @@ cleanup() {
         publish_report || { printf 'Cannot publish the coverage report through pub/media. Local reports remain in coverage/.\n' >&2; result=1; }
     fi
     if [[ -z ${MAGELENS_STORE_ADAPTER:-} ]]; then
-        rmdir "$ROOT/.runtime/workflow.lock" || result=1
+        core_release_workflow_lock || result=1
     fi
     local published=0
     if (( result == 0 && report_ready )); then
@@ -269,7 +244,7 @@ fi
 measure_event start preparation
 say 'Preparing fresh coverage'
 php_exec php /application/docker/php/theme-scope.php > .runtime/active-themes.json
-runner_exec -e MAGELENS_RUNNER="$runner" -e MAGELENS_MODE="$mode" -e MAGENTO_MODE="$magento_mode" -e MAGELENS_RECORDS="$records" node bin/prepare.cjs --theme-roots .runtime/active-themes.json ${readme_options[@]+"${readme_options[@]}"}
+runner_exec -e MAGELENS_RUNNER="$runner" -e MAGELENS_MODE="$mode" -e MAGENTO_MODE="$magento_mode" -e MAGELENS_RECORDS="$records" node bin/prepare.cjs --theme-roots .runtime/active-themes.json --selection "$selection_file" ${readme_options[@]+"${readme_options[@]}"}
 measure_event prepared
 if (( CORE_REFRESH_ASSETS )); then
     php_exec bash /application/docker/php/refresh-assets.sh
@@ -279,18 +254,16 @@ php_exec php /application/docker/php/project-hooks.php before
 php_exec php /application/docker/php/project-hooks.php prepare > coverage/project-fixtures.json
 if (( demo_selected )); then
     # SampleTests settings must be stable before XML provenance is recorded.
-    demo_variant=Cypress
-    [[ "$runner" != playwright ]] || demo_variant=Playwright
+    demo_variant=$(core_runner_name "$runner")
     bash "$ROOT/docker/demo/run.sh" "$demo_variant" --configure-store
 fi
 php_exec php /application/docker/php/xml-manifest.php
 measure_event end preparation
 measure_event start warm-up
 say 'Warming the storefront and fixture pages in a separate browser (up to 10 minutes)'
-browser_script=bin/run-browser.cjs
-[[ "$runner" == playwright ]] && browser_script=bin/run-playwright.cjs
+core_browser_commands
 suite_started=1
-if runner_exec bash bin/runner-suite run timeout --signal=TERM --kill-after=10s 600s node "$browser_script" --warmup; then
+if runner_exec bash bin/runner-suite run "${CORE_WARMUP[@]}"; then
     say 'Browser warm-up completed; starting fresh coverage collection'
 else
     result=$?
@@ -309,7 +282,7 @@ browser_status=0
 measure_event start browser-suite
 browser_command=(runner_exec bash bin/runner-suite run node)
 if (( demo_selected )); then browser_command=(bash "$ROOT/docker/demo/run.sh" "$demo_variant"); fi
-"${browser_command[@]}" "$browser_script" --selection "$selection_file" || browser_status=$?
+"${browser_command[@]}" "${CORE_BROWSER_ARGS[@]}" || browser_status=$?
 measure_event end browser-suite "$browser_status"
 (( browser_status == 0 )) || record_failure "$browser_status" "$runner suite"
 say 'Running shared Magento CLI tests'
@@ -364,3 +337,22 @@ else
     runner_exec sh -c 'node bin/report-browser.cjs "$@" && node bin/report-xml.cjs && node bin/report-attribution.cjs && node bin/finalize.cjs "$@"' sh ${readme_options[@]+"${readme_options[@]}"} ${report_options[@]+"${report_options[@]}"}
 fi
 report_ready=1
+}
+
+CORE_WORKFLOW_PROCESS=current
+CORE_REMEDY="Rerun $reinstall with the required runner selection."
+if [[ -n ${MAGELENS_STORE_ADAPTER:-} ]]; then
+    case $MAGELENS_STORE_ADAPTER in warden|ddev) ;; *) fail "Unknown store adapter: $MAGELENS_STORE_ADAPTER" ;; esac
+    session="$ROOT/.runtime/$MAGELENS_STORE_ADAPTER-session"
+    CORE_COVERAGE_FLAGS=include-machine-report
+    CORE_REMEDY="Start coverage through bin/$MAGELENS_STORE_ADAPTER-coverage."
+    inspect_store() {
+        source_core "environment-adapter/v1/$MAGELENS_STORE_ADAPTER.sh" || return 1
+        export MAGELENS_RUNNER=$CORE_RUNNER
+        read_demo_selection runner_exec
+    }
+    core_reserved_coverage "$ROOT" "$session" "${MAGELENS_STORE_RUNNER:-}" inspect_store run_coverage "$@"
+else
+    CORE_INSTALLED_RUNNER=$MAGELENS_RUNNER CORE_EXPECTED_TARGET=$MAGELENS_CHECKOUT CORE_EXPECTED_SESSION=managed
+    core_coverage_command .runtime/coverage-profile .runtime/workflow.lock check_installation select_tests run_coverage "$@"
+fi

@@ -133,7 +133,7 @@ test('Playwright report counts outcomes, including expected failures, and distin
         ['interrupted', 'skipped', 'failed'], ['skipped', 'skipped', 'skipped'], [null, 'skipped', 'pending'],
         ['failed', 'expected', 'passed'], ['passed', 'unexpected', 'failed'], ['passed', 'flaky', 'passed']];
     const reporter = new Reporter();
-    reporter.onBegin({}, {allTests: () => states.map(([status, outcome], index) => ({
+    reporter.onBegin({projects: [], filteredProjects: []}, {suites: [], allTests: () => states.map(([status, outcome], index) => ({
         title: `scenario ${index}`, results: status ? [{status}] : [], outcome: () => outcome, location: {file: `spec-${index}.js`},
         annotations: [{type: 'magelens-browser', description: JSON.stringify({name: 'chrome', version: '156.0.8078.80'})}]
     }))});

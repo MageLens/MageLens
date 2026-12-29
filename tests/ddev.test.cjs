@@ -133,6 +133,9 @@ case "$1 $2" in
     'run --rm')
         if [[ $3 == -i ]]; then shift 6; exec "$NODE_BIN" "$@"; fi
         case "$*" in
+            *'--write-selection'*)
+                if [[ \${EMPTY_PROBE:-} == 1 ]]; then exit 3; fi
+                echo '{}' > "$WORKSPACE/.runtime/ddev-session/probe/browser-spec-selection.json" ;;
             *'bin/image-inputs.cjs inputs'*) echo fingerprint ;;
             *'MAGELENS_IMAGE_PLATFORM'*) echo "ghcr.io/magelens/runner-\${@: -1}@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ;;
             *'docker/ddev/overlay.cjs '*" ghcr.io/magelens/runner-"*@*) echo "docker \${*: -3}" >> "$TRACE"; echo '{}' ;;
@@ -228,6 +231,20 @@ fi
     return {workspace, project, runtime, session, workflow, lease, overlay, projectOverride, overrideContents, original, env, run,
         calls: () => fs.readFileSync(trace, 'utf8')};
 }
+
+test('DDEV empty probes leave the original application, services and publication in place', t => {
+    const {workspace, run, calls, overlay, workflow} = launcherFixture(t);
+    const report = path.join(workspace, 'coverage/index.html');
+    fs.mkdirSync(path.dirname(report), {recursive: true});
+    fs.writeFileSync(report, 'previous');
+    for (const options of [[], ['--cypress', '--include-machine-report']]) {
+        const result = run(options, {EMPTY_PROBE: '1'});
+        assert.equal(result.status, 3, result.stderr);
+        assert.doesNotMatch(calls(), /restart|stop|start|overlay.cjs|prepare.cjs/);
+        assert.ok(!fs.existsSync(overlay) && !fs.existsSync(workflow));
+        assert.equal(fs.readFileSync(report, 'utf8'), 'previous');
+    }
+});
 
 test('DDEV runs the Cypress suite with --cypress and Playwright without it', t => {
     const {workspace, run, calls} = launcherFixture(t);

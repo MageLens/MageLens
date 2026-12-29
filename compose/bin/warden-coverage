@@ -9,7 +9,6 @@ source "$ROOT/bin/host-process"
 source "$ROOT/bin/adapter-arguments"
 parse_adapter_arguments 'Usage: bin/warden-coverage /absolute/warden/project ([--cypress] [--include-machine-report] | --restore)' "$@"
 set -- "${adapter_arguments[@]}"
-load_coverage_command
 [[ ${2:-} == --restore ]] || validate_record_storage
 export MAGELENS_WARDEN_PROJECT
 MAGELENS_WARDEN_PROJECT=$(cd -P -- "$1" && pwd)
@@ -151,7 +150,8 @@ restore() {
     if [[ -n "$ids" ]]; then
         while IFS= read -r id; do docker rm -f "$id" >/dev/null || return 1; done <<< "$ids"
     fi
-    if [[ -L "$workflow_lock" && ( "$workflow_lock" -ef "$session/workflow.lock" || "$workflow_lock" -ef "$session/workflow" ) ]]; then
+    core_release_reservation "$ROOT" "$session" || return 1
+    if [[ -L "$workflow_lock" && "$workflow_lock" -ef "$session/workflow" ]]; then
         rm -- "$workflow_lock" || return 1
     elif [[ ${legacy_workflow:-0} == 1 ]]; then
         rmdir -- "$workflow_lock" || return 1
@@ -235,9 +235,9 @@ trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 exec 7<&- 8<&-
-mkdir "$session/workflow.lock"
 # Link into the parent directory so an existing workflow lock is never followed.
-ln -s "$session/workflow.lock" "$ROOT/.runtime/" || fail 'Another install or coverage workflow owns this workspace.'
+core_reserve_workflow "$ROOT" "$session"
+discover_store_suite
 prepare_output_directories
 mkdir -p .runtime/pcov
 mkdir -p "$session/assets/pub/static" "$session/assets/var/view_preprocessed"
@@ -248,14 +248,13 @@ for control in deployed_version.txt .htaccess; do
         cp "$source_dir/pub/static/$control" "$session/assets/pub/static/$control"
     fi
 done
-source "$ROOT/docker/warden/runner-image"
 base_id=$(cat "$session/php-fpm.image")
 nginx_image=$(cat "$session/nginx.image")
 base_tag="magelens-warden-base:${base_id#sha256:}"
 docker tag "$base_id" "$base_tag"
 php_image="magelens-warden-php:$MAGELENS_WARDEN_NAME"
 docker build -t "$php_image" -f docker/warden/Dockerfile --build-arg "WARDEN_PHP_IMAGE=$base_tag" --build-arg "WARDEN_RUNTIME_USER=$(docker image inspect --format '{{if .Config.User}}{{.Config.User}}{{else}}root{{end}}' "$base_id")" \
-    --build-arg CORE_VERSION --build-arg CORE_SHA512 --build-arg OPENTELEMETRY_VERSION --build-arg OPENTELEMETRY_SHA256 \
+    --build-arg CORE_REVISION --build-arg CORE_VERSION --build-arg CORE_SHA512 --build-arg OPENTELEMETRY_VERSION --build-arg OPENTELEMETRY_SHA256 \
     --build-arg MAGERUN_VERSION --build-arg MAGERUN_SHA256 .
 write_overlay() {
     runner_node docker/warden/overlay.cjs "$ROOT" "$source_dir" "$runner_image" "$php_image" "$nginx_image" "$url" "$address" "$LOCAL_UID" "$LOCAL_GID" "$MAGELENS_STORE_RUNNER" > "$session/next.json"

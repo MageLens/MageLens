@@ -68,8 +68,8 @@ else process.exit(2);
     const run = (published, cached, options = {}) => {
         fs.writeFileSync(trace, '');
         const result = spawnSync('bash', ['-euc',
-            'fail() { printf "%s\\n" "$*" >&2; exit 1; }; source "$1"; printf "%s\\n" "$runner_image"', 'bash',
-            projectFile('docker/warden/runner-image')], {encoding: 'utf8', env: {
+            'fail() { printf "%s\\n" "$*" >&2; exit 1; }; source "$2"; source "$1"; printf "%s\\n" "$runner_image"', 'bash',
+            projectFile('docker/warden/runner-image'), require.resolve('@magelens/core/coverage-command/v1/command.sh')], {encoding: 'utf8', env: {
             ...process.env, PATH: bin + path.delimiter + process.env.PATH, TRACE: trace, ROOT: workspace,
             LOCAL_UID: '1000', LOCAL_GID: '1000', PLAYWRIGHT_RUNNER_IMAGE: 'tooling', MAGELENS_RUNNER: 'cypress',
             PUBLISHED: published, CACHED: cached, LOOKUP_FAILED: '', IMAGE_LABEL: 'fingerprint', ...options

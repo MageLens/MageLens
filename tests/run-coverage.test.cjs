@@ -45,12 +45,8 @@ dc() {
                 echo "No ${runner === "playwright" ? "Playwright" : "Cypress"} tests available"; return 3
             fi
             if [[ "$1" == run ]]; then shift 5; else shift 3; fi
-            if [[ "$4" == --write-selection && ! -f src/app/code/MageOS/Blog/.magelens-demo ]]; then
-                if [[ "$TEST_FAILURE" == invalid-selection ]]; then
-                    printf '{"schema":1,"runner":"%s","specs":[]}' "$3" > "$5"
-                else
-                    printf '{"schema":1,"runner":"%s","specs":["custom-spec.js"]}' "$3" > "$5"
-                fi
+            if [[ "$4" == --write-selection && "$TEST_FAILURE" == invalid-selection ]]; then
+                printf '{"schema":1,"runner":"%s","specs":[]}' "$3" > "$5"
                 return
             fi
             if [[ "$4" == --read-selection && "$TEST_FAILURE" == unexpected-output ]]; then
@@ -106,6 +102,17 @@ dc() {
 }
 `);
     setup(directory);
+    if (!fs.existsSync(path.join(directory, 'src/app/code/MageOS/Blog/.magelens-demo'))) {
+        fs.writeFileSync(path.join(directory, 'custom-spec.js'), 'throw Error("discovery evaluated the spec")');
+        fs.writeFileSync(path.join(directory, runner + '.config.cjs'), runner === 'playwright'
+            ? 'module.exports = {testMatch: "**/custom-spec.js"}' : 'module.exports = {e2e: {specPattern: "custom-spec.js"}}');
+    }
+    if (workflow.env?.MAGELENS_STORE_ADAPTER && ['cypress', 'playwright'].includes(workflow.env.MAGELENS_STORE_RUNNER)) {
+        const probe = spawnSync(process.execPath, ['bin/project.cjs', runner, '--write-selection', '.runtime/browser-spec-selection.json'], {
+            cwd: directory, encoding: 'utf8', env: {...process.env, NODE_PATH: path.dirname(path.dirname(require.resolve('playwright/package.json')))}
+        });
+        assert.equal(probe.status, 0, probe.stderr);
+    }
     const started = Date.now();
     const result = spawnSync('bash', ['bin/run-coverage', ...args], {
         cwd: directory, encoding: 'utf8', env: {...process.env, ...workflow.env, TEST_FAILURE: failure, RUN_ID: runId,
@@ -214,7 +221,10 @@ test('Cypress runs the configured custom spec while excluding the installed samp
             "module.exports.e2e.specPattern.push('custom-tests/*.cypress.js');\n");
     });
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, '.runtime/browser-spec-selection.json'))), {
+    const {digest, id, ...selection} = JSON.parse(fs.readFileSync(path.join(result.directory, '.runtime/browser-spec-selection.json')));
+    assert.match(digest, /^[0-9a-f]{64}$/);
+    assert.ok(id);
+    assert.deepEqual(selection, {
         schema: 1, runner: 'cypress', specs: ['custom-tests/shop.cypress.js']
     });
     assert.match(result.calls, /run-browser\.cjs --selection \.runtime\/browser-spec-selection\.json/);
@@ -230,7 +240,10 @@ test('Cypress negated specPattern skips the installed sample and needs no demo f
             "module.exports.e2e.specPattern = ['**/*.cy.js', '!**/MageOS/Blog/Test/Cypress/blog.cy.js'];\n");
     });
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, '.runtime/browser-spec-selection.json'))), {
+    const {digest, id, ...selection} = JSON.parse(fs.readFileSync(path.join(result.directory, '.runtime/browser-spec-selection.json')));
+    assert.match(digest, /^[0-9a-f]{64}$/);
+    assert.ok(id);
+    assert.deepEqual(selection, {
         schema: 1, runner: 'cypress', specs: ['cypress/e2e/custom.cy.js']
     });
     assert.match(result.calls, /run-browser\.cjs --selection \.runtime\/browser-spec-selection\.json/);
@@ -399,7 +412,7 @@ test(`${runner}: README flag reaches preparation and finalization only when requ
     assert.doesNotMatch(defaultRun.calls, /--update-readme/);
     const optedIn = workflow(t, ['--update-readme', '--start'], '', false, runner);
     assert.equal(optedIn.status, 0, optedIn.stderr);
-    assert.match(optedIn.calls, /prepare\.cjs --theme-roots \.runtime\/active-themes\.json --update-readme/);
+    assert.match(optedIn.calls, /prepare\.cjs --theme-roots \.runtime\/active-themes\.json --selection \.runtime\/browser-spec-selection\.json --update-readme/);
     assert.match(optedIn.calls, /finalize\.cjs "\$@".* sh --update-readme/);
 });
 
@@ -671,7 +684,7 @@ if (runner === 'playwright') {
     for (const [adapter, magento] of [['warden', 'developer'], ['ddev', 'default'], ['ddev', 'production'], ['ddev', 'developer']]) {
         test(`${adapter} coverage records Magento ${magento} mode without a MageLens mode`, t => {
             // Existing-store runs have no install profile, so bin/common leaves MAGELENS_MODE unset.
-            workflow.env = {TEST_MODE: '', TEST_MAGENTO_MODE: magento, MAGELENS_STORE_ADAPTER: adapter};
+            workflow.env = {TEST_MODE: '', TEST_MAGENTO_MODE: magento, MAGELENS_STORE_ADAPTER: adapter, MAGELENS_STORE_RUNNER: runner};
             t.after(() => { delete workflow.env; });
             const result = workflow(t, [], '', false, runner, currentRuntime, directory => {
                 fs.appendFileSync(path.join(directory, 'bin/common'), `
@@ -684,9 +697,8 @@ source_core() {
     source ${JSON.stringify(require.resolve('@magelens/core/environment-adapter/v1/markshust.sh'))}
 }
 `);
-                fs.mkdirSync(path.join(directory, '.runtime/workflow.lock'));
-                fs.mkdirSync(path.join(directory, `.runtime/${adapter}-session`));
-                fs.symlinkSync('../workflow.lock', path.join(directory, `.runtime/${adapter}-session/workflow.lock`));
+                fs.mkdirSync(path.join(directory, `.runtime/${adapter}-session/workflow.lock`), {recursive: true});
+                fs.symlinkSync(`${adapter}-session/workflow.lock`, path.join(directory, '.runtime/workflow.lock'));
             });
             assert.equal(result.status, 0, result.stderr);
             assert.match(result.calls, new RegExp(`-e MAGELENS_MODE= -e MAGENTO_MODE=${magento} -e MAGELENS_RECORDS=raw runner node bin/prepare\\.cjs`));
@@ -854,7 +866,7 @@ test('the XML hook extension requires rebuilding an older Playwright installatio
     assert.match(result.stderr, /Rerun/);
 });
 
-test('offline help, unsupported flags and saved runner conflicts stop before Docker or Core bootstrap', t => {
+test('offline help needs no archive and the verified cache rejects invalid requests without Docker or network', t => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-offline-'));
     t.after(() => fs.rmSync(cwd, {recursive: true, force: true}));
     fs.mkdirSync(path.join(cwd, 'bin'));
@@ -864,14 +876,18 @@ test('offline help, unsupported flags and saved runner conflicts stop before Doc
     for (const name of ['docker', 'wget', 'curl']) {
         fs.writeFileSync(path.join(cwd, 'bin', name), '#!/bin/sh\necho "$0" >> calls\nexit 1\n', {mode: 0o755});
     }
+    const bootstrap = spawnSync('bash', ['-c', 'source bin/dependencies; load_dependencies dependencies.yaml; verified_core_archive'], {cwd, encoding: 'utf8'});
+    assert.equal(bootstrap.status, 0, bootstrap.stderr);
+    let cache = cwd;
     const run = (...args) => spawnSync('bash', ['bin/run-coverage', ...args], {
-        cwd, encoding: 'utf8', env: {HOME: cwd, PATH: path.join(cwd, 'bin') + path.delimiter + process.env.PATH}
+        cwd, encoding: 'utf8', env: {HOME: cwd, XDG_CACHE_HOME: cache, PATH: path.join(cwd, 'bin') + path.delimiter + process.env.PATH}
     });
     for (const flag of ['--help', '-h']) {
         const result = run(flag);
         assert.equal(result.status, 0, result.stderr);
         assert.match(result.stdout, /--runner=cypress\|playwright/);
     }
+    cache = process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache');
     for (const flag of ['--unknown', '--playwright', '--runner=other']) {
         const result = run('--start', flag);
         assert.equal(result.status, 1);
@@ -976,4 +992,8 @@ test('local web report stages only presentation files and never follows input sy
     for (const file of [...privateFiles, 'js/leak.html', 'php/linked']) {
         assert.equal(fs.existsSync(path.join(coverage, '.site', file)), false, file);
     }
+});
+
+test('the standalone installer and coverage entry points follow the shared command contract', () => {
+    require('@magelens/core/coverage-command/v1/contract').checkAdapter(projectFile());
 });

@@ -8,6 +8,10 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
 source "$ROOT/bin/dependencies"
 load_dependencies "$ROOT/dependencies.yaml"
+if [[ ${CORE_CHECK_STATE:-} == 1 ]]; then
+    source_core coverage-command/v1/command.sh
+    CORE_INITIAL_STATE=$(core_installation_state)
+fi
 export LOCAL_UID=$(id -u) LOCAL_GID=$(id -g)
 export MAGELENS_CHECKOUT=$(pwd -P)
 MAGELENS_RUNTIME_VERSION=10
@@ -71,7 +75,10 @@ if [[ -f .runtime/install-profile ]]; then
     # Profiles created before Mage-OS support contain just the theme and runner.
     MAGELENS_PLATFORM=${MAGELENS_PLATFORM:-magento}
     [[ "$MAGELENS_THEME" != hyva-legacy ]] || unsupported_legacy_hyva
-    [[ "$MAGELENS_THEME" == luma || "$MAGELENS_THEME" == hyva ]] && [[ "$MAGELENS_RUNNER" == cypress || "$MAGELENS_RUNNER" == playwright ]] && [[ "$MAGELENS_PLATFORM" == magento || "$MAGELENS_PLATFORM" == mageos ]] && [[ "$MAGELENS_MODE" == fast || "$MAGELENS_MODE" == debug ]] && [[ -z "${extra:-}" ]] && { [[ -z "$saved_php" ]] || valid_php_series "$saved_php"; } \
+    declare -F core_saved_runner >/dev/null || source_core coverage-command/v1/command.sh
+    CORE_REQUIRE_LEGACY_RUNNER=1 core_saved_runner .runtime/coverage-profile "$MAGELENS_RUNNER" || { echo 'Invalid .runtime/install-profile.' >&2; exit 1; }
+    MAGELENS_RUNNER=$CORE_RUNNER
+    [[ "$MAGELENS_THEME" == luma || "$MAGELENS_THEME" == hyva ]] && [[ "$MAGELENS_PLATFORM" == magento || "$MAGELENS_PLATFORM" == mageos ]] && [[ "$MAGELENS_MODE" == fast || "$MAGELENS_MODE" == debug ]] && [[ -z "${extra:-}" ]] && { [[ -z "$saved_php" ]] || valid_php_series "$saved_php"; } \
         || { printf 'Invalid .runtime/install-profile.\n' >&2; exit 1; }
     if [[ -n "$saved_php" ]]; then
         select_php "$saved_php"
@@ -143,12 +150,15 @@ load_coverage_command() {
 validate_record_storage() {
     core_check_record_storage "${MAGELENS_RECORDS:-}" MAGELENS_RECORDS
 }
-prepare_output_directories() {
+check_output_directories() {
     local directory
     # The adapter runner writes through these mounts and deletes old results there.
     for directory in coverage .nyc_output cypress cypress/screenshots cypress/downloads; do
         [[ ! -L "$directory" ]] || fail "The output directory $directory must not be a symlink."
     done
+}
+prepare_output_directories() {
+    check_output_directories
     mkdir -p coverage .nyc_output cypress/screenshots cypress/downloads
 }
 preflight() {
@@ -156,6 +166,5 @@ preflight() {
     core_docker_preflight
 }
 lock_workflow() {
-    mkdir -p .runtime
-    core_acquire_workflow_lock "$ROOT/.runtime/workflow.lock"
+    core_lock_checkout "$ROOT"
 }

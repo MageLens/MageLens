@@ -15,7 +15,7 @@ const versions = {
     ISTANBUL_LIB_REPORT_VERSION: '3.0.1', ISTANBUL_REPORTS_VERSION: '3.2.0',
     TEMPLATE_COVERAGE_VERSION: '1.1.2',
     ISTANBUL_LIB_COVERAGE_VERSION: '3.2.2', ISTANBUL_LIB_INSTRUMENT_VERSION: '6.0.3', NYC_VERSION: '18.0.0',
-    HTML_VALIDATE_VERSION: '11.21.1', MUSTACHE_VERSION: '4.2.0', CORE_VERSION: '0.1.0-test.1', CORE_SHA512: 'ab'.repeat(64)};
+    HTML_VALIDATE_VERSION: '11.21.1', MUSTACHE_VERSION: '4.2.0', CORE_VERSION: '0.1.0-test.1', CORE_REVISION: 'a'.repeat(40), CORE_SHA512: 'ab'.repeat(64)};
 
 test('switching runners prunes only runner dependencies and preserves Globby brought in by del', t => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-profile-'));
@@ -57,7 +57,7 @@ test('switching runners prunes only runner dependencies and preserves Globby bro
             assert.equal(lock.packages['node_modules/@cypress/code-coverage'].version, runnerVersions['@cypress/code-coverage']);
             assert.ok(!('@magelens/cypress-globby' in manifest.devDependencies));
         }
-        const core = 'https://codeload.github.com/MageLens/Core/tar.gz/refs/tags/v' + versions.CORE_VERSION;
+        const core = 'https://codeload.github.com/MageLens/Core/tar.gz/' + versions.CORE_REVISION;
         assert.equal(manifest.devDependencies['@magelens/core'], core);
         assert.equal(lock.packages['node_modules/@magelens/core'].resolved, core);
         assert.equal(syncDependencies(root, {...versions, MAGELENS_RUNNER: runner}, resolve), false);

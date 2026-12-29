@@ -11,6 +11,7 @@ RUN php -r 'if (PHP_VERSION !== $argv[1]) { fwrite(STDERR, "Unexpected PHP versi
 ARG OPENTELEMETRY_VERSION
 ARG OPENTELEMETRY_SHA256
 ARG CORE_VERSION
+ARG CORE_REVISION
 ARG CORE_SHA512
 COPY docker/php/fetch-php-coverage.sh /tmp/
 RUN sh /tmp/fetch-php-coverage.sh

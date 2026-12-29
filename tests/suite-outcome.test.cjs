@@ -23,9 +23,25 @@ function suite(t, script, stubs, args = [], env = {}) {
     write('coverage/run.json', JSON.stringify({id: 'current-run'}));
     write('coverage/project-fixtures.json', '{}');
     for (const [file, content] of Object.entries(stubs)) write(file, content);
-    if (script === 'run-playwright.cjs') {
-        write('selection.json', JSON.stringify({schema: 1, runner: 'playwright', specs: ['playwright/e2e/shop.spec.js']}));
-        args = ['--selection', 'selection.json'];
+    if (script !== 'project.cjs' && !args.includes('--warmup')) {
+        const runner = script === 'run-playwright.cjs' ? 'playwright' : 'cypress';
+        if (runner === 'playwright') {
+            write('playwright.config.cjs', 'module.exports = {testMatch: "playwright/e2e/**/*.spec.js"};');
+            write('playwright/e2e/shop.spec.js', '');
+        }
+        const file = args[1] || 'selection.json';
+        if (fs.existsSync(path.join(root, file))) {
+            for (const spec of JSON.parse(fs.readFileSync(path.join(root, file))).specs) write(spec, '');
+            fs.unlinkSync(path.join(root, file));
+        }
+        const discovery = spawnSync(process.execPath, ['bin/project.cjs', runner, '--write-selection', file], {
+            cwd: root, encoding: 'utf8', env: {...process.env, NODE_PATH: path.dirname(path.dirname(require.resolve('playwright/package.json')))}
+        });
+        assert.equal(discovery.status, 0, discovery.stderr);
+        const {id: selectionId} = JSON.parse(fs.readFileSync(path.join(root, file)));
+        const run = JSON.parse(fs.readFileSync(path.join(root, 'coverage/run.json')));
+        write('coverage/run.json', JSON.stringify({...run, runner, selectionId}));
+        args = ['--selection', file];
     }
     return spawnSync(process.execPath, [`bin/${script}`, ...args], {cwd: root, encoding: 'utf8', env: {
         ...process.env, NODE_PATH: path.dirname(path.dirname(require.resolve('playwright/package.json'))), ...env
@@ -41,7 +57,7 @@ function cypress(t, tests, args = []) {
         'cypress/e2e/shop.cy.js': '',
         'cypress.config.cjs': 'module.exports = {e2e: {specPattern: "cypress/e2e/**/*.cy.js"}};',
         'node_modules/cypress/index.js': `module.exports = {run: async () => (${JSON.stringify(results)})};`,
-        'node_modules/@magelens/core/browser-runner.js': 'module.exports = {verifyInstalled: () => null};'
+        'node_modules/@magelens/core/browser-runner/v1.js': 'module.exports = {verifyInstalled: () => null};'
     }, args);
 }
 
@@ -80,7 +96,7 @@ test('Cypress launches a large suite from its config and verifies the reported s
                         runs: specs.map(relative => ({spec: {relative}, tests: [{title: ['passes'], state: 'passed'}]}))};
                 };
             `,
-            'node_modules/@magelens/core/browser-runner.js': 'module.exports = {verifyInstalled: () => null};'
+            'node_modules/@magelens/core/browser-runner/v1.js': 'module.exports = {verifyInstalled: () => null};'
         }, ['--selection', '.runtime/browser-spec-selection.json']);
     }
     const matched = run([...specs].reverse());
@@ -131,7 +147,8 @@ function playwrightReport(status, ...states) {
         title: 'scenario ' + index, location: {file: 'playwright/e2e/shop.spec.js'},
         results: state === 'pending' ? [] : [{status: state}]
     }));
-    return playwrightResults('current-run', status, cases, {annotation: 'magelens-browser'});
+    return {...playwrightResults('current-run', status, cases, {annotation: 'magelens-browser'}),
+        projects: [{name: '', specs: ['playwright/e2e/shop.spec.js']}]};
 }
 
 test('Playwright exposes the project coverage adapter to DDEV and Warden specs', t => {
@@ -189,7 +206,7 @@ for (const [mode, runnerUi] of [['fast', false], ['debug', true], [null, true]])
                     return {browserName: 'chrome-for-testing', browserVersion: '1', status: 'finished', totalTests: 1, totalPassed: 1,
                         totalFailed: 0, totalPending: 0, totalSkipped: 0, runs: [{spec: {relative: ${JSON.stringify(spec)}}, tests: [{title: ['passes'], state: 'passed'}]}]};
                 }};`,
-                'node_modules/@magelens/core/browser-runner.js': 'module.exports = {verifyInstalled: () => null};'
+                'node_modules/@magelens/core/browser-runner/v1.js': 'module.exports = {verifyInstalled: () => null};'
             }, args);
             assert.equal(result.status, 0, result.stderr);
         });

@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const command = require('@magelens/core/coverage-command/v1');
-const {readConfig: readCoverageConfig, readSelection, playwrightSelection} = command;
+const {readConfig: readCoverageConfig, selectedSuite} = command;
 
 function directories(directory) {
     if (!fs.existsSync(directory)) return [];
@@ -50,17 +50,10 @@ function playwrightSpecMatch() {
 }
 
 function cypressSelection() {
-    const {e2e = {}} = require(path.resolve('cypress.config.cjs'));
-    return command.discoverSpecs('cypress', {
-        patterns: e2e.specPattern ?? 'cypress/e2e/**/*.cy.{js,jsx,ts,tsx}',
-        exclude: e2e.excludeSpecPattern ?? '*.hot-update.js'
-    });
+    return command.nativeSelection('cypress');
 }
 
-function selectionOptions(selection, run) {
-    const plan = selection.grepSpecs ? readSelection('coverage/playwright-selection.json', 'playwright') : undefined;
-    return {run, plan};
-}
+const {selectionOptions} = command;
 
 function selectsDemo(runner, specs) {
     const demo = 'src/app/code/MageOS/Blog';
@@ -139,14 +132,12 @@ module.exports = {discover, files, writeRuntime, writeChanged, nginxConfig, spec
 
 async function main() {
     const [runner, mode, selectionFile] = process.argv.slice(2);
-    if (!['cypress', 'playwright'].includes(runner)) throw new Error('Expected cypress or playwright');
     if (mode === '--read-selection') {
         // Read separately from config output. DDEV reports every non-zero exit as a failure.
-        console.log(selectsDemo(runner, readSelection(selectionFile, runner).specs) ? 1 : 0);
+        console.log(selectsDemo(runner, selectedSuite(selectionFile, runner).specs) ? 1 : 0);
         return;
     }
-    await command.discoverForCommand(mode === '--write-selection' ? selectionFile : undefined,
-        runner === 'playwright' ? playwrightSelection : cypressSelection);
+    await command.discoverSuite(runner, mode === '--write-selection' ? selectionFile : undefined);
 }
 
 if (require.main === module) {

@@ -11,9 +11,9 @@ const {createHash} = require('node:crypto');
 // Run in the selected base image before building the browser runner image.
 // Resolve in a temporary directory: a registry failure must not corrupt the
 // project's current manifests or replace its installed node_modules.
-function syncDependencies(root, env = process.env, execute = execFileSync, {contributor = false, runnerPeers} = {}) {
+function syncDependencies(root, env = process.env, execute = execFileSync, {contributor = false, runnerPeers, checkRunner = require('@magelens/core/coverage-command/v1/config').checkRunner} = {}) {
     const runner = env.MAGELENS_RUNNER || 'cypress';
-    if (!['cypress', 'playwright'].includes(runner)) throw new Error(`Unknown browser runner: ${runner}`);
+    checkRunner(runner);
     const lockPath = path.join(root, 'package-lock.json');
     const lock = fs.existsSync(lockPath) ? JSON.parse(fs.readFileSync(lockPath, 'utf8')) : null;
     const core = '@magelens/core';
@@ -46,7 +46,8 @@ function syncDependencies(root, env = process.env, execute = execFileSync, {cont
     }
     if (!/^[a-f0-9]{128}$/.test(env.CORE_SHA512 || '')) throw new Error('Missing or invalid Core archive checksum');
     const coreIntegrity = 'sha512-' + Buffer.from(env.CORE_SHA512, 'hex').toString('base64');
-    requested[core] = 'https://codeload.github.com/MageLens/Core/tar.gz/refs/tags/v' + coreVersion;
+    if (!/^[a-f0-9]{40}$/.test(env.CORE_REVISION || '')) throw new Error('Missing or invalid Core revision');
+    requested[core] = 'https://codeload.github.com/MageLens/Core/tar.gz/' + env.CORE_REVISION;
     const localPackage = env.TEMPLATE_COVERAGE_PACKAGE;
     if (localPackage && localPackage !== '.runtime/template-coverage.tgz') throw new Error('Unexpected local template package path');
     const library = '@magelens/magento-template-coverage';
@@ -122,7 +123,8 @@ function stageCore(root, env, archive) {
 
 if (require.main === module) {
     const runnerPeers = stageCore(process.cwd(), process.env, fs.readFileSync(0));
-    console.log(syncDependencies(process.cwd(), process.env, execFileSync, {runnerPeers})
+    const {checkRunner} = require('../.runtime/core/coverage-command/v1/config.cjs');
+    console.log(syncDependencies(process.cwd(), process.env, execFileSync, {runnerPeers, checkRunner})
         ? 'Updated package.json and package-lock.json from dependencies.yaml.'
         : 'Browser dependency locks already match dependencies.yaml.');
 }

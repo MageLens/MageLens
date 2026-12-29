@@ -238,6 +238,8 @@ for (const [filter, fails] of [['grep: /@cart/', false], ['projects: [{grepInver
         execFileSync(process.execPath, [projectFile('bin/project.cjs'), 'playwright', '--write-selection', selection]);
         const original = fs.readFileSync(selection, 'utf8');
         assert.equal(JSON.parse(original).specs.length, 2);
+        run.selectionId = JSON.parse(original).id;
+        write('coverage/run.json', JSON.stringify(run));
         write('coverage/project-fixtures.json', '{}');
         const result = spawnSync(process.execPath, [projectFile('bin/run-playwright.cjs'), '--selection', selection],
             {encoding: 'utf8', timeout: 30000});
@@ -267,7 +269,11 @@ for (const declaration of ['test', 'test.fail']) test(`Playwright ${declaration}
         reporter: [['json', {outputFile: 'launch.json'}], [projectFile('playwright/reporter.cjs')]],
         use: {channel: 'chrome', baseURL: 'https://magelens.test', launchOptions: {executablePath: path.resolve('missing-chrome')}}
     }));
-    const launch = spawnSync(process.execPath, [projectFile('bin/run-playwright.cjs')], {encoding: 'utf8', timeout: 30000});
+    const file = '.runtime/browser-spec-selection.json';
+    execFileSync(process.execPath, [projectFile('bin/project.cjs'), 'playwright', '--write-selection', file]);
+    run.selectionId = JSON.parse(fs.readFileSync(file)).id;
+    write('coverage/run.json', JSON.stringify(run));
+    const launch = spawnSync(process.execPath, [projectFile('bin/run-playwright.cjs'), '--selection', file], {encoding: 'utf8', timeout: 30000});
     const expectedFailure = declaration === 'test.fail';
     assert.equal(launch.status, expectedFailure ? 0 : 1, launch.stderr);
     const actual = JSON.parse(fs.readFileSync('launch.json')).suites[0].specs[0].tests[0].results[0];
@@ -277,7 +283,6 @@ for (const declaration of ['test', 'test.fail']) test(`Playwright ${declaration}
     assert.equal(results.totalFailed, expectedFailure ? 0 : 1);
     assert.equal(results.totalPassed, expectedFailure ? 1 : 0);
     assert.equal(results.browser, null);
-    write('.runtime/browser-spec-selection.json', JSON.stringify({schema: 1, runner: 'playwright', specs: ['launch.spec.js']}));
     write('coverage/suite-status.json', JSON.stringify({run: run.id, playwright: launch.status, cli: 0}));
     const report = spawnSync(process.execPath, [projectFile('bin/report-browser.cjs'), '--include-machine-report'], {encoding: 'utf8'});
     assert.notEqual(report.status, 0);

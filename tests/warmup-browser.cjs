@@ -72,7 +72,7 @@ function read(file) { return JSON.parse(fs.readFileSync(path.join(scratch, file)
 
 async function browser(warmup, shouldFail = false) {
     try {
-        await execute(process.execPath, ['bin/run-browser.cjs', ...(warmup ? ['--warmup'] : [])], {
+        await execute(process.execPath, ['bin/run-browser.cjs', ...(warmup ? ['--warmup'] : ['--selection', 'selection.json'])], {
             cwd: scratch, env: {...process.env, CYPRESS_BASE_URL: `http://127.0.0.1:${server.address().port}`},
             timeout: 90000, maxBuffer: 2 * 1024 * 1024
         });
@@ -125,6 +125,9 @@ async function browser(warmup, shouldFail = false) {
         expect(Cypress.config('pageLoadTimeout')).to.equal(60000);
         expect(Cypress.config('defaultCommandTimeout')).to.equal(15000);
     });`);
+    await execute(process.execPath, ['bin/project.cjs', 'cypress', '--write-selection', 'selection.json'], {cwd: scratch});
+    write('coverage/run.json', JSON.stringify({...read('coverage/run.json'), runner: 'cypress', selectionId: read('selection.json').id}));
+    write('cypress/e2e/late.cy.js', 'throw Error("A spec added after discovery ran")');
     await browser(false);
     assert.equal(read('coverage/cypress-results.json').totalPassed, 1);
     assert.ok(requests.filter(request => request.url === '/fresh').every(request => request.cookie.includes('application_coverage=')));

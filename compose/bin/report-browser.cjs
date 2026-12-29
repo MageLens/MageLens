@@ -52,7 +52,7 @@ function reportJavascript(evidence) {
     // Standalone instrumentation probes can render raw maps without running a suite.
     // Workflow reports and private database imports require current execution.
     if (workflow) {
-        if (!['cypress', 'playwright'].includes(runner)) throw new Error('Unknown browser runner');
+        require('@magelens/core/coverage-command/v1').checkRunner(runner);
         suiteOutcome(run, runner, read(`${runner}-results.json`), read('suite-status.json'), evidence);
     }
     const scope = preparedJson('coverage/javascript-scope.json', run.javascriptScopeHash, 'JavaScript scope');
