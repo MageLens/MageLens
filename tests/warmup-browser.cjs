@@ -134,7 +134,7 @@ async function browser(warmup, shouldFail = false) {
     console.log('PASS: homepage and fixture assets finish loading without page transitions; retained initializer markers do not block; warm-up produces no coverage; tests start with fresh state and existing timeouts.');
 
     write('cypress/warmup/storefront.cy.js', fs.readFileSync(path.join(root, 'cypress/warmup/storefront.cy.js'), 'utf8')
-        .replace("describe('Storefront warm-up',", "describe('Storefront warm-up', {defaultCommandTimeout: 1500},"));
+        .replace('registerCypressWarmup()', 'registerCypressWarmup({defaultCommandTimeout: 1500})'));
     for (scenario of ['module', 'request']) {
         await browser(true, true);
         const diagnostics = read('coverage/warmup-diagnostics.json');

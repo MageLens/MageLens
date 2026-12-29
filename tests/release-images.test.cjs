@@ -113,6 +113,21 @@ test('retention keeps the published digest even when a newer failed candidate ex
     assert.throws(() => obsoleteVersions([{id: '../wrong', name: digest('a')}], digest('a')), /Invalid/);
 });
 
+test('all PHP image builders forward the Core pins consumed by the archive downloader', () => {
+    const read = file => fs.readFileSync(projectFile(file), 'utf8');
+    const pins = new Set(read('docker/php/fetch-php-coverage.sh').match(/CORE_[A-Z0-9_]+/g));
+    assert.ok(pins.has('CORE_SHA512') && pins.size > 1);
+    const release = fs.readFileSync(path.join(__dirname, 'release/build-images.sh'), 'utf8');
+    for (const pin of pins) {
+        for (const file of ['docker/php/Dockerfile', 'docker/warden/Dockerfile'])
+            assert.match(read(file), new RegExp('^ARG ' + pin + '$', 'm'), file);
+        for (const source of [release, read('bin/warden-coverage')])
+            assert.match(source, new RegExp('--build-arg ' + pin + '\\b'));
+        assert.ok(read('compose.yaml').includes(pin + ': ${' + pin + ':?'));
+        assert.match(read('bin/ddev-coverage'), new RegExp('for key in [^\\n]*\\b' + pin + '\\b'));
+    }
+});
+
 test('image builder keeps publication restricted to the configured repository and manual workflow', t => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-publish-guard-'));
     t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
