@@ -29,24 +29,15 @@ assert.equal(xml.complete, true);
 assert.equal(xml.percent, xml.total ? xml.covered / xml.total * 100 : null, 'Invalid XML coverage percentage');
 assert.equal(xml.sourcesUnchanged, true);
 assert.deepEqual(xml.collectorErrors, []);
-const runner = run.runner || 'cypress';
-require('@magelens/core/coverage-command/v1').checkRunner(runner);
+const command = require('@magelens/core/coverage-command/v1');
+const {runner, tests} = command.browserReport(run);
 const label = runner === 'playwright' ? 'Playwright' : 'Cypress';
-const tests = read(`coverage/${runner}-results.json`);
 const cli = read('coverage/cli-results.json');
 const exits = read('coverage/suite-status.json');
 const outcomes = {[runner]: suiteOutcome(run, runner, tests, exits), cli: suiteOutcome(run, 'cli', cli, exits)};
-assert.equal(php.run, run.id);
-assert.ok(php.requests.length > 0, 'No current-run PHP requests were collected');
-assert.equal(php.commands.length, cli.commands, 'Missing or extra current-run CLI PHP coverage');
-if (php.collection === 'manifest') {
-    assert.ok([...php.requests, ...php.commands].every(record => record.mode === 'hit-only'), 'Expected validated native hit-only exports');
-}
+command.checkCollection(run, php, js, {commands: cli.commands, totals: [templates.lines, xml]});
 assert.equal(templates.schemaVersion, 2);
 assert.ok(templates.templates.every(template => template.path.endsWith('.html') || template.path.endsWith('.phtml') && template.kind === 'browser-phtml'), 'Only HTML and browser PHTML belong in template coverage');
-for (const [covered, total] of [[php.covered, php.total], [js.total.statements.covered, js.total.statements.total], [templates.lines.covered, templates.lines.total], [xml.covered, xml.total]]) {
-    assert.ok(Number.isFinite(covered) && Number.isFinite(total) && covered >= 0 && covered <= total, 'Invalid coverage totals');
-}
 checkSources(run);
 for (const type of ['php', 'js', 'templates', 'xml']) {
     const html = fs.readFileSync(`coverage/${type}/index.html`, 'utf8');
@@ -71,11 +62,7 @@ if (includeMachineReport) writeDatabase({run, generatedAt, php, js, templates, t
 writeIndex({run, generatedAt, templates, outcomes, htmlValidation, combined, files});
 fs.writeFileSync('coverage/summary.json', JSON.stringify(versionReportData({run: run.id, generatedAt, tests: outcomes, metrics, htmlValidation,
     templateLimitations: limitations}), null, 2));
-fs.mkdirSync('coverage/badges', {recursive: true});
-fs.writeFileSync(`coverage/badges/${runner}.svg`, cypressBadge(tests, runner));
-for (const [type, metric] of Object.entries(metrics)) {
-    fs.writeFileSync(`coverage/badges/${type}.svg`, badge(type, metric.percent, metric.status));
-}
+command.writeResultBadges({runner, tests, metrics, suiteBadge: cypressBadge, badge});
 const executed = outcomes[runner].passed + outcomes[runner].failed;
 if (process.argv.includes('--update-readme')) setBadgeSection(`[![${label}: ${outcomes[runner].passed}/${executed} passed](coverage/badges/${runner}.svg)](coverage/index.html)\n` + Object.entries(metrics).map(([type, metric]) =>
     `[![${metric.label}: ${formatPercent(metric.percent, metric.status)}](coverage/badges/${type}.svg)](coverage/${type}/index.html)`
