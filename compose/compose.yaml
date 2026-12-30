@@ -44,7 +44,6 @@ services:
         APPLICATION_GID: ${LOCAL_GID:-1000}
         PHP_IMAGE: ${MAGELENS_PHP_IMAGE:?Run commands through bin/application-compose or install.sh}
         EXPECTED_PHP_VERSION: ${PHP_VERSION:?Missing dependencies.yaml configuration}
-        CORE_REVISION: ${CORE_REVISION:?Missing dependencies.yaml configuration}
         CORE_VERSION: ${CORE_VERSION:?Missing dependencies.yaml configuration}
         OPENTELEMETRY_VERSION: ${OPENTELEMETRY_VERSION:?Missing dependencies.yaml configuration}
         OPENTELEMETRY_SHA256: ${OPENTELEMETRY_SHA256:?Missing dependencies.yaml configuration}

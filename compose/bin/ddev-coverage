@@ -294,7 +294,7 @@ context=$MAGELENS_DDEV_PROJECT/.ddev/web-build
 mkdir "$context/magelens"
 cp docker/php/{fetch-php-coverage.sh,coverage.ini,collect.php,php-layout-compatibility.php,collection.php,opentelemetry-receiver-filter.patch} "$context/magelens/"
 {
-    for key in CORE_VERSION CORE_REVISION CORE_SHA512 OPENTELEMETRY_VERSION OPENTELEMETRY_SHA256 MAGERUN_VERSION MAGERUN_SHA256; do
+    for key in CORE_VERSION CORE_SHA512 OPENTELEMETRY_VERSION OPENTELEMETRY_SHA256 MAGERUN_VERSION MAGERUN_SHA256; do
         printf 'ARG %s=%s\n' "$key" "${!key}"
     done
     cat docker/ddev/Dockerfile

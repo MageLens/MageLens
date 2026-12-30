@@ -46,8 +46,7 @@ function syncDependencies(root, env = process.env, execute = execFileSync, {cont
     }
     if (!/^[a-f0-9]{128}$/.test(env.CORE_SHA512 || '')) throw new Error('Missing or invalid Core archive checksum');
     const coreIntegrity = 'sha512-' + Buffer.from(env.CORE_SHA512, 'hex').toString('base64');
-    if (!/^[a-f0-9]{40}$/.test(env.CORE_REVISION || '')) throw new Error('Missing or invalid Core revision');
-    requested[core] = 'https://codeload.github.com/MageLens/Core/tar.gz/' + env.CORE_REVISION;
+    requested[core] = 'https://codeload.github.com/MageLens/Core/tar.gz/refs/tags/v' + coreVersion;
     const localPackage = env.TEMPLATE_COVERAGE_PACKAGE;
     if (localPackage && localPackage !== '.runtime/template-coverage.tgz') throw new Error('Unexpected local template package path');
     const library = '@magelens/magento-template-coverage';
