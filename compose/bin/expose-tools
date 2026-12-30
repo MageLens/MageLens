@@ -38,11 +38,9 @@ cat > bin/docker-compose <<'SCRIPT'
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ "${1:-}" != --no-dev ]] || shift
-if [[ "${1:-}" == exec ]] && { [[ ! -t 0 ]] || [[ ! -t 1 ]]; }; then
-    shift
-    set -- exec -T "$@"
-fi
-exec ./bin/application-compose "$@"
+source ./bin/common
+source ./bin/compose-project
+core_compose_terminal dc "$@"
 SCRIPT
 
 # The upstream helper selects the bootstrap database. Migrated stores use their own schema.

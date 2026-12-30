@@ -6,7 +6,7 @@ const {projectFile} = require('./project-path.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
+const {disposable: workspace} = require('@magelens/core/compose-project/v1/contract');
 const path = require('node:path');
 const {execFileSync, spawnSync} = require('node:child_process');
 const {runnerVersions} = require('@magelens/core/browser-runner/v1');
@@ -219,12 +219,6 @@ for (const runner of ['cypress', 'playwright']) {
         fs.writeFileSync(manifestFile, JSON.stringify(manifest));
         assert.throws(() => checkContributorDependencies(contributor, runtime, runner));
     });
-}
-
-function workspace(t) {
-    const temporary = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-test-')));
-    t.after(() => fs.rmSync(temporary, {recursive: true, force: true}));
-    return temporary;
 }
 
 function parse(file, env = {}) {

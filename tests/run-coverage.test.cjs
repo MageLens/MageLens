@@ -35,10 +35,19 @@ echo cli-relay >> calls
     fs.appendFileSync(path.join(directory, 'bin/common'), `
 preflight() { :; }
 source_core compose-project/v1/index.sh
-dc_probe() (
-    docker() { [[ $1 == compose && $5 == - ]] || return 1; shift 5; dc "$@"; }
-    core_compose_runner_probe : : "$PWD" modules '' "$@"
-)
+source_core coverage-command/v1/runner-stub.sh
+adapter_test_selection() {
+    # docker exec returns on an interrupt while the suite and its record stay in the runner;
+    # an early interrupt can return before the record exists.
+    case "$TEST_FAILURE" in interrupt|terminate|signal|slow-cleanup|term-signal|stop|second-interrupt) echo '7 1' > .runtime/runner-suite ;; esac
+    case "$TEST_FAILURE" in
+        tests|both|tests+finalize|tests+publish) return 23 ;;
+        interrupt|stop|early-interrupt|second-interrupt) return 130 ;;
+        terminate) return 143 ;;
+        signal|slow-cleanup) kill -INT $$; return 1 ;;
+        term-signal) sh -c 'echo $$ > term-child; sleep 0.2; kill -TERM $PPID; exec sleep 30' </dev/null >/dev/null 2>&1; return 1 ;;
+    esac
+}
 say() { printf '%s\\n' \"$*\"; }
 fail() { echo "$*" >&2; exit 1; }
 [[ "$TEST_FAILURE" != mkfifo ]] || mkfifo() { return 1; }
@@ -91,18 +100,7 @@ dc() {
             [[ "$TEST_FAILURE" != xml-drift && "$TEST_FAILURE" != xml-drift+browser-report ]] || return 65 ;;
         *app\\ test*) [[ "$TEST_FAILURE" != publish && "$TEST_FAILURE" != tests+publish ]] || return 1 ;;
         *app\\ sh*) [[ "$TEST_FAILURE" != mount ]] || return 1 ;;
-        *run-browser.cjs\\ --warmup|*run-playwright.cjs\\ --warmup) [[ "$TEST_FAILURE" != warmup ]] || return 124 ;;
-        *run-browser.cjs\\ --selection\\ *|*run-playwright.cjs\\ --selection\\ *)
-            # docker exec returns on an interrupt while the suite and its record stay in the runner;
-            # an early interrupt can return before the record exists.
-            case "$TEST_FAILURE" in interrupt|terminate|signal|slow-cleanup|term-signal|stop|second-interrupt) echo '7 1' > .runtime/runner-suite ;; esac
-            case "$TEST_FAILURE" in
-            tests|both|tests+finalize|tests+publish) return 23 ;;
-            interrupt|stop|early-interrupt|second-interrupt) return 130 ;;
-            terminate) return 143 ;;
-            signal|slow-cleanup) kill -INT $$; return 1 ;;
-            term-signal) sh -c 'echo $$ > term-child; sleep 0.2; kill -TERM $PPID; exec sleep 30' </dev/null >/dev/null 2>&1; return 1 ;;
-        esac ;;
+        *) core_test_browser "$*" || return $? ;;
     esac
 }
 `);

@@ -4,7 +4,6 @@
 
 const {projectFile} = require('./project-path.cjs');
 const {test} = require('node:test');
-const {warmupPaths} = require('@magelens/core/browser-suite/v1');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -14,31 +13,18 @@ const {discover, specPatterns, cypressSelection, writeRuntime, withThemeRoots, i
 const {NoSpecsError, playwrightSelection, expectedSpecs} = require('@magelens/core/coverage-command/v1');
 const {sourceHashes} = require(projectFile('bin/prepare.cjs'));
 
-test('warm-up visits the homepage and each fixture page once, without assuming an Admin path', () => {
-    assert.deepEqual(warmupPaths({}), ['/']);
-    assert.deepEqual(warmupPaths({Blog: {warmupPaths: ['/custom-admin/', '/']},
-        Catalog: {warmupPaths: ['/custom-admin/', '/catalog/']}, Other: {id: 1}}),
-    ['/', '/custom-admin/', '/catalog/']);
-});
-
-test('warm-up rejects malformed lists and paths outside the application origin', () => {
-    for (const paths of ['/admin/', [null], [42], ['https://outside.test/'], ['//outside.test/'],
-        ['/\\outside.test/'], ['/admin/\n'], ['admin/']]) {
-        assert.throws(() => warmupPaths({Blog: {warmupPaths: paths}}), /warmupPaths/);
-    }
-});
+const contract = require('@magelens/core/coverage-command/v1/contract');
+contract.registerWarmupTests();
 
 test('coverage exclusions match whole directory names across file types and path separators', () => {
-    for (const file of ['Test/fixture.php', 'Setup/Patch/Data/Example.php',
-        'app/code/Acme/Blog/Test/Unit/example.js', 'app/code/Acme/Blog/Setup/example.html',
-        'app/design/frontend/Acme/shop/Test/example.phtml', 'app/design/adminhtml/Acme/admin/Setup/example.js',
-        'C:\\project\\src\\app\\code\\Acme\\Blog\\Test\\fixture.php']) {
-        assert.equal(isCoverageExcluded(file), true, file);
-    }
-    for (const file of ['app/code/Acme/Blog/Test.php', 'app/code/Acme/Blog/Setup.php',
-        'app/code/Acme/Blog/TestHelper/example.js', 'app/code/Acme/Blog/SetupTools/example.html']) {
-        assert.equal(isCoverageExcluded(file), false, file);
-    }
+    contract.assertSourcePaths(isCoverageExcluded, {
+        excluded: ['Test/fixture.php', 'Setup/Patch/Data/Example.php',
+            'app/code/Acme/Blog/Test/Unit/example.js', 'app/code/Acme/Blog/Setup/example.html',
+            'app/design/frontend/Acme/shop/Test/example.phtml', 'app/design/adminhtml/Acme/admin/Setup/example.js',
+            'C:\\project\\src\\app\\code\\Acme\\Blog\\Test\\fixture.php'],
+        included: ['app/code/Acme/Blog/Test.php', 'app/code/Acme/Blog/Setup.php',
+            'app/code/Acme/Blog/TestHelper/example.js', 'app/code/Acme/Blog/SetupTools/example.html']
+    });
 });
 
 function workspace(t) {

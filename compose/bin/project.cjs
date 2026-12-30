@@ -62,12 +62,9 @@ function selectsDemo(runner, specs) {
     return fs.existsSync(path.join(demo, '.magelens-demo')) && specs.some(file => samples.includes(path.resolve(file)));
 }
 
-function isCoverageExcluded(file) {
-    const normalized = file.replaceAll('\\', '/');
-    return /(?:^|\/)(?:Test|Setup|node_modules|tailwind)\//.test(normalized)
-        || /\.[cm]?[jt]s$/.test(normalized) && (/\.(cy|spec)\.[cm]?[jt]s$/.test(normalized)
-        || /(?:^|\/)(cypress|playwright)\//.test(normalized));
-}
+const isCoverageExcluded = require('@magelens/core/coverage-command/v1/config').sourceExclusion({
+    directories: ['Test', 'Setup', 'node_modules', 'tailwind']
+});
 
 function withThemeRoots(project, themeRoots, source = 'src') {
     if (!Array.isArray(themeRoots)) throw new Error('Expected selected theme directories');

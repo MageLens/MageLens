@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
+const contract = require('@magelens/core/istanbul-coverage/v1/contract');
 const {execFileSync, spawnSync} = require('node:child_process');
 const {createHash} = require('node:crypto');
 const {DatabaseSync} = require('node:sqlite');
@@ -891,43 +892,23 @@ test('rebuilding a Playwright report does not count its generated aggregate twic
     vm.runInNewContext(fs.readFileSync(`.runtime/${base}/view/frontend/web/js/loaded.js`, 'utf8'), context);
     fs.writeFileSync('.nyc_output/playwright-example.json', JSON.stringify(context.window.__coverage__));
     const report = () => execFileSync(process.execPath, [`${projectRoot}/bin/report-browser.cjs`], {stdio: 'pipe'});
-    report();
-    const first = fs.readFileSync('coverage/js/coverage-final.json', 'utf8');
-    report();
-    assert.equal(fs.readFileSync('coverage/js/coverage-final.json', 'utf8'), first);
+    contract.checkRebuild(report);
 });
 
 for (const runner of ['cypress', 'playwright']) test(`${runner} preserves JavaScript group inventories and totals`, t => {
     const {base, write} = fixture(t);
     const dir = base + '/view/frontend/web/js/';
     const loaded = dir + 'loaded.js', unvisited = dir + 'unvisited.js', library = dir + 'lib.js';
-    write('src/' + loaded, 'globalThis.probe = function(input) { if (input) return 1; return 0; }; probe(true);');
+    write('src/' + loaded, contract.loadedSource);
     write('src/' + unvisited, 'function lazy(x) { return x + 1; }');
-    write('src/' + library, 'globalThis.lib = x => x ? 1 : 0; lib(false);');
-    write('coverage.config.json', JSON.stringify({javascript: {libraries: [library], requiredExecuted: [loaded]}}));
+    contract.writeGroupFixture(write, loaded, library);
     prepare({themeRoots: []});
     const read = file => JSON.parse(fs.readFileSync(file));
     write('coverage/run.json', JSON.stringify({...read('coverage/run.json'), runner}));
     const context = {window: {}};
     for (const file of [loaded, library]) vm.runInNewContext(fs.readFileSync('.runtime/' + file, 'utf8'), context);
-    write(runner === 'cypress' ? '.nyc_output/out.json' : '.nyc_output/playwright-example.json', JSON.stringify(context.window.__coverage__));
+    write(contract.browserInput(runner), JSON.stringify(context.window.__coverage__));
     execFileSync(process.execPath, [projectFile('bin/report-browser.cjs')]);
 
-    const {groups} = read('coverage/javascript-summary.json');
-    for (const [group, inventory, expected] of [
-        ['all', [loaded, unvisited, library], [[7, 9], [2, 3], [2, 4]]],
-        ['application', [loaded, unvisited], [[4, 6], [1, 2], [1, 2]]],
-        ['libraries', [library], [[3, 3], [1, 1], [1, 2]]]
-    ]) {
-        const dir = group === 'all' ? 'coverage/js' : 'coverage/js-' + group;
-        const counters = read(dir + '/coverage-final.json');
-        const {total, ...files} = read(dir + '/coverage-summary.json');
-        const paths = inventory.map(file => path.resolve('src', file)).sort();
-        assert.deepEqual(Object.keys(counters).sort(), paths);
-        assert.deepEqual(Object.keys(files).sort(), paths);
-        for (const [index, unit] of ['statements', 'functions', 'branches'].entries()) {
-            assert.deepEqual([total[unit].covered, total[unit].total], expected[index], group + ' ' + unit);
-            assert.deepEqual(groups[group][unit], total[unit]);
-        }
-    }
+    contract.checkGroups({loaded, unvisited, library});
 });

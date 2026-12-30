@@ -5,16 +5,10 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
+const {disposable: workspace} = require('@magelens/core/compose-project/v1/contract');
 const path = require('node:path');
 const {execFileSync} = require('node:child_process');
 const {repository, projectFile} = require('./project-path.cjs');
-
-function workspace(t) {
-    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-upgrade-')));
-    t.after(() => fs.rmSync(root, {recursive: true, force: true}));
-    return root;
-}
 
 test('legacy generated files stay ignored after upgrading and git add -A stages only new project sources', t => {
     const root = workspace(t);
