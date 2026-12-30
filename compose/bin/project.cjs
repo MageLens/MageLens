@@ -92,11 +92,10 @@ function writeRuntime(project, mountRoots = project.roots) {
     fs.mkdirSync('.runtime', {recursive: true});
     // Theme discovery needs the configured vendor roots even if the previous run selected another theme.
     writeChanged('.runtime/project.json', JSON.stringify({...project, mountRoots}, null, 2));
-    const escape = value => value.replace(/[.*+?^${}()|[\]\\~]/g, '\\$&');
-    // Keep PHP's startup filter stable. Each request exports only the selected
-    // files, so changing themes does not require restarting PHP-FPM.
-    const allowed = mountRoots.map(root => escape(`/var/www/html/${root}/`)).join('|') || '(?!)';
-    writeChanged('.runtime/coverage.ini', `pcov.directory=/var/www/html\npcov.exclude="~^(?!(?:${allowed}))|/(?:Test|Setup|node_modules|tailwind)/~"\n`);
+    // Use all mounted roots so switching themes does not require restarting PHP-FPM.
+    writeChanged('.runtime/coverage.ini', command.pcovScopeIni(mountRoots, {
+        includeDirectory: true, exclude: 'Test|Setup|node_modules|tailwind'
+    }));
     const mount = (source, target) => ({type: 'bind', source, target, read_only: true});
     const sources = mountRoots.map(root => mount(`./.runtime/${root}`, `/var/www/html/${root}`));
     // Magento publishes static assets as symlinks in developer mode. Nginx must
@@ -118,13 +117,9 @@ function writeChanged(file, content) {
 }
 
 function nginxConfig(template, environment = process.env) {
-    const defaults = {APPLICATION_PORT: '80', APPLICATION_HTTPS_PORT: '443', RUNNER_VIEW_PORT: environment.CYPRESS_VIEW_PORT || '6080'};
-    const ports = Object.entries(defaults).map(([key, fallback]) => [key, environment[key] || fallback]);
-    for (const [key, value] of ports) {
-        if (!/^[0-9]+$/.test(value) || Number(value) < 1 || Number(value) > 65535) throw new Error(`Invalid ${key}`);
-    }
-    if (new Set(ports.map(([, value]) => Number(value))).size !== ports.length) throw new Error('Application and viewer ports must be different');
-    return ports.reduce((config, [key, value]) => config.replaceAll(`__${key}__`, String(Number(value))), template);
+    const {composePorts} = require('@magelens/core/compose-project/v1/ports');
+    const ports = composePorts(environment);
+    return Object.entries(ports).reduce((config, [key, value]) => config.replaceAll(`__${key}__`, value), template);
 }
 
 module.exports = {discover, files, writeRuntime, writeChanged, nginxConfig, specPatterns, playwrightSpecMatch,

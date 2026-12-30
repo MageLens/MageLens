@@ -4,11 +4,11 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const {createHash, randomBytes} = require('node:crypto');
+const command = require('@magelens/core/coverage-command/v1');
+const {artifactBytes, digest, instrumentScope} = require('@magelens/core/istanbul-coverage/v1');
 const {setBadgeSection} = require('./badges.cjs');
 const {discover, files, writeRuntime, writeChanged, nginxConfig, withThemeRoots, isCoverageExcluded, readCoverageConfig} = require('./project.cjs');
 const {createJavascriptScope} = require('./javascript-scope.cjs');
-const digest = value => createHash('sha256').update(value).digest('hex');
 const browserFile = file => /\.(js|html|phtml)$/.test(file) && !isCoverageExcluded(file);
 const baselineFile = '.runtime/js-baseline.json';
 const templateFile = '.runtime/template-manifest.json';
@@ -42,8 +42,6 @@ function checkBrowserRuntime(run) {
         throw new Error('Browser instrumentation changed during collection');
     }
 }
-
-const {artifactBytes} = require('@magelens/core/istanbul-coverage/v1');
 
 function prepare({selectionId, plain = false, runtimeOnly = false, updateReadme = false, themeRoots} = {}) {
     const discovered = discover();
@@ -98,18 +96,7 @@ function prepare({selectionId, plain = false, runtimeOnly = false, updateReadme 
         instrument({source: 'src', manifest, mappings: Object.fromEntries(project.roots.map(root => [root, `.runtime/${root}`]))});
         templateBytes = JSON.stringify(manifest, null, 2);
         fs.writeFileSync(templateFile, templateBytes);
-        const baseline = {};
-        for (const entry of javascriptScope.included) {
-            const file = `src/${entry.path}`;
-            const instrumenter = createInstrumenter({compact: false, preserveComments: true,
-                coverageGlobalScope: 'window', coverageGlobalScopeFunc: false});
-            const instrumented = instrumenter.instrumentSync(fs.readFileSync(file, 'utf8'), path.resolve(file));
-            fs.writeFileSync(path.join('.runtime', path.relative('src', file)), instrumented);
-            baseline[path.resolve(file)] = instrumenter.lastFileCoverage();
-        }
-        const bytes = JSON.stringify(baseline);
-        fs.writeFileSync(baselineFile, bytes);
-        javascriptBaselineHash = digest(bytes);
+        javascriptBaselineHash = instrumentScope(javascriptScope, {createInstrumenter, targetRoot: '.runtime', baselineFile});
         fs.writeFileSync(scopeFile, scope);
     }
     const after = runtimeHashes(discovered.roots);
@@ -119,45 +106,29 @@ function prepare({selectionId, plain = false, runtimeOnly = false, updateReadme 
     console.log(reuse ? 'Reusing unchanged browser instrumentation.' : 'Prepared browser instrumentation.');
     if (runtimeOnly) return;
 
-    fs.mkdirSync('coverage', {recursive: true});
-    for (const name of fs.readdirSync('coverage')) fs.rmSync(`coverage/${name}`, {recursive: true, force: true});
-    // Warden bind-mounts the JavaScript output directory and DDEV the Cypress screenshots into the runner.
-    for (const directory of ['.nyc_output', 'cypress/screenshots']) {
-        if (fs.lstatSync(directory, {throwIfNoEntry: false})?.isDirectory()) {
-            for (const name of fs.readdirSync(directory)) fs.rmSync(path.join(directory, name), {recursive: true, force: true});
-        } else {
-            fs.rmSync(directory, {force: true});
+    const run = command.prepareRun({
+        runner: process.env.MAGELENS_RUNNER, scope: javascriptScope, javascriptBaselineHash,
+        // Existing stores bind-mount these directories into the browser service.
+        retain: ['coverage', '.nyc_output', 'cypress/screenshots'], extraCollectors: ['xml-ui'], rawMode: 0o777,
+        metadata: {
+            selectionId, roots: project.roots, templateManifestHash, records: process.env.MAGELENS_RECORDS || null,
+            mode: {magelens: process.env.MAGELENS_MODE || null, magento: process.env.MAGENTO_MODE || null},
+            sources: Object.fromEntries(Object.entries(inputs).filter(([file]) => scoped(file))),
+            browserRuntimeHash: browserDigest(outputs)
         }
-    }
-    fs.rmSync('cypress/videos', {recursive: true, force: true});
+    });
     fs.mkdirSync('coverage/raw/templates', {recursive: true});
-    const run = {selectionId, id: randomBytes(16).toString('hex'), runner: process.env.MAGELENS_RUNNER || 'cypress',
-        mode: {magelens: process.env.MAGELENS_MODE || null, magento: process.env.MAGENTO_MODE || null}, records: process.env.MAGELENS_RECORDS || null, startedAt: new Date().toISOString(), roots: project.roots,
-        sources: Object.fromEntries(Object.entries(inputs).filter(([file]) => scoped(file))),
-        browserRuntimeHash: browserDigest(outputs), javascriptBaselineHash, templateManifestHash};
-    // The scope is already computed from this run's sources and configuration.
-    const scopeBytes = JSON.stringify({run: run.id, ...javascriptScope}, null, 2);
-    run.javascriptScopeHash = digest(scopeBytes);
-    for (const collector of ['php', 'xml-ui']) {
-        const directory = `coverage/raw/${collector}/${run.id}`;
-        fs.mkdirSync(directory, {recursive: true, mode: 0o777});
-        fs.chmodSync(directory, 0o777);
-    }
-    fs.writeFileSync('coverage/run.json', JSON.stringify(run, null, 2));
-    fs.writeFileSync('coverage/javascript-scope.json', scopeBytes);
     fs.writeFileSync('coverage/template-manifest.json', templateBytes);
     if (updateReadme) setBadgeSection('Coverage has not completed for the current run.');
     console.log(`Prepared fresh coverage run ${run.id}.`);
     // Compose supplies the published port (including its default). Existing-store adapters publish none.
-    const viewerPort = process.env.RUNNER_VIEW_PORT || process.env.CYPRESS_VIEW_PORT;
-    if (process.env.APPLICATION_DOMAIN && viewerPort) console.log(`Watch tests at https://${process.env.APPLICATION_DOMAIN}:${viewerPort}/`);
+    command.announceViewer();
 }
 
 if (require.main === module) {
     const themeOption = process.argv.indexOf('--theme-roots');
     const index = process.argv.indexOf('--selection');
-    const selection = index < 0 ? undefined : require('@magelens/core/coverage-command/v1')
-        .selectedSuite(process.argv[index + 1], process.env.MAGELENS_RUNNER);
+    const selection = index < 0 ? undefined : command.selectedSuite(process.argv[index + 1], process.env.MAGELENS_RUNNER);
     prepare({selectionId: selection?.id, plain: process.argv.includes('--plain'), runtimeOnly: process.argv.includes('--runtime-only'),
         updateReadme: process.argv.includes('--update-readme'),
         themeRoots: themeOption < 0 ? undefined : JSON.parse(fs.readFileSync(process.argv[themeOption + 1], 'utf8'))});

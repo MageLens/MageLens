@@ -36,6 +36,8 @@ check_installation() {
     [[ -f .runtime/installed ]] || adapter_missing_profile
     [[ $(cat .runtime/installed) == "$MAGELENS_RUNTIME_VERSION" ]] ||
         fail "Rerun $reinstall with your saved platform, theme and runner flags to install the current browser runner and PHP image with MageLens Core."
+    [[ -f .runtime/install-profile ]] ||
+        fail 'Missing .runtime/install-profile. Restore the saved platform and mode settings for this checkout or rerun ./install.sh with the original options and a verified src/composer.json.'
     validate_record_storage || return 1
     preflight || return 1
     source_core environment-adapter/v1/markshust.sh

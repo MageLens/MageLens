@@ -22,6 +22,10 @@ function workflow(t, args = [], failure = '', interrupted = false, runner = 'cyp
         fs.copyFileSync(projectFile('bin', file), path.join(directory, 'bin', file));
     }
     fs.writeFileSync(path.join(directory, '.runtime/installed'), installedVersion + '\n');
+    if (!workflow.env?.MAGELENS_STORE_ADAPTER) {
+        fs.writeFileSync(path.join(directory, '.runtime/install-profile'),
+            `hyva ${runner} mageos 8.5 ${workflow.env?.TEST_MODE ?? 'fast'}\n`);
+    }
     fs.writeFileSync(path.join(directory, '.runtime/coverage-profile'), '1 application ' + runner + ' managed\n' + directory + '\n');
     if (interrupted) fs.writeFileSync(path.join(directory, '.runtime/hooks-active'), '');
     fs.writeFileSync(path.join(directory, 'bin/cli-relay'), `#!/usr/bin/env bash
@@ -29,10 +33,6 @@ echo cli-relay >> calls
 [[ "$TEST_FAILURE" != cli && "$TEST_FAILURE" != both ]]
 `, {mode: 0o755});
     fs.appendFileSync(path.join(directory, 'bin/common'), `
-MAGELENS_PLATFORM=mageos
-MAGELENS_THEME=hyva
-MAGELENS_RUNNER=${runner}
-MAGELENS_MODE=\${TEST_MODE-fast}
 preflight() { :; }
 source_core compose-project/v1/index.sh
 dc_probe() (
@@ -278,6 +278,17 @@ test('a sample marker in an application cannot trigger demo setup', t => {
     assert.equal(result.status, 1);
     assert.match(result.stderr, /Demo specs require a demo installation/);
     assert.doesNotMatch(result.calls, /--configure-store|up --wait|prepare\.cjs|collection\.php/);
+});
+
+test('coverage will not infer missing platform and mode settings from the runner', t => {
+    const result = workflow(t, ['--start'], '', false, 'cypress', currentRuntime, directory => {
+        fs.unlinkSync(path.join(directory, '.runtime/install-profile'));
+        fs.writeFileSync(path.join(directory, 'coverage/index.html'), 'previous report');
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /install-profile/);
+    assert.equal(result.calls, '');
+    assert.equal(fs.readFileSync(path.join(result.directory, 'coverage/index.html'), 'utf8'), 'previous report');
 });
 
 test('coverage refuses inconsistent profiles before accessing the runner', t => {

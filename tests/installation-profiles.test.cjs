@@ -314,6 +314,16 @@ test('runner recovery verifies the saved target before setup and retains the pro
         assert.equal(fs.readFileSync(path.join(directory, file), 'utf8'), profile);
         fs.unlinkSync(path.join(directory, 'invoked'));
     }
+    write(file, `1 application cypress managed\n${fs.realpathSync(directory)}\n`);
+    fs.unlinkSync(path.join(directory, '.runtime/install-profile'));
+    assert.match(run('install.sh', '--runner=playwright').stderr, /Cannot determine the platform/);
+    assert.ok(!fs.existsSync(path.join(directory, 'invoked')));
+    fs.mkdirSync(path.join(directory, 'src'), {recursive: true});
+    write('src/composer.json', '{"name":"mage-os/project-community-edition"}');
+    const recover = run('install.sh', '--runner=playwright', '--mageos', '--debug');
+    assert.match(recover.stderr, /Docker is unavailable/);
+    fs.unlinkSync(path.join(directory, 'invoked'));
+    assert.equal(fs.readFileSync(path.join(directory, 'src/composer.json'), 'utf8'), '{"name":"mage-os/project-community-edition"}');
     write('.runtime/install-profile', 'luma\n');
     const incomplete = run('install.sh', '--runner=cypress');
     assert.equal(incomplete.status, 1);
