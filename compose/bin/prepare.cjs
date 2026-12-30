@@ -43,22 +43,7 @@ function checkBrowserRuntime(run) {
     }
 }
 
-function artifactBytes(file, label) {
-    const stat = fs.lstatSync(file, {throwIfNoEntry: false});
-    if (!stat) return;
-    if (!stat.isFile()) throw new Error(`Expected a regular ${label} file`);
-    return fs.readFileSync(file);
-}
-
-function preparedJson(file, expected, label) {
-    const bytes = artifactBytes(file, label);
-    if (!bytes || digest(bytes) !== expected) throw new Error(`${label} changed during collection`);
-    return JSON.parse(bytes);
-}
-
-function javascriptBaseline(run) {
-    return preparedJson(baselineFile, run.javascriptBaselineHash, 'JavaScript baseline');
-}
+const {artifactBytes} = require('@magelens/core/istanbul-coverage/v1');
 
 function prepare({selectionId, plain = false, runtimeOnly = false, updateReadme = false, themeRoots} = {}) {
     const discovered = discover();
@@ -177,4 +162,4 @@ if (require.main === module) {
         updateReadme: process.argv.includes('--update-readme'),
         themeRoots: themeOption < 0 ? undefined : JSON.parse(fs.readFileSync(process.argv[themeOption + 1], 'utf8'))});
 }
-module.exports = {sourceHashes, checkBrowserRuntime, preparedJson, javascriptBaseline, prepare};
+module.exports = {sourceHashes, checkBrowserRuntime, prepare};

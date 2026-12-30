@@ -40,7 +40,7 @@ function verifyCase(entry, evidence, directory, context) {
     assert.equal(results.run, run.id);
     assert.equal(summary.run, run.id);
     for (const key of ['platform', 'theme', 'runner']) assert.equal(installation[key], entry[key]);
-    const pins = Object.fromEntries([...fs.readFileSync(path.join(projectRoot(process.cwd()), 'dependencies.yaml'), 'utf8').matchAll(/^(\w+): "([^"]+)"$/gm)].map(m => [m[1], m[2]]));
+    const pins = require('../project-path.cjs').dependencyPins();
     assert.deepEqual(evidence.dependencies, pins, 'Dependency provenance differs');
     assert.deepEqual(results.browser, {name: entry.runner === 'cypress' ? 'chrome-for-testing' : 'chrome', version: pins.CHROME_VERSION}, 'Wrong or missing Chrome browser');
     assert.deepEqual(evidence.browser, results.browser, 'Browser evidence differs');

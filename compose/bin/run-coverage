@@ -249,9 +249,7 @@ measure_event prepared
 if (( CORE_REFRESH_ASSETS )); then
     php_exec bash /application/docker/php/refresh-assets.sh
 fi
-touch .runtime/hooks-active
-php_exec php /application/docker/php/project-hooks.php before
-php_exec php /application/docker/php/project-hooks.php prepare > coverage/project-fixtures.json
+core_prepare_fixtures php_exec php /application/docker/php/project-hooks.php
 if (( demo_selected )); then
     # SampleTests settings must be stable before XML provenance is recorded.
     demo_variant=$(core_runner_name "$runner")
@@ -274,8 +272,7 @@ else
     exit "$result"
 fi
 measure_event end warm-up
-php_exec php /application/docker/php/manifest.php
-php_exec php /application/docker/php/collection.php start
+core_start_collection /application/docker/php php_exec php
 say "Running the full $runner suite (preparation: ${SECONDS}s)"
 # A failed suite does not stop the remaining tests or the reports; the run still exits non-zero.
 browser_status=0
@@ -292,8 +289,7 @@ measure_event start cli-suite
 measure_event end cli-suite "$cli_status"
 (( cli_status == 0 )) || record_failure "$cli_status" 'CLI suite'
 # Finalization checks each suite's published test outcome against its exit status.
-run_id=$(runner_exec node -p "require('./coverage/run.json').id") || run_id=''
-[[ "$run_id" =~ ^[0-9a-f]{32}$ ]] || fail 'Cannot read the current run ID from coverage/run.json.'
+run_id=$(core_run_id runner_exec)
 printf '{"run":"%s","%s":%d,"cli":%d}\n' "$run_id" "$runner" "$browser_status" "$cli_status" > coverage/suite-status.json
 say 'Generating coverage reports'
 browser_report() {

@@ -4,10 +4,7 @@
 # License: see LICENSE in the repository root.
 
 cleanup_hooks() {
-    if [[ -f .runtime/hooks-active ]]; then
-        php_exec php /application/docker/php/project-hooks.php cleanup || return 1
-        rm -f .runtime/hooks-active
-    fi
+    core_cleanup_fixtures php_exec php /application/docker/php/project-hooks.php
 }
 
 stop_coverage_suite() {
@@ -17,10 +14,8 @@ stop_coverage_suite() {
 }
 
 stop_coverage_collection() {
-    if [[ -f coverage/.active-run ]]; then
-        # An interrupted session may still use an older image without the checkout's PHP dependencies.
-        php_exec php /opt/application/collection.php stop
-    fi
+    # Older interrupted sessions may lack checkout dependencies.
+    core_stop_collection php_exec php /opt/application/collection.php
 }
 
 cleanup_coverage() {

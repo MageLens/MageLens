@@ -239,6 +239,7 @@ test('Warden empty probes mount custom paths read-only before touching services'
             env: {...env, EMPTY_PROBE: '1', WARDEN_TEST_ATTACH: '1', HTTP_RESPONSES: '["200"]'}});
         assert.equal(result.status, 3, result.stderr);
         assert.ok(calls().some(call => call.includes('--write-selection') && call.includes('--read-only') &&
+            call.includes('APPLICATION_DOMAIN=app.shop.test') &&
             call.includes(workspace + '/custom [tests]:/workspace/custom [tests]:ro')));
         assert.ok(!calls().some(call => ['up', 'start', 'stop', 'tag', 'build'].some(action => call.includes(action))));
         assert.ok(!fs.existsSync(session) && !fs.existsSync(lease));

@@ -3,11 +3,11 @@
 # SPDX-License-Identifier: Elastic-2.0
 # License: see LICENSE in the repository root.
 
-source "$(dirname "$0")/common"
+set -euo pipefail
+source "$(dirname "$0")/adapter-arguments"
+parse_adapter_arguments 'Usage: bin/ddev-coverage /absolute/ddev/project ([--cypress] [--include-machine-report] | --restore)' "$@"
 source "$ROOT/bin/coverage-cleanup"
 source "$ROOT/bin/host-process"
-source "$ROOT/bin/adapter-arguments"
-parse_adapter_arguments 'Usage: bin/ddev-coverage /absolute/ddev/project ([--cypress] [--include-machine-report] | --restore)' "$@"
 set -- "${adapter_arguments[@]}"
 [[ ${2:-} == --restore ]] || validate_record_storage
 export MAGELENS_DDEV_PROJECT
@@ -27,8 +27,6 @@ remove_ddev_files() {
     local file
     for file in "${ddev_files[@]}"; do rm -rf "${MAGELENS_DDEV_PROJECT:?}/.ddev/$file" || return 1; done
 }
-# Directories Docker would create in the store as mount points for the session's static assets.
-asset_roots=(pub/static var/view_preprocessed)
 web_image_id() {
     local image
     image=$(docker inspect --format '{{.Image}}' "ddev-$1-web") || return 1
@@ -157,8 +155,7 @@ restore_project() {
     clear_restore_override || return 1
     # Older interrupted sessions may still have the restore file in the coverage slot.
     if [[ -f "$session/overlay-removed" ]]; then rm -f -- "$MAGELENS_DDEV_PROJECT/.ddev/docker-compose.magelens.yaml" || return 1; fi
-    if [[ -e "$session/application" && ! -e "$session/coverage-cleaned" &&
-          ( -f coverage/.active-run || -f .runtime/hooks-active ) ]]; then
+    if [[ -e "$session/application" && ! -e "$session/coverage-cleaned" ]] && core_cleanup_pending; then
         # Only pending collection or fixture cleanup needs the instrumented web image.
         if [[ ${1:-} == --stop-suite ]]; then ddev_project start -y >&2 || return 1; fi
         stop_coverage_suite "$@" && stop_coverage_collection && cleanup_hooks || return 1
@@ -259,20 +256,9 @@ finish() {
 trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-for directory in "${asset_roots[@]}"; do
-    [[ -d "$source_dir/$directory" ]] || printf '%s\n' "$directory" >> "$session/created-directories"
-done
 discover_store_suite
-prepare_output_directories
-mkdir -p .runtime/pcov
-for directory in "${asset_roots[@]}"; do mkdir -p "$session/assets/$directory"; done
-# Magento keeps its static deployment version and web server controls beside
-# generated assets. Preserve those inputs while regenerating the assets locally.
-for control in deployed_version.txt .htaccess; do
-    if [[ -f "$source_dir/pub/static/$control" ]]; then
-        cp "$source_dir/pub/static/$control" "$session/assets/pub/static/$control"
-    fi
-done
+# Record mount points Docker would create in the store so restore can remove them.
+prepare_store_assets "$session/created-directories"
 write_overlay() {
     runner_node docker/ddev/overlay.cjs "$ROOT" "$source_dir" "$runner_image" "$url" "$LOCAL_UID" "$LOCAL_GID" "$name" "$php_version" "$1" "$MAGELENS_STORE_RUNNER" \
         > "$session/next.json"
@@ -294,7 +280,7 @@ context=$MAGELENS_DDEV_PROJECT/.ddev/web-build
 mkdir "$context/magelens"
 cp docker/php/{fetch-php-coverage.sh,coverage.ini,collect.php,php-layout-compatibility.php,collection.php,opentelemetry-receiver-filter.patch} "$context/magelens/"
 {
-    for key in CORE_VERSION CORE_SHA512 OPENTELEMETRY_VERSION OPENTELEMETRY_SHA256 MAGERUN_VERSION MAGERUN_SHA256; do
+    for key in CORE_VERSION CORE_ARCHIVE_URL CORE_SHA512 OPENTELEMETRY_VERSION OPENTELEMETRY_SHA256 MAGERUN_VERSION MAGERUN_SHA256; do
         printf 'ARG %s=%s\n' "$key" "${!key}"
     done
     cat docker/ddev/Dockerfile

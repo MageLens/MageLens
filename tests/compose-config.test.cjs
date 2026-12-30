@@ -40,6 +40,9 @@ test('Compose inherits upstream services and uses the rebuilt PHP base with the 
     assert.equal(config.services.redis.image, 'fixture/cache:9.0');
     assert.equal(config.services.opensearch.image, 'fixture/search:4.0');
     assert.equal(config.services.phpfpm.build.args.PHP_IMAGE, phpBase());
+    const core = require('../package-lock.json').packages['node_modules/@magelens/core'];
+    assert.equal(config.services.phpfpm.build.args.CORE_ARCHIVE_URL, core.resolved);
+    assert.equal(config.services.phpfpm.build.args.CORE_SHA512, configured('CORE_SHA512'));
     assert.equal(config.services.phpfpm.build.args.EXPECTED_PHP_VERSION, phpVersion);
     assert.equal(config.services.phpfpm.image, `magelens-php:${configured('MAGENTO_VERSION')}-php${phpVersion}-core${configured('CORE_VERSION')}-markshust${configured('MARKSHUST_DOCKER_MAGENTO_VERSION')}`);
     assert.equal(config.services.phpfpm.environment.MAGENTO_VERSION, configured('MAGENTO_VERSION'));

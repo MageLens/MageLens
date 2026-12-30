@@ -5,9 +5,10 @@
 const {checkValidation, checkSources, suiteOutcome} = require('./check-coverage-inputs.cjs');
 const {readXmlJson} = require('./xml-report/json.cjs');
 const fs = require('node:fs');
+const {executedTests} = require('@magelens/core/browser-suite/v1');
 const assert = require('node:assert/strict');
-const {versionReportData} = require('@magelens/core/shared-coverage/v1');
-const {badge, cypressBadge, setBadgeSection, formatPercent} = require('./badges.cjs');
+const {versionReportData, publishSummary} = require('@magelens/core/shared-coverage/v1');
+const {metrics: badgeMetrics, prepare, setBadgeSection, formatPercent} = require('./badges.cjs');
 const {writeIndex, templateLimitations} = require('./report-index.cjs');
 const {writeReport: writeHtmlValidationReport} = require('./html-validation.cjs');
 const {buildCoverage} = require('./combined-report/data.cjs');
@@ -35,42 +36,34 @@ const label = runner === 'playwright' ? 'Playwright' : 'Cypress';
 const cli = read('coverage/cli-results.json');
 const exits = read('coverage/suite-status.json');
 const outcomes = {[runner]: suiteOutcome(run, runner, tests, exits), cli: suiteOutcome(run, 'cli', cli, exits)};
-command.checkCollection(run, php, js, {commands: cli.commands, totals: [templates.lines, xml]});
+command.checkCollection(run, php, js, {cli: 'required', cliResults: cli, commandTools: ['magento', 'magerun'], totals: [templates.lines, xml]});
 assert.equal(templates.schemaVersion, 2);
 assert.ok(templates.templates.every(template => template.path.endsWith('.html') || template.path.endsWith('.phtml') && template.kind === 'browser-phtml'), 'Only HTML and browser PHTML belong in template coverage');
 checkSources(run);
-for (const type of ['php', 'js', 'templates', 'xml']) {
-    const html = fs.readFileSync(`coverage/${type}/index.html`, 'utf8');
-    assert.ok(/<html/i.test(html), `Missing HTML entry point: ${type}`);
-}
+command.checkReportPages(['php', 'js', 'templates', 'xml'].map(type => type + '/index.html'));
 const scope = read('coverage/javascript-scope.json');
 assert.equal(scope.run, run.id);
 const combined = buildCoverage({run, templates, scope, php: read('coverage/php/line-coverage.json'),
     javascript: read('coverage/js/coverage-final.json'), xml: xml.files, xmlWarnings: xml.warnings});
+const metrics = badgeMetrics({xml, php, js, templates: {status: templates.status, percent: templates.lines.percent}});
+const saveBadges = prepare({runner, tests, metrics});
 const files = writeCombinedReport(combined);
-const metrics = {
-    xml: {label: 'XML configuration lines', percent: xml.percent},
-    php: {label: 'PHP lines', percent: php.percent},
-    js: {label: 'JavaScript statements', percent: js.total.statements.total ? js.total.statements.pct : 0},
-    templates: {label: 'Template executable lines', status: templates.status, percent: templates.lines.percent}
-};
 const generatedAt = new Date().toISOString();
 const htmlValidation = writeHtmlValidationReport(run);
 const limitations = templateLimitations(templates);
 // The coverage database is opt-in: it costs generation time and disk space on every run.
 if (includeMachineReport) writeDatabase({run, generatedAt, php, js, templates, templateLimitations: limitations, xml, measured: process.argv.includes('--measure')});
 writeIndex({run, generatedAt, templates, outcomes, htmlValidation, combined, files});
-fs.writeFileSync('coverage/summary.json', JSON.stringify(versionReportData({run: run.id, generatedAt, tests: outcomes, metrics, htmlValidation,
-    templateLimitations: limitations}), null, 2));
-command.writeResultBadges({runner, tests, metrics, suiteBadge: cypressBadge, badge});
-const executed = outcomes[runner].passed + outcomes[runner].failed;
-if (process.argv.includes('--update-readme')) setBadgeSection(`[![${label}: ${outcomes[runner].passed}/${executed} passed](coverage/badges/${runner}.svg)](coverage/index.html)\n` + Object.entries(metrics).map(([type, metric]) =>
+const summary = versionReportData({run: run.id, generatedAt, tests: outcomes, metrics, htmlValidation,
+    templateLimitations: limitations});
+const executed = executedTests(outcomes[runner]);
+const updateReadme = () => setBadgeSection(`[![${label}: ${outcomes[runner].passed}/${executed} passed](coverage/badges/${runner}.svg)](coverage/index.html)\n` + Object.entries(metrics).map(([type, metric]) =>
     `[![${metric.label}: ${formatPercent(metric.percent, metric.status)}](coverage/badges/${type}.svg)](coverage/${type}/index.html)`
 ).join('\n') + `\n\nFull ${label} run: \`${run.id}\` · ${generatedAt}`);
-fs.rmSync('coverage/.active-run', {force: true});
-console.log('Verified all reports, current PHP collection and unchanged original sources.');
-console.log(JSON.stringify(metrics, null, 2));
+publishSummary({summary, saveBadges, order: 'summary-first',
+    after: process.argv.includes('--update-readme') ? updateReadme : undefined,
+    message: 'Verified all reports, current PHP collection and unchanged original sources.'});
 for (const [suite, outcome] of Object.entries(outcomes).filter(([, outcome]) => outcome.status === 'failed')) {
-    console.error(`Failed ${suite === 'cli' ? 'CLI' : label} tests (${outcome.failed} of ${outcome.passed + outcome.failed}):\n` +
+    console.error(`Failed ${suite === 'cli' ? 'CLI' : label} tests (${outcome.failed} of ${executedTests(outcome)}):\n` +
         outcome.failedTests.map(title => `  - ${title}`).join('\n'));
 }

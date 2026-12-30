@@ -7,13 +7,13 @@ const {inventoryNote} = require('./template-report.cjs');
 const {merge, readRecords} = require('@magelens/magento-template-coverage');
 const {writeJavascript, writeTemplates} = require('./report-views/collectors.cjs');
 const {createSourceReader} = require('./share-report-source.cjs');
-const {browserInputs, mergeCoverage} = require('@magelens/core/istanbul-coverage/v1');
+const {reportBrowser, preparedJson} = require('@magelens/core/istanbul-coverage/v1');
 const {createContext} = require('istanbul-lib-report');
 const reports = require('istanbul-reports');
 const {isCoverageExcluded} = require('./project.cjs');
 const {checkSources, suiteOutcome, recordBrowserValidation} = require('./check-coverage-inputs.cjs');
 const {browserEvidence} = require('./test-attempts.cjs');
-const {checkBrowserRuntime, preparedJson, javascriptBaseline} = require('./prepare.cjs');
+const {checkBrowserRuntime} = require('./prepare.cjs');
 const read = file => JSON.parse(fs.readFileSync('coverage/' + file));
 const run = read('run.json');
 const machine = process.argv.includes('--include-machine-report');
@@ -55,29 +55,13 @@ function reportJavascript(evidence) {
         require('@magelens/core/coverage-command/v1').checkRunner(runner);
         suiteOutcome(run, runner, read(`${runner}-results.json`), read('suite-status.json'), evidence);
     }
-    const scope = preparedJson('coverage/javascript-scope.json', run.javascriptScopeHash, 'JavaScript scope');
-    const maps = mergeCoverage({
-        runId: run.id, scope, sourceRoot: 'src', baseline: javascriptBaseline(run),
-        inputs: browserInputs(runner, {snapshots: evidence?.snapshots}),
-        isExcluded: isCoverageExcluded,
-        adjust: runner === 'cypress' && evidence ? actual => excludeSkippedPages(actual, evidence.skipped) : undefined
-    });
-    // Keep the original Cypress input intact for diagnostics and repeat reports.
-    if (!workflow || runner === 'playwright') {
-        fs.mkdirSync('.nyc_output', {recursive: true});
-        fs.writeFileSync('.nyc_output/out.json', JSON.stringify(maps.all));
-    }
-    const groups = {};
     const readSource = createSourceReader(process.cwd(), 'coverage');
-    for (const [group, coverageMap] of Object.entries(maps)) {
-        const dir = group === 'all' ? 'coverage/js' : `coverage/js-${group}`;
-        const context = createContext({dir, coverageMap, sourceFinder: file => fs.readFileSync(file, 'utf8')});
-        for (const reporter of ['json', 'json-summary', ...(group === 'all' ? ['text-summary'] : [])]) reports.create(reporter).execute(context);
-        groups[group] = coverageMap.getCoverageSummary().toJSON();
-        writeJavascript(dir, coverageMap, groups[group], group, readSource);
-    }
-    fs.writeFileSync('coverage/javascript-summary.json', JSON.stringify({run: run.id, metric: 'statements', groups,
-        excluded: scope.excluded}, null, 2));
+    const groups = reportBrowser(run, {
+        createContext, reports, snapshots: evidence?.snapshots, exclusions: () => isCoverageExcluded,
+        adjust: runner === 'cypress' && evidence ? actual => excludeSkippedPages(actual, evidence.skipped) : undefined,
+        aggregate: !workflow || runner === 'playwright',
+        render: (...args) => writeJavascript(...args, readSource)
+    });
     return {total: groups.all};
 }
 

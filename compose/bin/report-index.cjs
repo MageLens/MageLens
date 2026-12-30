@@ -3,6 +3,7 @@
 // License: see LICENSE in the repository root.
 
 const fs = require('node:fs');
+const {executedTests} = require('@magelens/core/browser-suite/v1');
 const path = require('node:path');
 const {escapeHtml, metric, render, writePage, writeStyles} = require('@magelens/core/shared-coverage/v1');
 const {coverageHeadings, headings} = require('./report-views/collectors.cjs');
@@ -62,7 +63,7 @@ function writeIndex({run, generatedAt, templates, outcomes, htmlValidation, comb
     const directory = 'coverage';
     const runner = run.runner === 'playwright' ? 'Playwright' : 'Cypress';
     const suites = Object.entries(outcomes).map(([key, outcome]) => ({...outcome,
-        name: key === 'cli' ? 'CLI' : runner, executed: outcome.passed + outcome.failed,
+        name: key === 'cli' ? 'CLI' : runner, executed: executedTests(outcome),
         failedTests: outcome.failedTests.length ? {titles: outcome.failedTests} : null})).filter(suite => suite.executed);
     const readSource = createSourceReader(process.cwd(), directory);
     const languagePages = writeLanguagePages(combined.files, readSource, directory);

@@ -142,6 +142,7 @@ case "$1 $2" in
         if [[ $3 == -i ]]; then shift 6; exec "$NODE_BIN" "$@"; fi
         case "$*" in
             *'--write-selection'*)
+                [[ "$*" == *' APPLICATION_DOMAIN=shop.ddev.site '* ]] || { echo 'Missing probe domain' >&2; exit 2; }
                 if [[ \${EMPTY_PROBE:-} == 1 ]]; then exit 3; fi
                 echo '{}' > "$WORKSPACE/.runtime/ddev-session/probe/browser-spec-selection.json" ;;
             *'bin/image-inputs.cjs inputs'*) echo fingerprint ;;

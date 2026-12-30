@@ -43,26 +43,15 @@ function checkSources(run) {
     }
 }
 
-// A failed test provides coverage. A failed runner without an executed test cannot.
 function suiteOutcome(run, suite, results, exits, evidence) {
-    const name = {cypress: 'Cypress', playwright: 'Playwright', cli: 'CLI'}[suite];
-    if (!name || results.run !== run.id || exits.run !== run.id) throw new Error('Suite results belong to another run');
-    const {testOutcome} = require('@magelens/core/browser-suite/v1');
-    const {recordedOutcome} = require('@magelens/core/coverage-command/v1');
-    const outcome = suite !== 'cli'
-        ? recordedOutcome('.runtime/browser-spec-selection.json', {...run, runner: suite}, results)
-        : testOutcome(results, {requireDetails: true});
-    const failed = outcome.failed > 0;
-    if (!Number.isInteger(exits[suite]) || (exits[suite] !== 0) !== failed || (outcome.status === 'failed') !== failed) {
-        throw new Error(`The ${name} suite ended with exit status ${exits[suite]} and run status ${results.status ?? 'none'} but reported ${outcome.failed} failed tests`);
-    }
-    if (suite !== 'cli') {
-        // An expected Playwright failure can count a launch error as a pass.
-        evidence ??= browserEvidence(run.id, suite);
-        const executed = suite === 'playwright' ? evidence.snapshots.length : evidence.attempts.size;
-        if (!executed || !(outcome.passed + outcome.failed)) throw new Error(`No ${name} test was executed`);
-    }
-    return outcome;
+    return require('@magelens/core/coverage-command/v1').reportOutcome(run, suite, results, exits, {
+        file: '.runtime/browser-spec-selection.json',
+        executionCount() {
+            // Expected Playwright failures can mask launch errors. Require collector evidence.
+            evidence ??= browserEvidence(run.id, suite);
+            return suite === 'playwright' ? evidence.snapshots.length : evidence.attempts.size;
+        }
+    });
 }
 
 // Project CI can run this before staging any shard's raw records. Inspect every

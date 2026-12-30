@@ -17,7 +17,7 @@ const {newAttemptId, projectPath, startAttempt, finishAttempt, recordJavascript,
 const {sparseCounters} = require('../bin/javascript-attempts.cjs');
 const {failureHtmlFilename, failureSnapshotDocument, failureSnapshotUnavailable} = require('../cypress/support/failure-html.cjs');
 const {observeTestFailures} = require('./failure-snapshot-hooks.cjs');
-const {installCoveragePublisher, recordCoverageSnapshot} = require('./coverage-snapshots.cjs');
+const {publisherOptions, recordUiSnapshot} = require('./coverage-snapshots.cjs');
 
 const snapshotTimeoutMs = 1200;
 
@@ -188,8 +188,8 @@ function withCoverage(base = playwright.test) {
                             (${observeAdminMenuNavigation})(window, () => '${menuBinding}', window.${menuBinding});
                         }`});
                 },
-                publisher: installCoveragePublisher,
-                receive: (snapshots, payload) => recordCoverageSnapshot(snapshots, uiCandidates, payload),
+                publisherOptions,
+                receive: (snapshots, payload) => recordUiSnapshot(snapshots, uiCandidates, payload),
                 beforeMerge() {
                     for (const entry of uiCandidates.values()) recordXmlBrowserEvidence({...entry, candidate: true});
                 },

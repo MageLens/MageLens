@@ -90,8 +90,9 @@ file_put_contents("$raw/request.xml-error", 'Configuration changed during collec
 $child = proc_open([PHP_BINARY, '-r', <<<'PHP'
 require $argv[2];
 require $argv[1] . '/coverage-validation.php';
-$descriptor = json_decode(file_get_contents('/coverage/run.json'), true);
-coverageReportRecords($descriptor, 'raw');
+MageLens\Core\PhpCoverage\V1\reportCoverage(
+    static fn() => throw new RuntimeException('Deployment inspection ran before PHP collection checks'),
+    commands: true, beforeMerge: 'coverageXmlCollection', failed: 'coverageFailedRecords');
 PHP, (require __DIR__ . '/project-root.php') . '/docker/php',
     dirname(__DIR__) . '/node_modules/@magelens/core/php-coverage/v1/index.php'], [2 => ['pipe', 'w']], $pipes);
 $diagnostic = stream_get_contents($pipes[2]);

@@ -91,6 +91,8 @@ On macOS with Apple Silicon (Intel Macs are not supported), run the commands wit
 
 Each installation includes its selected runner and browser, with the same live viewer for Cypress and Playwright. Both run entirely in Docker. The installer saves the platform, theme, runner and mode. `./bin/run-coverage` uses those selections and stops if Magento’s mode differs. Repeat the theme, runner and mode flags when reinstalling; without a platform flag, the installer keeps the saved platform. The defaults for new installations are Mage-OS, Luma, Cypress and Fast mode.
 
+To switch runners or repair a runner mismatch, rerun `./install.sh` with `--runner=cypress` or `--runner=playwright` and the original installation options, including `--demo` for a demo. If the saved platform, installation kind or checkout is unclear, restore this checkout's verified profile backup first. Keep the existing Docker project and database.
+
 Automated browser scenarios disable page-change animations for consistent navigation on both platforms.
 
 Mage-OS is downloaded from its public Composer repository without Magento Marketplace keys. Use a separate directory and Docker project for each platform; `--mageos` and `--magento` do not convert an existing installation.

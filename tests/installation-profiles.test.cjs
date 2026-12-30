@@ -291,3 +291,36 @@ esac
         });
     }
 }
+
+test('runner recovery verifies the saved target before setup and retains the profile on setup failure', t => {
+    const directory = profileWorkspace(t, 'luma cypress mageos 8.5 debug');
+    const write = (file, value) => fs.writeFileSync(path.join(directory, file), value);
+    write('.runtime/installed', '11\n');
+    fs.mkdirSync(path.join(directory, 'commands'));
+    write('commands/docker', '#!/bin/sh\ntouch invoked\nexit 1\n');
+    fs.chmodSync(path.join(directory, 'commands/docker'), 0o755);
+    const run = (...args) => spawnSync('bash', args, {cwd: directory, encoding: 'utf8',
+        env: {...process.env, PATH: directory + '/commands:' + process.env.PATH}});
+    const file = '.runtime/coverage-profile';
+    for (const runner of ['playwright', 'broken']) {
+        const profile = `1 application ${runner} managed\n${fs.realpathSync(directory)}\n`;
+        write(file, profile);
+        assert.equal(run('bin/run-coverage', '--start').status, 1);
+        assert.equal(run('install.sh').status, 1);
+        assert.ok(!fs.existsSync(path.join(directory, 'invoked')));
+        const retry = run('install.sh', '--runner=cypress');
+        assert.equal(retry.status, 1);
+        assert.match(retry.stderr, /Docker is unavailable/);
+        assert.equal(fs.readFileSync(path.join(directory, file), 'utf8'), profile);
+        fs.unlinkSync(path.join(directory, 'invoked'));
+    }
+    write('.runtime/install-profile', 'luma\n');
+    const incomplete = run('install.sh', '--runner=cypress');
+    assert.equal(incomplete.status, 1);
+    assert.match(incomplete.stderr, /Missing saved runner/);
+    assert.ok(!fs.existsSync(path.join(directory, 'invoked')));
+    write('.runtime/install-profile', 'luma cypress mageos 8.5 debug\n');
+    write(file, '1 application cypress managed\n/\n');
+    assert.equal(run('install.sh', '--playwright').status, 1);
+    assert.ok(!fs.existsSync(path.join(directory, 'invoked')));
+});

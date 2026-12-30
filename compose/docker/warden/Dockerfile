@@ -30,6 +30,7 @@ RUN version=$(php -r 'echo PHP_VERSION;') \
     && make install-build install-headers install-programs \
     && test "$(php-config --version)" = "$version"
 ARG CORE_VERSION
+ARG CORE_ARCHIVE_URL
 ARG CORE_SHA512
 COPY docker/php/fetch-php-coverage.sh /tmp/
 RUN sh /tmp/fetch-php-coverage.sh

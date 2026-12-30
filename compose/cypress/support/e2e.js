@@ -3,6 +3,7 @@
 // License: see LICENSE in the repository root.
 
 require('./javascript-coverage');
+const {setCoverageCookies} = require('@magelens/core/browser-suite/v1/browser');
 const {currentAttempt, setAttempt} = require('./attempt');
 const {registerTemplateCoverage} = require('@magelens/magento-template-coverage/cypress');
 // Template records carry the attempt ID where the package supports record metadata.
@@ -65,15 +66,6 @@ afterEach(() => {
     menuTest = null;
     if (observations?.length) cy.task('recordAdminMenuNavigation', observations, {log: false});
 });
-
-function setCoverageCookies(attempt) {
-    const run = Cypress.expose('coverageRun');
-    expect(run, 'current PHP collection token').to.match(/^[a-f0-9]{32}$/);
-    // Avoid intercepting multipart bodies: header mutation can corrupt binary uploads.
-    const cookie = {domain: new URL(Cypress.config('baseUrl')).hostname, path: '/', sameSite: 'lax', httpOnly: true};
-    const set = cy.setCookie('application_coverage', run, cookie);
-    return attempt ? cy.setCookie('application_coverage_attempt', attempt, cookie) : set;
-}
 
 Cypress.Commands.add('mageLensClearSessionCookies', () => {
     return cy.clearCookies({log: false}).then(() => setCoverageCookies(currentAttempt()));

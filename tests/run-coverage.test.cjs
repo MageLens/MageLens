@@ -11,7 +11,7 @@ const path = require('node:path');
 const {spawnSync} = require('node:child_process');
 const {DatabaseSync} = require('node:sqlite');
 
-const currentRuntime = '10';
+const currentRuntime = '11';
 const runId = '0123456789abcdef0123456789abcdef';
 function workflow(t, args = [], failure = '', interrupted = false, runner = 'cypress', installedVersion = currentRuntime, setup = () => {}) {
     const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-workflow-')));
@@ -34,6 +34,11 @@ MAGELENS_THEME=hyva
 MAGELENS_RUNNER=${runner}
 MAGELENS_MODE=\${TEST_MODE-fast}
 preflight() { :; }
+source_core compose-project/v1/index.sh
+dc_probe() (
+    docker() { [[ $1 == compose && $5 == - ]] || return 1; shift 5; dc "$@"; }
+    core_compose_runner_probe : : "$PWD" modules '' "$@"
+)
 say() { printf '%s\\n' \"$*\"; }
 fail() { echo "$*" >&2; exit 1; }
 [[ "$TEST_FAILURE" != mkfifo ]] || mkfifo() { return 1; }
@@ -859,6 +864,13 @@ test(`${runner}: old installations require an update before launching a headed b
     }
 });
 }
+
+test('a v0.13 installation must rebuild before using the shared collector and runner APIs', t => {
+    const result = workflow(t, ['--start'], '', false, 'cypress', '10');
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Rerun/);
+    assert.equal(result.calls, '');
+});
 
 test('the XML hook extension requires rebuilding an older Playwright installation', t => {
     const result = workflow(t, [], '', false, 'playwright', '4');

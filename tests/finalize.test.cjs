@@ -61,7 +61,7 @@ function reports(t, covered, runner = 'cypress') {
         fs.mkdirSync(path.join(root, '.nyc_output'));
         json(`.nyc_output/playwright-${id}.json`, {});
     }
-    json('coverage/php/coverage-summary.json', {run: 'fixture', covered, total: 1, percent, requests: [{uri: '/customer/', method: 'GET'}], commands: []});
+    json('coverage/php/coverage-summary.json', {run: 'fixture', covered, total: 1, percent, collection: 'full-discovery', requests: [{run: 'fixture', mode: 'full', uri: '/customer/', method: 'GET'}], commands: []});
     json('coverage/js/coverage-summary.json', {total: Object.fromEntries(['statements', 'functions', 'branches', 'lines'].map(name => [name, {covered, total: 1, pct: percent}]))});
     json('coverage/templates/coverage-summary.json', {schemaVersion: 2, records: 1, lines: {covered, total: 1, percent}, summary: {covered, eligible: 1, percent},
         statements: totals, functions: totals, branches: totals,
@@ -437,6 +437,31 @@ test('CLI results require the current run and coverage for every command', t => 
         assert.notEqual(fixture.run().status, 0);
         assert.ok(!fs.existsSync(`${fixture.root}/coverage/index.html`));
     }
+});
+
+test('missing or inconsistent CLI evidence blocks all publication, including README changes', t => {
+    const {root, run, json} = reports(t, 1);
+    const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+    const before = read('README.md');
+    const php = JSON.parse(read('coverage/php/coverage-summary.json'));
+    const cli = JSON.parse(read('coverage/cli-results.json'));
+    const record = {commandId: 'b'.repeat(32), run: cli.run, tool: 'magento', mode: 'full'};
+    for (const [commands, records] of [[undefined, []], [0, undefined], [1, [{}]], [1, [{...record, run: 'stale'}]],
+        [1, [{...record, tool: 'unknown'}]], [0, [record]], [2, [record, record]]]) {
+        json('coverage/cli-results.json', {...cli, commands});
+        json('coverage/php/coverage-summary.json', {...php, commands: records});
+        const result = run(['--update-readme', '--include-machine-report']);
+        assert.notEqual(result.status, 0, 'Invalid CLI evidence accepted');
+        assert.match(result.stderr, /CLI/);
+        for (const output of ['index.html', 'summary.json', 'combined', 'badges', 'report.sqlite'])
+            assert.equal(fs.existsSync(path.join(root, 'coverage', output)), false, output);
+        assert.equal(read('README.md'), before);
+        assert.equal(read('coverage/.active-run'), 'fixture');
+    }
+    json('coverage/cli-results.json', {...cli, commands: 1, totalTests: 1, totalPassed: 1, tests: [{title: 'index', status: 'passed'}]});
+    json('coverage/php/coverage-summary.json', {...php, commands: [record]});
+    const result = run();
+    assert.equal(result.status, 0, result.stderr);
 });
 
 test('a failed CLI test is reported next to the passing browser suite', t => {
@@ -898,7 +923,7 @@ test('database percentages must equal the reported ones, with JavaScript as Ista
     fixture.json('coverage/js/coverage-final.json', {[script]: {path: script, statementMap: Object.fromEntries(ids.map(id => [id, location])),
         s: Object.fromEntries(ids.map(id => [id, id ? 1 : 0])), fnMap: {0: {name: 'add', loc: location}}, f: {0: 1}, branchMap: {0: {locations: [location]}}, b: {0: [1]}}});
     fixture.json('coverage/php/line-coverage.json', {'app/code/Acme/Shop/Model/Cart.php': Object.fromEntries(ids.map(id => [id + 1, id ? 1 : 0]))});
-    fixture.json('coverage/php/coverage-summary.json', {run: 'fixture', covered: 19999, total: 20000, percent: 100, requests: [{uri: '/', method: 'GET'}], commands: []});
+    fixture.json('coverage/php/coverage-summary.json', {run: 'fixture', covered: 19999, total: 20000, percent: 100, collection: 'full-discovery', requests: [{run: 'fixture', mode: 'full', uri: '/', method: 'GET'}], commands: []});
     const summary = pct => ({total: {statements: {covered: 19999, total: 20000, pct}, functions: {covered: 1, total: 1, pct: 100}, branches: {covered: 1, total: 1, pct: 100}, lines: {covered: 1, total: 1, pct: 100}}});
     fixture.json('coverage/js/coverage-summary.json', summary(100));
     const result = fixture.run(['--include-machine-report']);
@@ -960,7 +985,7 @@ test('the skill query for files no test reached skips partially covered files', 
     summary.total.functions = {covered: 0, total: 1, pct: 0};
     fixture.json('coverage/js/coverage-summary.json', summary);
     fixture.json('coverage/php/line-coverage.json', {'app/code/Acme/Shop/Model/Cart.php': {12: 1}, 'app/code/Acme/Shop/Model/Order.php': {3: 0}});
-    fixture.json('coverage/php/coverage-summary.json', {run: 'fixture', covered: 1, total: 2, percent: 50, requests: [{uri: '/', method: 'GET'}], commands: []});
+    fixture.json('coverage/php/coverage-summary.json', {run: 'fixture', covered: 1, total: 2, percent: 50, collection: 'full-discovery', requests: [{run: 'fixture', mode: 'full', uri: '/', method: 'GET'}], commands: []});
     const result = fixture.run(['--include-machine-report']);
     assert.equal(result.status, 0, result.stderr);
     const skill = fs.readFileSync(projectFile('.agents/skills/coverage-database/SKILL.md'), 'utf8');
@@ -975,7 +1000,7 @@ test('views total files and modules from counts and keep metrics apart', t => {
         'app/code/Acme/Shop/Model/Order.php': Object.fromEntries(Array.from({length: 90}, (_, line) => [line + 1, 0])),
         'app/design/frontend/Acme/theme/Magento_Theme/templates/header.phtml': {3: 1, 4: 0},
         'vendor/acme/payments/Model/Gateway.php': {8: 0}});
-    fixture.json('coverage/php/coverage-summary.json', {run: 'fixture', covered: 11, total: 103, percent: 10.68, requests: [{uri: '/', method: 'GET'}], commands: []});
+    fixture.json('coverage/php/coverage-summary.json', {run: 'fixture', covered: 11, total: 103, percent: 10.68, collection: 'full-discovery', requests: [{run: 'fixture', mode: 'full', uri: '/', method: 'GET'}], commands: []});
     assert.equal(fixture.run(['--include-machine-report']).status, 0);
     const query = database(t, fixture);
     assert.deepEqual(query("SELECT module_name, files, total, covered, percent FROM module_totals WHERE source_type = 'php' ORDER BY module_name"), [

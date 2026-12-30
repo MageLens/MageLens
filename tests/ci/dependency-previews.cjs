@@ -65,7 +65,7 @@ function prepare(root = process.cwd()) {
     if (!Object.keys(entries).length) return;
     assert.equal(process.env.GITHUB_ACTIONS, 'true', 'Dependency previews run in GitHub Actions');
     assert.equal(process.env.GITHUB_EVENT_NAME, 'pull_request', 'Dependency previews are PR-only');
-    const pins = Object.fromEntries([...fs.readFileSync(path.join(root, 'compose/dependencies.yaml'), 'utf8').matchAll(/^(\w+): "([^"]+)"$/gm)].map(m => [m[1], m[2]]));
+    const pins = require('../project-path.cjs').dependencyPins(root);
     const run = (command, args, cwd = root) => execFileSync(command, args, {cwd, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024});
     const result = {};
     for (const [key, entry] of Object.entries(entries)) {

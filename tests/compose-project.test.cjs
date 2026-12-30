@@ -206,7 +206,7 @@ test('service, runner and coverage entry points reuse the saved project and reje
     f.write('.runtime/docker-magento/compose/bin/stop', '#!/bin/sh\nexec bin/docker-compose stop "$@"\n');
     f.write('.runtime/docker-magento/compose/env/local.env', 'TEST=1\n');
     assert.equal(f.run('bin/expose-tools').status, 0);
-    f.write('.runtime/installed', '10\n');
+    f.write('.runtime/installed', '11\n');
     f.write('.runtime/coverage-profile', '1 application cypress managed\n' + fs.realpathSync(f.root) + '\n');
     f.write('.runtime/install-profile', 'luma cypress magento\n');
     f.write('.runtime/compose-project-name', 'client-shop\n');
@@ -429,7 +429,7 @@ test('installer help documents project-name input and precedence without Docker'
 test('another checkout using the same project is rejected before coverage, service or installation changes', t => {
     const f = workspace(t, 'COMPOSE_PROJECT_NAME=client-shop\n');
     const other = workspace(t);
-    f.write('.runtime/installed', '10\n');
+    f.write('.runtime/installed', '11\n');
     f.write('.runtime/coverage-profile', '1 application cypress managed\n' + fs.realpathSync(f.root) + '\n');
     f.write('.runtime/install-profile', 'luma cypress magento\n');
     f.write('.runtime/compose-project-name', 'client-shop\n');
@@ -444,7 +444,7 @@ test('another checkout using the same project is rejected before coverage, servi
         assert.ok(result.stderr.includes(other.root));
         assert.equal(f.read('calls.jsonl'), '', 'No Compose action may reach the other application');
         assert.equal(f.read('coverage/project-fixtures.json'), '{"preserve":true}');
-        assert.equal(f.read('.runtime/installed'), '10\n');
+        assert.equal(f.read('.runtime/installed'), '11\n');
         assert.equal(f.read('.runtime/install-profile'), 'luma cypress magento\n');
         assert.equal(f.read('.env'), 'COMPOSE_PROJECT_NAME=client-shop\n');
         assert.equal(fs.existsSync(path.join(f.root, '.runtime/workflow.lock')), false);
@@ -584,4 +584,24 @@ test('detached database volumes and competing first installs require ownership',
     assert.equal(race.status, 1, race.stderr);
     assert.match(race.stderr, /another checkout/);
     assert.ok(!fs.existsSync(path.join(f.root, 'calls.jsonl')));
+});
+
+test('stopped-service discovery verifies the database owner without claiming an empty project', t => {
+    for (const runner of ['cypress', 'playwright']) {
+        const f = workspace(t, 'COMPOSE_PROJECT_NAME=client-shop\n');
+        f.write('.runtime/installed', '11\n');
+        f.write('.runtime/install-profile', `luma ${runner} mageos 8.5 fast\n`);
+        f.write('.runtime/coverage-profile', `1 application ${runner} managed\n${fs.realpathSync(f.root)}\n`);
+        const args = ['--start', '--refresh-cache', '--refresh-assets', '--restart-php', '--update-readme'];
+        const result = f.run('bin/run-coverage', args, {TEST_DOCKER_EXIT: '3'});
+        assert.equal(result.status, 3, result.stderr);
+        const calls = f.read('calls.jsonl').trim().split('\n').map(JSON.parse);
+        assert.equal(calls.length, 1);
+        assert.match(calls[0].args.join(' '), /run --rm --no-deps -T runner node bin\/project.cjs/);
+        assert.ok(!fs.existsSync(path.join(f.root, 'created-volume')));
+        const foreign = f.run('bin/run-coverage', args, {TEST_EXISTING_VOLUME: '1', TEST_VOLUME_OWNER: '/other'});
+        assert.equal(foreign.status, 1);
+        assert.match(foreign.stderr, /another checkout/);
+        assert.equal(f.read('calls.jsonl').trim().split('\n').length, 1);
+    }
 });

@@ -3,15 +3,15 @@
 # SPDX-License-Identifier: Elastic-2.0
 # License: see LICENSE in the repository root.
 
+CORE_CHECK_STATE=1
 source "$(dirname "$0")/common"
 load_coverage_command
 source_core environment-adapter/v1/markshust.sh
 [[ $# == 0 ]] || fail 'Usage: ./bin/deploy-production'
 preflight
-[[ -f .runtime/installed ]] || fail 'Run ./install.sh first.'
+[[ -f .runtime/installed && -f .runtime/install-profile ]] || fail 'Run ./install.sh first.'
 source "$ROOT/bin/production-deploy"
 lock_workflow
 deploy_production
 # A production deployment is Fast mode; run-coverage checks the saved selection against Magento.
-printf '%s %s %s %s fast\n' "$MAGELENS_THEME" "$MAGELENS_RUNNER" "$MAGELENS_PLATFORM" "$MAGELENS_PHP_SERIES" > .runtime/install-profile.next
-mv .runtime/install-profile.next .runtime/install-profile
+core_project_runner .runtime/install-profile "$MAGELENS_THEME" "$MAGELENS_PLATFORM $MAGELENS_PHP_SERIES fast"

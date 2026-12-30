@@ -40,5 +40,6 @@ MUSTACHE_VERSION: "4.2.0"
 # Node and browser system dependencies for the Cypress runner.
 RUNNER_IMAGE: "node:24.24.0-bookworm-slim"
 PLAYWRIGHT_RUNNER_IMAGE: "node:24.24.0-bookworm-slim"
-CORE_VERSION: "0.13.0"
-CORE_SHA512: "cdf55c3ac982cffbaa4edd95d4aa1e04a9b6983e3b7a47472b6b507ad7cf25120cdef16b89a7564538bc9d245084fdb0d6e37e7d21d1d875b619fc98b2b2f63b"
+CORE_VERSION: "0.14.0"
+CORE_REVISION: "e95b5c5eb1a8a0e8c8001bd0f9938fcf4e35e671"
+CORE_SHA512: "f007f96bb9e2e5e8d4b4f1fb2883a827ff781ed2ad7a450258fcb5d53d6c7a020220ca590c9cf345e854e03726bc2979c534cc2aa043a05ada4b9fdf863c77ed"

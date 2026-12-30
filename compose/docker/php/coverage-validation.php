@@ -6,8 +6,6 @@
  */
 declare(strict_types=1);
 
-use MageLens\Core\PhpCoverage\V1 as Php;
-
 // Only these component names can appear in diagnostics. The complete identity
 // comparison remains authoritative even for unknown or future components.
 function coverageDeploymentDifference(array $before, array $after): string
@@ -99,20 +97,18 @@ function coverageCollectionFailureSummary(array $files): string
 
 // A later configuration restore cannot reconstruct failed request records.
 // Read both collectors before a fatal PHP failure can stop reporting.
-function coverageReportRecords(array &$run, ?string $storage): array
+function coverageXmlCollection(array &$run, string $directory): void
 {
-    $directory = '/coverage/raw/php/' . $run['id'];
-    $errors = glob("$directory/*.error");
     $xmlErrors = glob("$directory/*.xml-error");
     if ($xmlErrors) {
         $summary = coverageCollectionFailureSummary($xmlErrors);
         recordCoverageValidation($run, 'xmlCollection', "Failed XML collection. $summary");
         fwrite(STDERR, "XML collection failed: $summary\n");
     }
-    $records = $errors ? [] : Php\recordPaths($directory, $storage);
-    if (!$records) {
-        $failure = 'Missing or failed PHP collection. ' . coverageCollectionFailureSummary($errors);
-        coverageValidation($run, 'phpCollection', "$failure. Inspect coverage/raw/php and PHP-FPM logs.");
-    }
-    return $records;
+}
+
+function coverageFailedRecords(array $run, array $errors): void
+{
+    $failure = 'Missing or failed PHP collection. ' . coverageCollectionFailureSummary($errors);
+    coverageValidation($run, 'phpCollection', "$failure. Inspect coverage/raw/php and PHP-FPM logs.");
 }
