@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {newCoverageId} = require('@magelens/core/browser-suite/v1/browser');
 const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const {projectFile} = require('./project-path.cjs');
 const assert = require('node:assert/strict');
@@ -10,6 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const root = projectFile();
+const runId = newCoverageId();
 
 function write(file, content) {
     fs.mkdirSync(path.dirname(file), {recursive: true});
@@ -27,7 +29,7 @@ function filesBelow(directory) {
 function playwrightProject(project) {
     const support = JSON.stringify(path.join(root, 'playwright/support.cjs'));
     const serializer = JSON.stringify(path.join(root, 'cypress/support/failure-html.cjs'));
-    write(path.join(project, 'coverage/run.json'), '{"id":"failure-snapshot-playwright-run"}\n');
+    write(path.join(project, 'coverage/run.json'), JSON.stringify({id: runId}) + '\n');
     write(path.join(project, 'playwright.config.cjs'), `module.exports = {
         testDir: ${JSON.stringify(project)},
         testMatch: ['01-passing.spec.cjs', '02-failing.spec.cjs', '03-lifecycle.spec.cjs'],
@@ -205,7 +207,7 @@ async function verifyPlaywright() {
         };
         const html = snapshotFor('02-failing-');
         assert.match(html, /updated DOM before nested cleanup/);
-        assert.match(html, /&quot;runId&quot;:&quot;failure-snapshot-playwright-run&quot;/);
+        assert.ok(html.includes(`&quot;runId&quot;:&quot;${runId}&quot;`), "Snapshot run ID differs");
         assert.match(html, /02-failing\.spec\.cjs/);
         assert.match(html, /&quot;attempt&quot;:1/);
         assert.match(html, /&quot;phase&quot;:&quot;test-body&quot;/);
@@ -239,7 +241,7 @@ module.exports = {
     video: false,
     retries: 1,
     screenshotsFolder: path.join(__dirname, 'screenshots'),
-    expose: {coverageRun: 'failure-snapshot-cypress-run'},
+    expose: {coverageRun: ${JSON.stringify(runId)}},
     e2e: {
         baseUrl: ${JSON.stringify(`https://${applicationDomain}`)},
         supportFile: 'cypress/support/failure-snapshot.js',
@@ -322,7 +324,7 @@ describe('module spec path anchor', () => {
             assert.match(path.basename(file), new RegExp(`attempt-${expectedAttempt}`));
             assert.match(html, new RegExp(`&quot;attempt&quot;:${expectedAttempt}`));
             assert.match(html, /client-side state from failing attempt/);
-            assert.match(html, /&quot;runId&quot;:&quot;failure-snapshot-cypress-run&quot;/);
+            assert.ok(html.includes(`&quot;runId&quot;:&quot;${runId}&quot;`), "Snapshot run ID differs");
         }
         const screenshots = allFiles.filter(file => file.endsWith('.png'));
         assert.ok(screenshots.length > 0, 'Cypress must retain its failure screenshot.');
