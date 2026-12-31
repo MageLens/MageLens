@@ -16,12 +16,8 @@ use Magento\Framework\Config\Dom\UrnResolver;
 
 require ($argv[1] ?? '/var/www/html/vendor') . '/autoload.php';
 
-function expectAdminNavigation(bool $condition, string $message): void
-{
-    if (!$condition) {
-        throw new RuntimeException($message);
-    }
-}
+use function MageLens\Core\PhpCoverage\V1\assertContract as expectAdminNavigation;
+require_once '/opt/php-coverage/assert-contract.php';
 
 $root = $argv[2] ?? (require __DIR__ . '/project-root.php');
 $app = $argv[2] ?? $root . '/src';

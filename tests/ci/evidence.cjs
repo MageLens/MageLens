@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson: read} = require('@magelens/core/shared-coverage/v1/data');
 const {projectRoot} = require('../project-path.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -13,7 +14,6 @@ const {writeProjection} = require('./report-artifact.cjs');
 const {evidence: previewEvidence} = require('./dependency-previews.cjs');
 const pick = (value, keys) => Object.fromEntries(keys.filter(key => key in value).map(key => [key, value[key]]));
 const blog = file => file.includes('/Application/Blog/');
-const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const countKeys = ['totalTests', 'totalPassed', 'totalFailed', 'totalSkipped', 'totalPending'];
 const buildKeys = ['version', 'commit', 'buildNode', 'distribution', 'repository', 'architecture', 'patchSha256'];
 const testResults = results => ({...pick(results, ['run', ...countKeys]),

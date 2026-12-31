@@ -12,6 +12,7 @@
 //   finish <exit code>            the run ends; stages still running failed (or were interrupted)
 // End of input without `finish` means the run was interrupted. The stage `run` spans from the
 // writer's start to `finish` and takes the run's outcome from the exit code.
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -59,7 +60,7 @@ function createMeasurer({directory = 'coverage', root = '.', environment = proce
         .run(collector, schemaVersion, run.id, clock().toISOString(), commitSha(root), status, scopeText, '[]', '[]');
 
     function prepared() {
-        run = JSON.parse(fs.readFileSync(path.join(directory, 'run.json'), 'utf8'));
+        run = readJson(path.join(directory, 'run.json'));
         const configuredPins = pins(root);
         if (fs.existsSync(file)) throw new Error(`${file} exists before the run wrote its measurements`);
         database = new DatabaseSync(file);

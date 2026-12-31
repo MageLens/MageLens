@@ -45,10 +45,8 @@ class InheritedArguments
 }
 class ReplacedArguments extends InheritedArguments {}
 
-function verify(bool $condition, string $message): void
-{
-    if (!$condition) throw new \RuntimeException($message);
-}
+use function MageLens\Core\PhpCoverage\V1\assertContract as verify;
+require_once '/opt/php-coverage/assert-contract.php';
 
 function verifyProvenance(): void
 {

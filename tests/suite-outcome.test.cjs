@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -31,15 +32,15 @@ function suite(t, script, stubs, args = [], env = {}) {
         }
         const file = args[1] || 'selection.json';
         if (fs.existsSync(path.join(root, file))) {
-            for (const spec of JSON.parse(fs.readFileSync(path.join(root, file))).specs) write(spec, '');
+            for (const spec of readJson(path.join(root, file)).specs) write(spec, '');
             fs.unlinkSync(path.join(root, file));
         }
         const discovery = spawnSync(process.execPath, ['bin/project.cjs', runner, '--write-selection', file], {
             cwd: root, encoding: 'utf8', env: {...process.env, NODE_PATH: path.dirname(path.dirname(require.resolve('playwright/package.json')))}
         });
         assert.equal(discovery.status, 0, discovery.stderr);
-        const {id: selectionId} = JSON.parse(fs.readFileSync(path.join(root, file)));
-        const run = JSON.parse(fs.readFileSync(path.join(root, 'coverage/run.json')));
+        const {id: selectionId} = readJson(path.join(root, file));
+        const run = readJson(path.join(root, 'coverage/run.json'));
         write('coverage/run.json', JSON.stringify({...run, runner, selectionId}));
         args = ['--selection', file];
     }

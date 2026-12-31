@@ -75,10 +75,8 @@ final class AreaLoader extends ConfigLoader
     public function __construct() {}
     public function load($area) { return ['preferences' => [AreaChoice::class => FrontendService::class]]; }
 }
-function check(bool $condition, string $message): void
-{
-    if (!$condition) throw new \RuntimeException($message);
-}
+use function MageLens\Core\PhpCoverage\V1\assertContract as check;
+require_once '/opt/php-coverage/assert-contract.php';
 function compile(string $chain, string $area, array $xmlConfig): array
 {
     $config = new Config();

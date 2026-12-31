@@ -32,10 +32,8 @@ use Psr\Log\NullLogger;
 $composer = require (getenv('MAGELENS_PLUGIN_AUTOLOAD') ?: '/var/www/html/vendor/autoload.php');
 require getenv('MAGELENS_XML_HOOKS') ?: (require __DIR__ . '/project-root.php') . '/docker/php/xml-hooks.php';
 
-function check(bool $condition, string $message): void
-{
-    if (!$condition) throw new \RuntimeException($message);
-}
+use function MageLens\Core\PhpCoverage\V1\assertContract as check;
+require_once '/opt/php-coverage/assert-contract.php';
 
 interface Contract { public function run(string $mode): string; }
 class Subject implements Contract

@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson: read} = require('@magelens/core/shared-coverage/v1/data');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
-const {createHash} = require('node:crypto');
+const {digest} = require('@magelens/core/istanbul-coverage/v1/artifacts');
 const path = require('node:path');
-const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 function verifyInstalledDependencies(directory) {
     const manifest = read(path.join(directory, 'package.json'));
@@ -50,7 +50,7 @@ function verifyE2e() {
     const inventory = read('src/.magelens-source.json');
     const vendor = inventory.platform === 'mageos' ? 'mage-os' : 'magento';
     for (const file of [`vendor/${vendor}/framework/Session/SessionManager.php`, 'lib/web/mage/adminhtml/form.js']) {
-        const fingerprint = 'file:' + createHash('sha256').update(fs.readFileSync(`src/${file}`)).digest('hex');
+        const fingerprint = 'file:' + digest(fs.readFileSync(`src/${file}`));
         assert.equal(fingerprint, inventory.files[file], `Patch cleanup changed ${file}`);
     }
     console.log(`Verified fresh reports for run ${run.id}, ${tests.totalPassed}/${tests.totalTests} tests, and complete cleanup.`);

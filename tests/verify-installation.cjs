@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const {projectFile} = require('./project-path.cjs');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
@@ -10,8 +11,8 @@ assert.ok(['luma', 'hyva'].includes(theme));
 assert.ok(['cypress', 'playwright'].includes(runner));
 assert.ok(['magento', 'mageos'].includes(platform));
 assert.ok(['8.4', '8.5'].includes(phpSeries));
-const manifest = JSON.parse(fs.readFileSync('package.json'));
-const lock = JSON.parse(fs.readFileSync('package-lock.json'));
+const manifest = readJson('package.json');
+const lock = readJson('package-lock.json');
 const selected = runner === 'cypress' ? ['cypress', '@cypress/code-coverage'] : ['@playwright/test', 'playwright', 'playwright-core'];
 const rejected = runner === 'cypress' ? ['@playwright/test', 'playwright', 'playwright-core'] : ['cypress', '@cypress/code-coverage'];
 let runnerBuild;
@@ -38,7 +39,7 @@ if (runner === 'playwright') {
 }
 assert.ok(['fast', 'debug'].includes(installMode));
 assert.equal(fs.readFileSync('.runtime/install-profile', 'utf8').trim(), `${theme} ${runner} ${platform} ${phpSeries} ${installMode}`);
-const composer = JSON.parse(fs.readFileSync('src/composer.lock'));
+const composer = readJson('src/composer.lock');
 const vendor = platform === 'mageos' ? 'mage-os' : 'magento';
 const otherVendor = platform === 'mageos' ? 'magento' : 'mage-os';
 const versionKey = platform === 'mageos' ? 'MAGEOS_VERSION' : 'MAGENTO_VERSION';
@@ -59,7 +60,7 @@ assert.equal(nodeVersion, `v${expectedNodeVersion}`, `${runner} must use the con
 assert.equal(composer.packages.find(pkg => pkg.name === `${vendor}/product-community-edition`)?.version, version);
 assert.equal(composer.packages.some(pkg => pkg.name === `${otherVendor}/product-community-edition`), false);
 assert.ok(fs.existsSync(`src/vendor/${vendor}/framework/Component/ComponentRegistrar.php`));
-assert.equal(JSON.parse(fs.readFileSync('src/.magelens-source.json')).platform, platform);
+assert.equal(readJson('src/.magelens-source.json').platform, platform);
 assert.equal(composer.packages.some(pkg => pkg.name === 'hyva-themes/magento2-default-theme'), false);
 assert.equal(composer.packages.some(pkg => pkg.name === 'hyva-themes/magento2-default-theme-csp'), theme === 'hyva');
 fs.writeFileSync('.runtime/e2e-installation.json', JSON.stringify({platform, version, phpVersion, nodeVersion, theme, runner, runnerBuild}) + '\n');

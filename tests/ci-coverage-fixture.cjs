@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson, jsonReader} = require('@magelens/core/shared-coverage/v1/data');
 const fs = require('node:fs');
 const path = require('node:path');
 const {createManifest, merge} = require('@magelens/magento-template-coverage');
@@ -40,9 +41,9 @@ function writeCoverage(directory) {
         {path: 'vendor/private/SECRET.xml', sourceFingerprint: 'b'.repeat(64), lines: {'12': {state: 'uncovered'}}, declarations: []}
     ]};
     write('xml/coverage.json', xml);
-    const summary = JSON.parse(fs.readFileSync(path.join(directory, 'summary.json')));
+    const summary = readJson(path.join(directory, 'summary.json'));
     summary.metrics.xml = {percent: 50}; write('summary.json', summary);
     writeProjection(directory, snapshot(directory));
-    return {write, read: file => JSON.parse(fs.readFileSync(path.join(directory, file)))};
+    return {write, read: jsonReader(directory)};
 }
 module.exports = {writeCoverage};

@@ -45,9 +45,10 @@ function verifyEvidence(expected, actual = {}) {
     return actual;
 }
 function evidence(root = process.cwd()) {
+    const {readJson} = require('@magelens/core/shared-coverage/v1/data');
     const expected = configuration(root);
     const file = path.join(root, evidenceFile);
-    const actual = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+    const actual = fs.existsSync(file) ? readJson(file) : {};
     return verifyEvidence(expected, actual);
 }
 function pcovRecipe(recipe) {

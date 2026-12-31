@@ -122,8 +122,7 @@ if "$root/compose/bin/ddev-coverage" "$project" ${options[@]+"${options[@]}"}; t
 fi
 rm "$module/$specs/$failing"
 [[ -z $download ]] || rm "$module/$specs/${download##*/}"
-node -e 'const r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
-    if (r.totalFailed !== 1 || r.totalPassed !== Number(process.argv[2])) process.exit(1);' "$root/compose/coverage/$runner-results.json" "$passing"
+bash "$root/tests/host-node" "$root/tests/warden/verify.cjs" --failed "$root/compose/coverage/$runner-results.json" "$passing"
 [[ -s "$root/compose/coverage/index.html" ]]
 if [[ $runner == cypress ]]; then
     [[ -n $(find "$root/compose/cypress/screenshots" -name '*.png' -print -quit) ]]
@@ -137,4 +136,4 @@ diff -u "$evidence/before" "$evidence/after"
 [[ -z $(docker ps -aq --filter "name=^ddev-$name-runner\$") ]]
 check_store
 cd "$root/compose"
-node "$root/tests/warden/verify.cjs" "$project/$module" "$runner"
+bash "$root/tests/host-node" "$root/tests/warden/verify.cjs" "$project/$module" "$runner"

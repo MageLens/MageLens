@@ -6,6 +6,11 @@
  */
 
 declare(strict_types=1);
+
+use MageLens\Core\PhpCoverage\V1 as Php;
+
+require_once '/opt/php-coverage/index.php';
+
 // Run-owned fixtures only. Ordinary articles, categories and users are retained.
 $action = $argv[1] ?? '';
 if ($action === 'before' || $action === 'cleanup') {
@@ -23,9 +28,11 @@ $statePath = BP . '/var/blog-coverage-fixtures.json';
 $action = $argv[1] ?? '';
 if (!in_array($action, ['prepare', 'cleanup'], true)) throw new RuntimeException('Use prepare or cleanup.');
 if (is_file($statePath)) {
-    $old = json_decode(file_get_contents($statePath), true, 512, JSON_THROW_ON_ERROR);
-    if (!preg_match('/^coverage-[a-f0-9]{32}-$/D', $old['prefix'] ?? '')) throw new RuntimeException('Invalid fixture cleanup identity.');
-    $prefix = $old['prefix'];
+    $old = Php\readJson($statePath);
+    $prefix = $old['prefix'] ?? null;
+    if (!is_string($prefix) || !preg_match('/^coverage-(.+)-$/D', $prefix, $parts) || !Php\validId($parts[1])) {
+        throw new RuntimeException('Invalid fixture cleanup identity.');
+    }
     $posts = $db->fetchCol($db->select()->from($resource->getTableName('application_blog_post'), ['post_id'])->where('slug LIKE ?', $prefix . '%'));
     foreach ($posts as $id) $om->get(\Application\Blog\Model\Posts::class)->delete((int) $id);
     $db->delete($resource->getTableName('application_blog_category'), ['slug LIKE ?' => $prefix . '%']);
@@ -38,8 +45,8 @@ if (is_file($statePath)) {
     unlink($statePath);
 }
 if ($action === 'cleanup') { echo "Removed run-owned Blog fixtures.\n"; exit; }
-$run = json_decode(file_get_contents('/coverage/run.json'), true, 512, JSON_THROW_ON_ERROR);
-if (!preg_match('/^[a-f0-9]{32}$/D', $run['id'])) throw new RuntimeException('Invalid run ID.');
+$run = Php\readJson('/coverage/run.json');
+if (!Php\validId($run['id'] ?? null)) throw new RuntimeException('Invalid run ID.');
 $fixture = ['run' => $run['id'], 'prefix' => 'coverage-' . $run['id'] . '-', 'query' => 'Run-' . $run['id'],
     'readerUser' => 'reader_' . $run['id'], 'readerPassword' => 'Reader9!' . bin2hex(random_bytes(16))];
 $fixture['warmupPaths'] = ['/' . $om->get(\Magento\Backend\App\Area\FrontNameResolver::class)->getFrontName() . '/'];

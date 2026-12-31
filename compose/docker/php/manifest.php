@@ -45,6 +45,6 @@ function applicationPatchFiles(): array
 
 if (realpath($_SERVER['SCRIPT_FILENAME']) === __FILE__) {
     $state = applicationIdentity();
-    $state['records'] = json_decode(file_get_contents('/coverage/run.json'), true, flags: JSON_THROW_ON_ERROR)['records'] ?? null;
+    $state['records'] = Php\readJson('/coverage/run.json')['records'] ?? null;
     Php\prepareManifest($state);
 }

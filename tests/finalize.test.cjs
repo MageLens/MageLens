@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {directoryData, readJson} = require('@magelens/core/shared-coverage/v1/data');
 const {projectFile} = require('./project-path.cjs');
 const {suiteReport: browserReport, unexpectedExits} = require('@magelens/core/coverage-command/v1/completion-contract');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const {createHash} = require('node:crypto');
+const {digest} = require('@magelens/core/istanbul-coverage/v1/artifacts');
 const os = require('node:os');
 const path = require('node:path');
 const {spawnSync} = require('node:child_process');
@@ -51,7 +52,7 @@ function reports(t, covered, runner = 'cypress') {
         const content = '// fixture\n'.repeat(12);
         fs.mkdirSync(path.join(root, path.dirname(source)), {recursive: true});
         fs.writeFileSync(path.join(root, source), content);
-        return [source, createHash('sha256').update(content).digest('hex')];
+        return [source, digest(content)];
     }));
     json('coverage/run.json', {id: 'fixture', runner, roots: ['app/code'], sources});
     const id = 'a'.repeat(32);
@@ -87,7 +88,7 @@ for (const covered of [0, 1]) test(`publishes valid ${covered * 100}% coverage w
     assert.match(overview, /<section id="view-by-test"[^>]+ hidden>/);
     assert.match(overview, /No per-test attribution was collected/);
     assert.match(overview, /href="combined\/language-php\.html">PHP lines/);
-    const directory = JSON.parse(overview.match(/<script type="application\/json" id="coverage-data">([^<]+)/)[1]);
+    const directory = directoryData(overview);
     assert.equal(directory.schemaVersion, 1);
     assert.deepEqual(directory.directories[0], {path: '', covered: covered * 3, total: 3, files: 3, partial: 1});
     const javascript = directory.files.find(file => file.extension === 'js');
@@ -96,7 +97,7 @@ for (const covered of [0, 1]) test(`publishes valid ${covered * 100}% coverage w
     assert.match(source, /<th scope="col">Line<\/th><th scope="col">Hits<\/th><th scope="col">Original source<\/th>/);
     assert.match(source, new RegExp(`id="L2" class="line ${state}"[^]*?state ${state}">${covered * 7}</td>`));
     assert.ok(fs.existsSync(`${fixture.root}/coverage/combined/index.html`));
-    const summary = JSON.parse(fs.readFileSync(`${fixture.root}/coverage/summary.json`));
+    const summary = readJson(`${fixture.root}/coverage/summary.json`);
     assert.equal(summary.schemaVersion, 1);
     assert.equal(summary.metrics.php.percent, covered * 100);
     const xmlBadge = fs.readFileSync(`${fixture.root}/coverage/badges/xml.svg`, 'utf8');
@@ -113,7 +114,7 @@ test('language overview totals match their linked trees for a template with only
     delete run.sources[script];
     const source = '<script>window.covered = true;</script>\n';
     fs.writeFileSync(path.join(fixture.root, template), source);
-    run.sources[template] = createHash('sha256').update(source).digest('hex');
+    run.sources[template] = digest(source);
     fixture.json('coverage/run.json', run);
     fixture.json('coverage/javascript-scope.json', {run: run.id, included: []});
     fixture.json('coverage/js/coverage-final.json', {});
@@ -134,7 +135,7 @@ test('language overview totals match their linked trees for a template with only
     for (const [type, covered, total, percent] of [['js', 1, 1, '100.00%'], ['template', 0, 0, 'N/A']]) {
         const href = `combined/language-${type}.html`;
         const listing = read(`coverage/${href}`);
-        const {directories: [root]} = JSON.parse(listing.match(/<script type="application\/json" id="coverage-data">([^<]+)/)[1]);
+        const {directories: [root]} = directoryData(listing);
         assert.deepEqual([root.covered, root.total], [covered, total]);
         const row = rows.find(row => row.includes(`href="${href}"`));
         assert.equal(row.match(/class="count"[^>]*>([^<]+)/)[1], `${covered} / ${total}`);
@@ -155,7 +156,7 @@ test('XML callback limitations reach the directory and source pages even at full
     fs.mkdirSync(path.dirname(target), {recursive: true});
     fs.writeFileSync(target, source);
     const run = JSON.parse(read('coverage/run.json'));
-    run.sources[`src/${file}`] = createHash('sha256').update(source).digest('hex');
+    run.sources[`src/${file}`] = digest(source);
     fixture.json('coverage/run.json', run);
     const xml = JSON.parse(read('coverage/xml/coverage.json'));
     const warning = {path: file, declaration: 'declaration-1', area: 'frontend', reason: 'Plugin::aroundStream — Generator callbacks are unsupported.'};
@@ -164,7 +165,7 @@ test('XML callback limitations reach the directory and source pages even at full
 
     const result = fixture.run();
     assert.equal(result.status, 0, result.stderr);
-    const data = file => JSON.parse(read(file).match(/<script type="application\/json" id="coverage-data">([^<]+)/)[1]);
+    const data = file => directoryData(read(file));
     for (const listing of ['combined/index.html', 'combined/language-xml.html']) {
         const directory = data(`coverage/${listing}`);
         const entry = directory.files.find(entry => entry.path === file);
@@ -243,13 +244,13 @@ test('a report from a different run cannot publish passing badges', t => {
 test('the main report, badge and opted-in README use N/A when XML has no measured lines', t => {
     const fixture = reports(t, 1);
     const file = 'coverage/xml/coverage.json';
-    const xml = JSON.parse(fs.readFileSync(path.join(fixture.root, file)));
+    const xml = readJson(path.join(fixture.root, file));
     fixture.json(file, {...xml, covered: 0, total: 0, percent: null, files: []});
     const result = fixture.run(['--update-readme']);
     assert.equal(result.status, 0, result.stderr);
     const html = fs.readFileSync(path.join(fixture.root, 'coverage/index.html'), 'utf8');
     assert.match(html, /href="combined\/language-xml\.html"[^>]*>XML lines[\s\S]*?<td class="percentage" data-level="">N\/A<\/td>/);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(fixture.root, 'coverage/summary.json'))).metrics.xml.percent, null);
+    assert.equal(readJson(path.join(fixture.root, 'coverage/summary.json')).metrics.xml.percent, null);
     assert.match(fs.readFileSync(`${fixture.root}/coverage/badges/xml.svg`, 'utf8'), /aria-label="XML configuration lines: N\/A"/);
     assert.ok(fs.readFileSync(`${fixture.root}/README.md`, 'utf8').includes(
         '[![XML configuration lines: N/A](coverage/badges/xml.svg)](coverage/xml/index.html)'));
@@ -258,7 +259,7 @@ test('the main report, badge and opted-in README use N/A when XML has no measure
 test('unsupported template directives remain visible when scripts and browser tests pass', t => {
     const fixture = reports(t, 1);
     const file = `${fixture.root}/coverage/templates/coverage-summary.json`;
-    const templates = JSON.parse(fs.readFileSync(file));
+    const templates = readJson(file);
     templates.templates.push({path: 'app/design/frontend/Example/theme/image.phtml', kind: 'browser-phtml', instrumented: false,
         unsupportedDirectives: ['Dynamic event name at line 12']});
     templates.scripts = {instrumented: 1, unsupported: [], generated: []};
@@ -266,7 +267,7 @@ test('unsupported template directives remain visible when scripts and browser te
     const result = fixture.run();
     assert.equal(result.status, 0, result.stderr);
     assert.match(fs.readFileSync(`${fixture.root}/coverage/index.html`, 'utf8'), /Template measurement is partial.*1 unsupported directives/s);
-    assert.deepEqual(JSON.parse(fs.readFileSync(`${fixture.root}/coverage/summary.json`)).templateLimitations.directives,
+    assert.deepEqual(readJson(`${fixture.root}/coverage/summary.json`).templateLimitations.directives,
         [{path: templates.templates[1].path, reason: 'Dynamic event name at line 12'}]);
 });
 
@@ -309,7 +310,7 @@ for (const runner of ['cypress', 'playwright']) {
         const result = fixture.run(['--update-readme']);
         assert.equal(result.status, 0, result.stderr);
         assert.match(result.stderr, new RegExp(`Failed ${label} tests \\(1 of 3\\):\\n  - checks out`));
-        const summary = JSON.parse(fs.readFileSync(`${fixture.root}/coverage/summary.json`));
+        const summary = readJson(`${fixture.root}/coverage/summary.json`);
         assert.deepEqual(summary.tests, {[runner]: {status: 'failed', passed: 2, failed: 1, failedTests: ['checks out']},
             cli: {status: 'passed', passed: 0, failed: 0, failedTests: []}});
         assert.equal(summary.metrics.php.percent, 100, 'A failed test does not change coverage');
@@ -326,7 +327,7 @@ for (const runner of ['cypress', 'playwright']) {
         const result = fixture.run(['--update-readme']);
         assert.equal(result.status, 0, result.stderr);
         assert.doesNotMatch(result.stderr, /Failed/);
-        assert.deepEqual(JSON.parse(fs.readFileSync(`${fixture.root}/coverage/summary.json`)).tests[runner], {status: 'passed', passed: 2, failed: 0, failedTests: []});
+        assert.deepEqual(readJson(`${fixture.root}/coverage/summary.json`).tests[runner], {status: 'passed', passed: 2, failed: 0, failedTests: []});
         assert.match(fs.readFileSync(`${fixture.root}/coverage/index.html`, 'utf8'), new RegExp(`<strong>${label} passed</strong> · 2/2 tests`));
         assert.match(fs.readFileSync(`${fixture.root}/coverage/badges/${runner}.svg`, 'utf8'), /100% \(2\/2\) - Passed/);
         assert.match(fs.readFileSync(`${fixture.root}/README.md`, 'utf8'), new RegExp(`${label}: 2/2 passed`));
@@ -422,7 +423,7 @@ for (const runner of ['cypress', 'playwright']) {
         test(`${runner}: empty executable templates publish N/A (update README: ${updateReadme})`, t => {
             const fixture = reports(t, 1, runner);
             const file = `${fixture.root}/coverage/templates/coverage-summary.json`;
-            const templates = JSON.parse(fs.readFileSync(file));
+            const templates = readJson(file);
             templates.lines = {total: 0, covered: 0, uncovered: 0, percent: null};
             templates.summary = {covered: 4, eligible: 4, percent: 100};
             templates.statements = templates.functions = templates.branches = {total: 0, covered: 0};
@@ -437,9 +438,9 @@ for (const runner of ['cypress', 'playwright']) {
             assert.match(language, /href="\.\.\/templates\/index\.html">Open native Templates report/);
             assert.doesNotMatch(html, /N\/A%|width:null|width:N\/A/);
             assert.match(fs.readFileSync(`${fixture.root}/coverage/badges/templates.svg`, 'utf8'), /Template executable lines: N\/A/);
-            const metric = JSON.parse(fs.readFileSync(`${fixture.root}/coverage/summary.json`)).metrics.templates;
+            const metric = readJson(`${fixture.root}/coverage/summary.json`).metrics.templates;
             assert.deepEqual([metric.status, metric.percent], ['collected', null]);
-            assert.deepEqual(JSON.parse(fs.readFileSync(file)), templates);
+            assert.deepEqual(readJson(file), templates);
             assert.ok(!fs.existsSync(`${fixture.root}/coverage/.active-run`));
             if (updateReadme) assert.match(fs.readFileSync(`${fixture.root}/README.md`, 'utf8'), /Template executable lines: N\/A\]/);
         });
@@ -498,7 +499,7 @@ test('a failed CLI test is reported next to the passing browser suite', t => {
     const result = fixture.run();
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stderr, /Failed CLI tests \(1 of 2\):\n  - cleans <cache>/);
-    assert.deepEqual(JSON.parse(fs.readFileSync(`${fixture.root}/coverage/summary.json`)).tests.cli, {status: 'failed', passed: 1, failed: 1, failedTests: ['cleans <cache>']});
+    assert.deepEqual(readJson(`${fixture.root}/coverage/summary.json`).tests.cli, {status: 'failed', passed: 1, failed: 1, failedTests: ['cleans <cache>']});
     const html = fs.readFileSync(`${fixture.root}/coverage/index.html`, 'utf8');
     assert.match(html, /<strong>Cypress passed<\/strong> · 1\/1 tests[\s\S]*?<strong>CLI failed<\/strong> · 1\/2 tests/);
     assert.match(html, /<ul><li>cleans &lt;cache&gt;<\/li><\/ul>/);
@@ -514,7 +515,7 @@ test('a run without mageLensValidateHtml invocations is shown as not audited', t
     assert.match(html, /HTML validation<\/th>[\s\S]*?<td class="">Not run<small>No test called mageLensValidateHtml, so no page was audited\./s);
     assert.doesNotMatch(html, /html-validation\/index\.html|0 errors/);
     assert.ok(!fs.existsSync(`${fixture.root}/coverage/html-validation`));
-    assert.deepEqual(JSON.parse(fs.readFileSync(`${fixture.root}/coverage/summary.json`)).htmlValidation,
+    assert.deepEqual(readJson(`${fixture.root}/coverage/summary.json`).htmlValidation,
         {audits: 0, pages: 0, errors: 0, warnings: 0, notValidated: 0});
 });
 
@@ -533,7 +534,7 @@ test('mageLensValidateHtml captures are validated into a separate Reports sectio
     assert.doesNotMatch(html, /Not run|not validated/);
     const report = fs.readFileSync(`${fixture.root}/coverage/html-validation/index.html`, 'utf8');
     assert.match(report, /<code>https:\/\/shop\.test\/clean<\/code>.*No issues found\..*<code>https:\/\/shop\.test\/broken<\/code>.*Duplicate ID &quot;a&quot;.*3:25/s);
-    assert.deepEqual(JSON.parse(fs.readFileSync(`${fixture.root}/coverage/summary.json`)).htmlValidation,
+    assert.deepEqual(readJson(`${fixture.root}/coverage/summary.json`).htmlValidation,
         {audits: 2, pages: 2, errors: 1, warnings: 0, notValidated: 0});
 });
 
@@ -598,7 +599,7 @@ test('the coverage database loads test attribution with each collector\'s hit se
 test('XML attribution owns every line a declaration spans and adds counts of declarations sharing a line', t => {
     const fixture = reports(t, 1);
     const xmlFile = `${fixture.root}/coverage/xml/coverage.json`;
-    const xml = JSON.parse(fs.readFileSync(xmlFile, 'utf8'));
+    const xml = readJson(xmlFile);
     // config.xml line 5 is shared by two config declarations; events.xml has an observer spanning lines 9-10.
     xml.files[0].declarations.push({id: 'config-2', family: 'config', startLine: 5, endLine: 5});
     xml.files.push({path: 'app/code/Acme/Shop/etc/events.xml', family: 'events', lines: {9: {hits: 3, state: 'covered'}, 10: {hits: 3, state: 'covered'}},
@@ -628,7 +629,7 @@ test('XML attribution owns every line a declaration spans and adds counts of dec
 test('layout declarations and effect-measured declarations load like the XML report counts them', t => {
     const fixture = reports(t, 1);
     const xmlFile = `${fixture.root}/coverage/xml/coverage.json`;
-    const xml = JSON.parse(fs.readFileSync(xmlFile, 'utf8'));
+    const xml = readJson(xmlFile);
     // Layout counts per declaration and on its lines; an ACL resource counts on its lines, observed per area.
     xml.files.push({path: 'app/code/Acme/Shop/view/frontend/layout/cart.xml', family: 'layout', lines: {4: {hits: 2, state: 'covered'}},
         declarations: [{id: 'block-1', family: 'layout', startLine: 4, endLine: 4, state: 'covered', hits: 2},
@@ -660,7 +661,7 @@ test('attribution of another run cannot be loaded', t => {
     const fixture = reports(t, 1);
     fs.mkdirSync(`${fixture.root}/coverage/attribution`);
     attribution(fixture);
-    const index = JSON.parse(fs.readFileSync(`${fixture.root}/coverage/attribution/index.json`, 'utf8'));
+    const index = readJson(`${fixture.root}/coverage/attribution/index.json`);
     fixture.json('coverage/attribution/index.json', {...index, run: 'previous'});
     assert.match(fixture.run(['--include-machine-report']).stderr, /Test attribution belongs to another run/);
     fixture.json('coverage/attribution/index.json', index);
@@ -744,13 +745,13 @@ test('uncovered units stay in the coverage database as records without hits', t 
 test('the manifest table tells collected data from data that is not collected', t => {
     const fixture = reports(t, 1);
     const file = `${fixture.root}/coverage/templates/coverage-summary.json`;
-    const templates = JSON.parse(fs.readFileSync(file));
+    const templates = readJson(file);
     templates.templates.push({path: 'app/design/frontend/Acme/theme/Magento_Catalog/templates/image.phtml', kind: 'browser-phtml', instrumented: false,
         unsupportedDirectives: ['first', 'second']});
     fs.writeFileSync(file, JSON.stringify(templates));
     assert.equal(fixture.run(['--include-machine-report']).status, 0);
     const query = database(t, fixture);
-    const summary = JSON.parse(fs.readFileSync(`${fixture.root}/coverage/summary.json`));
+    const summary = readJson(`${fixture.root}/coverage/summary.json`);
     const rows = query('SELECT * FROM manifest ORDER BY collector');
     assert.deepEqual(rows.map(row => [row.collector, row.status]),
         [['js', 'collected'], ['php', 'collected'], ['template', 'collected'], ['test-attribution', 'not_collected'], ['xml', 'collected']]);
@@ -869,7 +870,7 @@ test('inventory-only bindings and inline scripts leave mixed PHTML coverage to P
     const source = '<?php echo $cart; ?>\n<span data-bind="text: title"></span>\n<script>window.cart = true;</script>';
     fs.writeFileSync(path.join(fixture.root, 'src', file), source);
     const run = JSON.parse(read('run.json'));
-    run.sources['src/' + file] = createHash('sha256').update(source).digest('hex');
+    run.sources['src/' + file] = digest(source);
     fixture.json('coverage/run.json', run);
     const manifest = createManifest({source: path.join(fixture.root, 'src'), roots: run.roots});
     const templates = merge(manifest, []);
@@ -891,7 +892,7 @@ test('inventory-only bindings and inline scripts leave mixed PHTML coverage to P
         ['combined/language-template.html', 0, 0], ['tests/attempt-1.html', 1, 1]]) {
         const html = read(page);
         assert.match(html, /inventory only/i);
-        const data = JSON.parse(html.match(/id="coverage-data">([^<]+)/)[1]);
+        const data = directoryData(html);
         const entry = data.files.find(entry => entry.path === file);
         assert.deepEqual([entry.total, entry.covered, entry.partial], [total, covered, 1], page);
         const detail = read(path.join(path.dirname(page), entry.href));
@@ -905,7 +906,7 @@ test('inventory-only bindings and inline scripts leave mixed PHTML coverage to P
 test('the database checks inventory counts and zero hits before publishing', t => {
     const fixture = reports(t, 0);
     const file = 'coverage/templates/coverage-summary.json';
-    const report = JSON.parse(fs.readFileSync(path.join(fixture.root, file)));
+    const report = readJson(path.join(fixture.root, file));
     report.records = 0;
     for (const lines of [{}, {4: {hits: 1}}]) {
         report.templates[0].lineHits = lines;
@@ -920,7 +921,7 @@ test('the database checks inventory counts and zero hits before publishing', t =
 test('Alpine directives that can miss evaluations are listed as a template limitation', t => {
     const fixture = reports(t, 1);
     const file = `${fixture.root}/coverage/templates/coverage-summary.json`;
-    const templates = JSON.parse(fs.readFileSync(file));
+    const templates = readJson(file);
     templates.templates[0].measurementLimitations = ['Coverage for x-model can miss evaluations when markers are added after Alpine first binds the directive.'];
     fs.writeFileSync(file, JSON.stringify(templates));
     assert.equal(fixture.run(['--include-machine-report']).status, 0);
@@ -932,9 +933,9 @@ test('app/code modules are named as registered in etc/module.xml', t => {
     const fixture = reports(t, 1);
     fs.mkdirSync(`${fixture.root}/src/app/code/Acme/Shop/etc`, {recursive: true});
     fs.writeFileSync(`${fixture.root}/src/app/code/Acme/Shop/etc/module.xml`, '<config><module name="Acme_Store"/></config>');
-    const run = JSON.parse(fs.readFileSync(`${fixture.root}/coverage/run.json`));
+    const run = readJson(`${fixture.root}/coverage/run.json`);
     const file = 'src/app/code/Acme/Shop/etc/module.xml';
-    run.sources[file] = createHash('sha256').update(fs.readFileSync(path.join(fixture.root, file))).digest('hex');
+    run.sources[file] = digest(fs.readFileSync(path.join(fixture.root, file)));
     fixture.json('coverage/run.json', run);
     const result = fixture.run(['--include-machine-report']);
     assert.equal(result.status, 0, result.stderr);
@@ -1004,10 +1005,10 @@ test('percentage views compute each source as its report does', () => {
 test('the skill query for files no test reached skips partially covered files', t => {
     const fixture = reports(t, 1);
     const script = '/workspace/src/app/code/Acme/Shop/view/frontend/web/js/cart.js';
-    const final = JSON.parse(fs.readFileSync(`${fixture.root}/coverage/js/coverage-final.json`));
+    const final = readJson(`${fixture.root}/coverage/js/coverage-final.json`);
     final[script].f = {0: 0};
     fixture.json('coverage/js/coverage-final.json', final);
-    const summary = JSON.parse(fs.readFileSync(`${fixture.root}/coverage/js/coverage-summary.json`));
+    const summary = readJson(`${fixture.root}/coverage/js/coverage-summary.json`);
     summary.total.functions = {covered: 0, total: 1, pct: 0};
     fixture.json('coverage/js/coverage-summary.json', summary);
     fixture.json('coverage/php/line-coverage.json', {'app/code/Acme/Shop/Model/Cart.php': {12: 1}, 'app/code/Acme/Shop/Model/Order.php': {3: 0}});

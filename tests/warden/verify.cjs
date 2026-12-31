@@ -1,9 +1,16 @@
 // Copyright (c)  MageLens
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
+const {readJson: read} = require('@magelens/core/shared-coverage/v1/data');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+if (process.argv[2] === '--failed') {
+    const result = read(process.argv[3]);
+    assert.equal(result.totalFailed, 1);
+    assert.equal(result.totalPassed, Number(process.argv[4]));
+    return;
+}
+
 const browser = read(`coverage/${process.argv[3] || 'playwright'}-results.json`);
 assert.equal(browser.totalPassed, 1);
 assert.equal(browser.totalFailed, 0);

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const {projectFile} = require('./project-path.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
@@ -56,7 +57,7 @@ function workspace(t, change = () => {}) {
     };
     change(data);
     for (const [file, contents] of Object.entries(data)) write(file, contents);
-    return {script, read: name => JSON.parse(fs.readFileSync(`coverage/attribution/${name}.json`, 'utf8'))};
+    return {script, read: name => readJson(`coverage/attribution/${name}.json`)};
 }
 
 test('attribution lists the attempts that executed each unit and keeps shared work unattributed', t => {
@@ -72,7 +73,7 @@ test('attribution lists the attempts that executed each unit and keeps shared wo
     assert.deepEqual([summary.collectors.templates.status, summary.collectors.templates.records, summary.collectors.templates.unattributedRecords], ['collected', 2, 1]);
     assert.deepEqual(fixture.read('xml').files, {'app/code/Acme/Shop/etc/config.xml': {d1: {0: 2, 1: 2, unattributed: 1}, 'd3@frontend': {0: 1}}});
     assert.deepEqual([summary.collectors.xml.records, summary.collectors.xml.unattributedRecords, summary.collectors.xml.attributedUnits], [3, 1, 2]);
-    assert.deepEqual(JSON.parse(fs.readFileSync('coverage/attribution/index.json', 'utf8')), JSON.parse(JSON.stringify(summary)));
+    assert.deepEqual(readJson('coverage/attribution/index.json'), JSON.parse(JSON.stringify(summary)));
 });
 
 for (const [records, status] of [[0, 'inventory_only'], [1, 'collected']]) {
@@ -169,7 +170,7 @@ test('template records that carry their attempt ID are attributed to it, also wh
     });
     const summary = writeAttribution();
     assert.deepEqual([summary.collectors.templates.ambiguousRecords, summary.collectors.templates.unattributedRecords], [0, 1]);
-    assert.deepEqual(JSON.parse(fs.readFileSync('coverage/attribution/templates.json', 'utf8')).files['app/code/Acme/Shop/view/frontend/templates/cart.phtml'],
+    assert.deepEqual(readJson('coverage/attribution/templates.json').files['app/code/Acme/Shop/view/frontend/templates/cart.phtml'],
         {'binding:1': {2: 2, unattributed: 1}});
 });
 
@@ -191,7 +192,7 @@ test('wrapped Playwright template records use their attempt and title path when 
     });
     const summary = writeAttribution();
     assert.deepEqual([summary.collectors.templates.unattributedRecords, summary.collectors.templates.ambiguousRecords], [1, 0]);
-    assert.deepEqual(JSON.parse(fs.readFileSync('coverage/attribution/templates.json', 'utf8')).files['app/code/Acme/Shop/view/frontend/templates/cart.phtml'],
+    assert.deepEqual(readJson('coverage/attribution/templates.json').files['app/code/Acme/Shop/view/frontend/templates/cart.phtml'],
         {'binding:1': {1: 2, unattributed: 1}});
 });
 
@@ -205,6 +206,6 @@ test('Playwright template records match attempts when the testDir is not the pro
     });
     const summary = writeAttribution();
     assert.deepEqual([summary.collectors.templates.unattributedRecords, summary.collectors.templates.ambiguousRecords], [0, 0]);
-    assert.deepEqual(JSON.parse(fs.readFileSync('coverage/attribution/templates.json', 'utf8')).files['app/code/Acme/Shop/view/frontend/templates/cart.phtml'],
+    assert.deepEqual(readJson('coverage/attribution/templates.json').files['app/code/Acme/Shop/view/frontend/templates/cart.phtml'],
         {'binding:1': {1: 3}});
 });

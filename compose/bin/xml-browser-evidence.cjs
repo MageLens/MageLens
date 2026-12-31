@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const {newCoverageId, isCoverageId} = require('@magelens/core/browser-suite/v1');
@@ -37,7 +38,7 @@ function browserDirectory(run) {
 
 function recordXmlBrowserEvidence(entry) {
     validate(entry, false);
-    const run = fs.readFileSync('coverage/.active-run', 'utf8').trim();
+    const run = fs.readFileSync('coverage/.active-run', 'utf8');
     const directory = browserDirectory(run);
     fs.mkdirSync(directory, {recursive: true});
     fs.writeFileSync(`${directory}/${newCoverageId()}.json`, JSON.stringify({...entry, run}), {flag: 'wx'});
@@ -49,7 +50,7 @@ function readXmlBrowserEvidence(run) {
     if (!fs.existsSync(directory)) return [];
     return fs.readdirSync(directory).sort().map(file => {
         assert.ok(file.endsWith('.json') && isCoverageId(file.slice(0, -5)), 'Invalid browser XML record name');
-        return JSON.parse(fs.readFileSync(`${directory}/${file}`));
+        return readJson(`${directory}/${file}`);
     });
 }
 

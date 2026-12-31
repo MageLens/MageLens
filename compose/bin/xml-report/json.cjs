@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const {randomUUID} = require('node:crypto');
@@ -71,7 +72,7 @@ function readXmlJson(file, {omit = [], mapRecords = {}} = {}) {
         fs.readSync(fd, start);
         if (start.toString() !== prefix) {
             // Reports from older versions used one JSON.stringify call.
-            const report = JSON.parse(fs.readFileSync(file, 'utf8'));
+            const report = readJson(file);
             for (const key of omit) delete report[key];
             for (const [key, project] of Object.entries(mapRecords)) {
                 if (Array.isArray(report[key])) report[key] = report[key].map(project);

@@ -18,10 +18,11 @@ $commandId = $tool = $attempt = null;
 $startedAt = $_SERVER['REQUEST_TIME_FLOAT'] ?? microtime(true);
 if (PHP_SAPI === 'cli') {
     $invocation = getenv('MAGELENS_CLI_COVERAGE', true);
-    if (!is_string($invocation) || !preg_match('/^([a-f0-9]{32}):([a-f0-9]{32}):(magento|magerun)$/D', $invocation, $matches)) {
-        return;
-    }
-    [, $token, $commandId, $tool] = $matches;
+    if ($invocation === false) return;
+    $parts = explode(':', $invocation, 3);
+    if (count($parts) !== 3 || !Php\validId($parts[0]) || !Php\validId($parts[1])
+        || !in_array($parts[2], ['magento', 'magerun'], true)) return;
+    [$token, $commandId, $tool] = $parts;
     $attempt = getenv('MAGELENS_CLI_COVERAGE_ATTEMPT', true);
 
     // Child commands are outside this invocation and must not replace its record.

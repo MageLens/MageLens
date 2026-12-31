@@ -27,12 +27,8 @@ const UI_PROOF_THEMES = [
     'adminhtml/MageLens/ui-composer-proof' => 'vendor/magelens/ui-composer-proof',
 ];
 
-function verify(bool $condition, string $message): void
-{
-    if (!$condition) {
-        throw new RuntimeException($message);
-    }
-}
+use function MageLens\Core\PhpCoverage\V1\assertContract as verify;
+require_once '/opt/php-coverage/assert-contract.php';
 
 function prepareTree(UiComponentInterface $component): void
 {

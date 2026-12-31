@@ -138,9 +138,9 @@ jobs:
           CI_STEPS: ${{ toJSON(steps) }}
         run: |
           if [[ "$RUNNER_OS" == Windows && "${{ steps.windows.outcome }}" != success ]]; then
-            node tests/ci/evidence.cjs
+            bash tests/host-node tests/ci/evidence.cjs
           else
-            bash tests/ci/on-host.sh node tests/ci/evidence.cjs
+            bash tests/ci/on-host.sh bash tests/host-node tests/ci/evidence.cjs
           fi
       - name: Bound case artifact storage
         id: artifact-size

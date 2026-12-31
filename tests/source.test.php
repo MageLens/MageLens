@@ -8,10 +8,8 @@
 declare(strict_types=1);
 require (require __DIR__ . '/project-root.php') . '/docker/php/sync-source.php';
 
-function check(bool $condition, string $message): void
-{
-    if (!$condition) throw new RuntimeException($message);
-}
+use function MageLens\Core\PhpCoverage\V1\assertContract as check;
+require_once dirname(__DIR__) . '/node_modules/@magelens/core/php-coverage/v1/assert-contract.php';
 function put(string $root, string $file, string $content): void
 {
     if (!is_dir(dirname("$root/$file"))) mkdir(dirname("$root/$file"), 0755, true);

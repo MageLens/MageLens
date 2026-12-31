@@ -2,16 +2,16 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const {projectFile} = require('./project-path.cjs');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
 const {merge} = require(projectFile('bin/report-xml.cjs'));
 
 const [directory] = process.argv.slice(2);
 const results = new Map();
 for (const mode of ['expect-cache-only', 'collect', 'collect-warm']) {
-    const {files, sources, events, expected} = JSON.parse(fs.readFileSync(path.join(directory, mode + '-report.json')));
+    const {files, sources, events, expected} = readJson(path.join(directory, mode + '-report.json'));
     const run = path.basename(directory);
     const report = merge({id: 'native-ui-proof', run, files}, [{
         manifest: 'native-ui-proof', run, request: mode, readHook: true, events

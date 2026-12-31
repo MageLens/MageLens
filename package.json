@@ -12,7 +12,7 @@
   },
   "devDependencies": {
     "@cypress/code-coverage": "*",
-    "@magelens/core": "https://codeload.github.com/MageLens/Core/tar.gz/5fd6489ee7d7201f079dec8f8c13b3907f03f3c6",
+    "@magelens/core": "https://codeload.github.com/MageLens/Core/tar.gz/0d30e08744d87749991eaa192b11affad1a17f3a",
     "@magelens/magento-template-coverage": "2.1.7",
     "@playwright/test": "*",
     "cypress": "*",

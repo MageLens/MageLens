@@ -4,7 +4,7 @@
 
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {createHash} = require('node:crypto');
+const {digest: sourceDigest} = require('@magelens/core/istanbul-coverage/v1/artifacts');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -27,7 +27,7 @@ const excluded = modulePath + '/excluded.js';
 
 function inputs() {
     const source = Array.from({length: 90}, (_, i) => i === 0 ? '<script>unsafeExample()</script>' : '// fixture').join('\n');
-    const digest = createHash('sha256').update(source).digest('hex');
+    const digest = sourceDigest(source);
     const files = [script, duplicate, template, blank, missing, vendor, theme, excluded, modulePath + '/Test/fixture.php'];
     const run = {roots: ['app/code', 'app/design/frontend/Acme/active', 'vendor/acme/ui'],
         sources: Object.fromEntries(files.map(file => ['src/' + file, digest]))};
@@ -85,7 +85,7 @@ test('merged lines and descendant totals preserve mixed source, zero hits and mi
 test('XML directory totals use measured lines and retain unmeasured files', () => {
     const input = inputs();
     const xml = modulePath + '/etc/config.xml';
-    input.run.sources['src/' + xml] = createHash('sha256').update(input.source).digest('hex');
+    input.run.sources['src/' + xml] = sourceDigest(input.source);
     input.xml = [{path: xml, declarations: [{state: 'uncovered', startLine: 1, endLine: 1}], lines: {1: {state: 'covered', hits: 7},
         2: {state: 'uncovered', hits: 0}, 3: {state: 'unmeasured', hits: 0}}}];
     const result = buildCoverage(input);

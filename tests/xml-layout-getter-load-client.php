@@ -6,6 +6,8 @@
  */
 declare(strict_types=1);
 
+use MageLens\Core\PhpCoverage\V1 as Php;
+
 // Send the test-only entry point straight to the store's FPM worker. The
 // fixture stays outside the web root and uses the real collection prelude.
 function getterLoadRequest(array $parameters): array
@@ -44,10 +46,11 @@ function getterLoadRequest(array $parameters): array
 }
 
 if (realpath($argv[0] ?? '') !== __FILE__) return;
+require_once '/opt/php-coverage/index.php';
 
 $run = trim(file_get_contents('/coverage/.active-run'));
-if (!preg_match('/^[a-f0-9]{32}$/D', $run)) throw new RuntimeException('Fixture requires active collection');
-$manifest = json_decode(file_get_contents('/coverage/xml-collector.json'), true, flags: JSON_THROW_ON_ERROR);
+if (!Php\validId($run)) throw new RuntimeException('Fixture requires active collection');
+$manifest = Php\readJson('/coverage/xml-collector.json');
 if ($manifest['run'] !== $run || empty($manifest['layoutSources'])) throw new RuntimeException('Fixture requires XML layout declarations');
 $expected = $argv[1] ?? '0,0';
 $attempts = [];
@@ -68,7 +71,7 @@ for ($request = 0; $request < 3; $request++) {
     }
     $workers[] = $headers['x-fixture-worker'] ?? null;
     $id = $headers['x-magelens-response'] ?? '';
-    if (!preg_match('/^[a-f0-9]{32}$/D', $id)) throw new RuntimeException('Fixture did not enter the coverage collector');
+    if (!Php\validId($id)) throw new RuntimeException('Fixture did not enter the coverage collector');
     $attempts[$id] = $attempt;
 }
 if (count(array_unique($workers)) !== 1 || !ctype_digit($workers[0] ?? '')) {
@@ -83,7 +86,7 @@ $firstLines = null;
 foreach ($attempts as $id => $attempt) {
     $path = "/coverage/raw/php/$run/$id";
     if (is_file("$path.error") || is_file("$path.xml-error")) throw new RuntimeException('Getter fixture collection failed');
-    $record = json_decode(file_get_contents("$path.json"), true, flags: JSON_THROW_ON_ERROR);
+    $record = Php\readJson("$path.json");
     $pcovPath = is_file("$path.pcov") ? "$path.pcov" : "$path.pcov.gz";
     $php = pcov_record_load($pcovPath)['records'];
     $lines = [];

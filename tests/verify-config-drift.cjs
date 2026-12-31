@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson: read} = require('@magelens/core/shared-coverage/v1/data');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const {isDeepStrictEqual} = require('node:util');
 const [scenario, directory] = process.argv.slice(2);
-const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const run = read('coverage/run.json');
 const manifest = read('coverage/xml-manifest.json');
 const heading = manifest.files.flatMap(file => file.declarations).find(item => item.family === 'config'

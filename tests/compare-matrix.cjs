@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {jsonReader} = require('@magelens/core/shared-coverage/v1/data');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
@@ -32,7 +33,7 @@ function javascriptLines(coverage) {
 }
 const themeReports = [];
 const runs = directories.map(directory => {
-    const read = file => JSON.parse(fs.readFileSync(path.join(directory, file)));
+    const read = jsonReader(directory);
     execFileSync(process.execPath, [path.join(__dirname, 'verify-scenarios.cjs'), directory], {stdio: 'inherit'});
     const themePaths = read('project-fixtures.json').Application_Blog.themePaths;
     const theme = themePaths.includes('Hyva/default-csp') ? 'hyva' : 'luma';

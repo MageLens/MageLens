@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const {projectFile} = require('./project-path.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
@@ -77,7 +78,7 @@ dc() {
         *refresh-assets.sh) [[ "$TEST_FAILURE" != refresh-assets ]] || return 1 ;;
         *bin/prepare.cjs*) rm -rf coverage; mkdir coverage; test ! -L src/pub/media/coverage
             printf '{"runner":"${runner}","sources":{},"id":"%s"}' "$RUN_ID" > coverage/run.json ;;
-        exec\\ -T\\ runner\\ node\\ -p\\ *) [[ "$TEST_FAILURE" != run-id ]] || return 1; shift 3; "$@" ;;
+        exec\\ -T\\ runner\\ node\\ -p\\ *) [[ "$TEST_FAILURE" != run-id ]] || return 1; shift 3; NODE_PATH="$DISCOVERY_NODE_PATH" "$@" ;;
         # Like docker exec, cat forwards the FIFO through a pipe: on macOS Node misses the end of a FIFO read directly.
         *measure.cjs) [[ "$TEST_FAILURE" != writer ]] || return 1; cat | node "$MEASURE_SCRIPT" ;;
         *report-browser.cjs*) [[ "$TEST_FAILURE" != browser-report && "$TEST_FAILURE" != xml-report && "$TEST_FAILURE" != finalize && "$TEST_FAILURE" != tests+finalize ]] || return 1
@@ -183,7 +184,7 @@ test('Playwright keeps project fixtures and ignores obsolete sample data despite
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /Late Playwright config log/);
     assert.match(result.stdout, /Demo revisions.*"repository":"MageLens\/MageLens"/);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, 'coverage/project-fixtures.json'))), {
+    assert.deepEqual(readJson(path.join(result.directory, 'coverage/project-fixtures.json')), {
         Other_Module: {id: 12}
     });
     assert.match(result.calls, /demo Playwright bin\/run-playwright\.cjs/);
@@ -205,7 +206,7 @@ test('Playwright discovers project and installed module specs without their main
         }
     });
     assert.equal(result.status, 0, result.stderr);
-    const selection = JSON.parse(fs.readFileSync(path.join(result.directory, '.runtime/browser-spec-selection.json')));
+    const selection = readJson(path.join(result.directory, '.runtime/browser-spec-selection.json'));
     assert.equal(selection.runner, 'playwright');
     assert.equal(selection.schema, 1);
     assert.deepEqual(selection.specs, specs);
@@ -227,7 +228,7 @@ test('Cypress runs the configured custom spec while excluding the installed samp
             "module.exports.e2e.specPattern.push('custom-tests/*.cypress.js');\n");
     });
     assert.equal(result.status, 0, result.stderr);
-    const {digest, id, ...selection} = JSON.parse(fs.readFileSync(path.join(result.directory, '.runtime/browser-spec-selection.json')));
+    const {digest, id, ...selection} = readJson(path.join(result.directory, '.runtime/browser-spec-selection.json'));
     assert.match(digest, /^[0-9a-f]{64}$/);
     assert.ok(id);
     assert.deepEqual(selection, {
@@ -246,7 +247,7 @@ test('Cypress negated specPattern skips the installed sample and needs no demo f
             "module.exports.e2e.specPattern = ['**/*.cy.js', '!**/MageOS/Blog/Test/Cypress/blog.cy.js'];\n");
     });
     assert.equal(result.status, 0, result.stderr);
-    const {digest, id, ...selection} = JSON.parse(fs.readFileSync(path.join(result.directory, '.runtime/browser-spec-selection.json')));
+    const {digest, id, ...selection} = readJson(path.join(result.directory, '.runtime/browser-spec-selection.json'));
     assert.match(digest, /^[0-9a-f]{64}$/);
     assert.ok(id);
     assert.deepEqual(selection, {
@@ -355,7 +356,7 @@ test(`${runner}: demo install with only a custom spec runs without sample data`,
     assert.equal(read.status, 0, read.stderr);
     assert.match(result.calls, /collection\.php start/);
     assert.doesNotMatch(result.calls, /docker\/demo|demo (Cypress|Playwright)|demo-fixtures/);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, 'coverage/project-fixtures.json'))), {});
+    assert.deepEqual(readJson(path.join(result.directory, 'coverage/project-fixtures.json')), {});
 });
 
 for (const failure of ['xml-drift', 'finalize', 'interrupt', 'terminate', 'restore']) {
@@ -595,7 +596,7 @@ test(`${runner}: publishes complete reports after cleanup`, t => {
     assert.match(result.stdout, /Open the combined coverage report: http:\/\/custom.test:8080\/shop\/media\/coverage\/index.html/);
     assert.doesNotMatch(result.stdout, /Local report:/);
     assert.ok(result.calls.lastIndexOf('project-hooks.php cleanup') < result.calls.indexOf('report-url.php'));
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, 'coverage/suite-status.json'))), {run: runId, [runner]: 0, cli: 0});
+    assert.deepEqual(readJson(path.join(result.directory, 'coverage/suite-status.json')), {run: runId, [runner]: 0, cli: 0});
 });
 
 for (const failure of ['mount', 'warmup', 'interrupt', 'terminate', 'killed', 'signal', 'term-signal', 'run-id', 'php-report', 'xml-provenance', 'browser-report', 'xml-report', 'finalize', 'cleanup', 'url', 'staging', 'publish']) {
@@ -785,7 +786,7 @@ for (const [failure, suites] of [['tests', `the ${runner} suite`], ['cli', 'the 
         assert.equal(fs.readlinkSync(path.join(result.directory, 'src/pub/media/coverage')), '../../../coverage/.site');
         assert.match(result.stdout, /Open the combined coverage report: http:\/\/custom.test:8080/);
         assert.match(result.stderr, new RegExp(`Tests failed in ${suites}\\. The reports include their results\\.`));
-        assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, 'coverage/suite-status.json'))),
+        assert.deepEqual(readJson(path.join(result.directory, 'coverage/suite-status.json')),
             {run: runId, [runner]: failure === 'cli' ? 0 : 1, cli: failure === 'tests' ? 0 : 1});
         assert.equal(fs.existsSync(path.join(result.directory, '.runtime/hooks-active')), false);
     });
@@ -1001,7 +1002,7 @@ test('Cypress keeps raw counters and leaves all JavaScript exports to the verifi
     `, require.resolve('istanbul-lib-instrument'), require.resolve('@cypress/code-coverage/task'), source],
     {cwd: root, encoding: 'utf8'});
     assert.equal(result.status, 0, result.stderr);
-    const counters = JSON.parse(fs.readFileSync(path.join(root, '.nyc_output/out.json'), 'utf8'));
+    const counters = readJson(path.join(root, '.nyc_output/out.json'));
     assert.equal(counters[source].s[0], 1);
     const exports = path.join(root, 'coverage/js');
     assert.deepEqual(fs.existsSync(exports) ? fs.readdirSync(exports) : [], []);

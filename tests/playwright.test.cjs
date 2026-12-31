@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const {projectFile} = require('./project-path.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
@@ -128,7 +129,7 @@ test('Playwright report counts outcomes, including expected failures, and distin
     t.after(() => {process.chdir(cwd); fs.rmSync(root, {recursive: true, force: true});});
     process.chdir(root);
     fs.mkdirSync('coverage');
-    fs.writeFileSync('coverage/run.json', JSON.stringify({id: 'current-run'}));
+    fs.writeFileSync('coverage/run.json', JSON.stringify({id: 'a'.repeat(32)}));
     // [last result status, Playwright outcome, reported state]; test.fail() makes a failure expected.
     const states = [['passed', 'expected', 'passed'], ['failed', 'unexpected', 'failed'], ['timedOut', 'unexpected', 'failed'],
         ['interrupted', 'skipped', 'failed'], ['skipped', 'skipped', 'skipped'], [null, 'skipped', 'pending'],
@@ -139,8 +140,8 @@ test('Playwright report counts outcomes, including expected failures, and distin
         annotations: [{type: 'magelens-browser', description: JSON.stringify({name: 'chrome', version: '156.0.8078.80'})}]
     }))});
     reporter.onEnd({status: 'failed'});
-    const result = JSON.parse(fs.readFileSync('coverage/playwright-results.json'));
-    assert.equal(result.run, 'current-run');
+    const result = readJson('coverage/playwright-results.json');
+    assert.equal(result.run, 'a'.repeat(32));
     assert.equal(result.runner, 'playwright');
     assert.deepEqual(result.browser, {name: 'chrome', version: '156.0.8078.80'});
     assert.equal(result.totalTests, 9);

@@ -22,7 +22,7 @@ const initialValue = 'Fixture value';
 const readOnlyValue = 'Read-only fixture value';
 const proofDirectory = 'coverage/ui-browser-proof';
 const button = name => `button[data-index=${name}]`;
-const responseId = /^[a-f0-9]{32}$/;
+const {isCoverageId} = require('@magelens/core/browser-suite/v1/browser');
 const testValue = 'Browser fixture edit';
 const initialDisabled = 'magelens_ui_probe_host.magelens_ui_probe_host.host_fields.initial_disabled';
 const replacementButton = 'button[data-probe-replacement]';
@@ -80,4 +80,4 @@ const formEffects = [
 ];
 
 module.exports = {parent, menu, listingEffects, formEffects, columns, fields, provider, gridHead, columnLabels, rows,
-    input, readOnly, button, initialValue, readOnlyValue, proofDirectory, responseId, documentResponse, uiRequest, testValue, initialDisabled, replacementButton, registerReplacement};
+    input, readOnly, button, initialValue, readOnlyValue, proofDirectory, isCoverageId, documentResponse, uiRequest, testValue, initialDisabled, replacementButton, registerReplacement};

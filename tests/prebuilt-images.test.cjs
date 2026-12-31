@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {copyFixtureFiles} = require('@magelens/core/coverage-command/v1/contract');
 const {projectFile} = require('./project-path.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
@@ -68,7 +69,7 @@ test('rejects tags and malformed manifests', () => {
 });
 test('Core runner and PHP source changes invalidate their images; custom package dependencies do not', t => {
     const directory = temporary(t);
-    for (const file of ['dependencies.yaml', '.dockerignore', 'package.json', 'bin', 'docker']) fs.cpSync(path.join(root, file), path.join(directory, file), {recursive: true});
+    copyFixtureFiles(root, directory, ['dependencies.yaml', '.dockerignore', 'package.json', 'bin', 'docker']);
     const before = Object.fromEntries(kinds.map(kind => [kind, inputs(directory, kind)]));
     fs.appendFileSync(path.join(directory, 'package.json'), '\n');
     assert.equal(inputs(directory, 'runner-cypress'), before['runner-cypress']);
@@ -238,9 +239,7 @@ test('intentional expiration selects source builds through the installer on both
 
 function installationRetirementFixture(t) {
     const {directory, run} = prepareFixture(t);
-    for (const file of ['.dockerignore', 'docker', 'bin/sync-dependencies.cjs', 'bin/sync-runner-dependencies', 'bin/image-inputs.cjs']) {
-        fs.cpSync(path.join(root, file), path.join(directory, file), {recursive: true});
-    }
+    copyFixtureFiles(root, directory, ['.dockerignore', 'docker', 'bin/sync-dependencies.cjs', 'bin/sync-runner-dependencies', 'bin/image-inputs.cjs']);
     fs.writeFileSync(path.join(directory, 'package.json'), JSON.stringify({version: '2.0.1'}));
     const fixture = retentionFixture();
     const active = fixture.assets[101];
@@ -338,7 +337,7 @@ test('expiration confirmation rejects invalid retirement metadata', async () => 
 
 test('historical installer with latest-only lookup safely falls back to source build on non-latest releases', async t => {
     const directory = temporary(t);
-    for (const file of ['dependencies.yaml', '.dockerignore', 'bin', 'docker']) fs.cpSync(path.join(root, file), path.join(directory, file), {recursive: true});
+    copyFixtureFiles(root, directory, ['dependencies.yaml', '.dockerignore', 'bin', 'docker']);
     fs.writeFileSync(path.join(directory, 'package.json'), JSON.stringify({version: '1.9.2'}));
 
     // Historical 1.9.0-1.9.3 installer resolver querying latest
@@ -363,7 +362,7 @@ test('historical installer with latest-only lookup safely falls back to source b
 test('version-specific installer resolves exact release manifest and falls back on expired releases', async t => {
     const env = {MAGELENS_IMAGE_PLATFORM: 'linux/amd64', MAGELENS_RUNNER: 'cypress', MAGELENS_PHP_SERIES: '8.4'};
     const directory = temporary(t);
-    for (const file of ['dependencies.yaml', '.dockerignore', 'bin', 'docker']) fs.cpSync(path.join(root, file), path.join(directory, file), {recursive: true});
+    copyFixtureFiles(root, directory, ['dependencies.yaml', '.dockerignore', 'bin', 'docker']);
     fs.writeFileSync(path.join(directory, 'package.json'), JSON.stringify({version: '1.9.4'}));
 
     // Active version-specific manifest resolves image digests
@@ -407,9 +406,7 @@ test('multi-platform releases select native digests for both runners and retain 
 });
 test('installer pulls the saved PHP variant on Apple Silicon', t => {
     const {directory, run} = prepareFixture(t);
-    for (const file of ['.dockerignore', 'docker', 'bin/sync-dependencies.cjs', 'bin/sync-runner-dependencies', 'bin/image-inputs.cjs', 'package.json']) {
-        fs.cpSync(path.join(root, file), path.join(directory, file), {recursive: true});
-    }
+    copyFixtureFiles(root, directory, ['.dockerignore', 'docker', 'bin/sync-dependencies.cjs', 'bin/sync-runner-dependencies', 'bin/image-inputs.cjs', 'package.json']);
     const manifest = withPhp85(candidate());
     for (const entries of Object.values(manifest.platforms)) {
         for (const kind of [...kinds, 'php-8.5']) entries[kind].inputs = inputs(directory, kind);

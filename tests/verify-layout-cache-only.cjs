@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const {projectFile} = require('./project-path.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -10,10 +11,10 @@ const {merge} = require(projectFile('bin/report-xml.cjs'));
 const reportFile = path.resolve(process.argv[2] || 'coverage/xml/coverage.json');
 const coverage = path.dirname(path.dirname(reportFile));
 const root = path.dirname(coverage);
-const manifest = JSON.parse(fs.readFileSync(path.join(coverage, 'xml-manifest.json')));
+const manifest = readJson(path.join(coverage, 'xml-manifest.json'));
 const raw = path.join(coverage, 'raw/php');
 const records = fs.readdirSync(raw, {recursive: true}).filter(file => file.endsWith('.json'))
-    .map(file => JSON.parse(fs.readFileSync(path.join(raw, file))).xml)
+    .map(file => readJson(path.join(raw, file)).xml)
     .filter(record => record?.layoutLimitations?.includes('full-page-cache-origin'));
 assert.ok(records.length > 0, 'Native cache-only request is absent');
 const sources = Object.fromEntries(manifest.files.map(file => [file.path,

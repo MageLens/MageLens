@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const fs = require('node:fs');
 const path = require('node:path');
 const command = require('@magelens/core/coverage-command/v1');
@@ -51,7 +52,7 @@ function prepare({selectionId, plain = false, runtimeOnly = false, themeRoots} =
     const selectedBrowser = Object.keys(inputs).filter(file => scoped(file) && browserFile(file));
     const javascriptScope = createJavascriptScope(Object.keys(inputs).filter(scoped));
     const cachePath = '.runtime/instrumentation.json';
-    const cache = fs.existsSync(cachePath) ? JSON.parse(fs.readFileSync(cachePath)) : null;
+    const cache = fs.existsSync(cachePath) ? readJson(cachePath) : null;
     const signature = digest(JSON.stringify({roots: project.roots, config: readCoverageConfig(),
         sources: selectedBrowser.map(file => [file, inputs[file]]),
         tools: [__filename, require.resolve('./project.cjs'), require.resolve('./javascript-scope.cjs'), 'package-lock.json',
@@ -128,6 +129,6 @@ if (require.main === module) {
     const index = process.argv.indexOf('--selection');
     const selection = index < 0 ? undefined : command.selectedSuite(process.argv[index + 1], process.env.MAGELENS_RUNNER);
     prepare({selectionId: selection?.id, plain: process.argv.includes('--plain'), runtimeOnly: process.argv.includes('--runtime-only'),
-        themeRoots: themeOption < 0 ? undefined : JSON.parse(fs.readFileSync(process.argv[themeOption + 1], 'utf8'))});
+        themeRoots: themeOption < 0 ? undefined : readJson(process.argv[themeOption + 1])});
 }
 module.exports = {sourceHashes, checkBrowserRuntime, prepare};

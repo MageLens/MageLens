@@ -3,11 +3,11 @@
 // License: see LICENSE in the repository root.
 
 // Checks the published report of a run with one deliberately failing test (tests/fixtures/failed-run).
+const {jsonReader} = require('@magelens/core/shared-coverage/v1/data');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const path = require('node:path');
 
-const read = file => JSON.parse(fs.readFileSync(path.join('coverage', file), 'utf8'));
+const read = jsonReader('coverage');
 const {id: run, runner} = read('run.json');
 const label = runner === 'playwright' ? 'Playwright' : 'Cypress';
 const failed = 'fails after opening the storefront';

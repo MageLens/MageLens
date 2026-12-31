@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const {projectFile} = require('./project-path.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -171,7 +172,7 @@ async function verifyPlaywright() {
         const output = `${result.stdout || ''}\n${result.stderr || ''}`;
         assert.equal(result.status, 1, `Expected intentional Playwright failures.\n${output}`);
         const attempts = filesBelow(path.join(project, 'coverage/raw/attempts'))
-            .map(file => JSON.parse(fs.readFileSync(file, 'utf8')));
+            .map(file => readJson(file));
         assert.deepEqual(attempts.map(attempt => [attempt.spec, attempt.outcome]).sort(), [
             ['01-passing.spec.cjs', 'passed'],
             ['02-failing.spec.cjs', 'failed'],
@@ -179,7 +180,7 @@ async function verifyPlaywright() {
             ['03-lifecycle.spec.cjs', 'skipped']
         ]);
 
-        const report = JSON.parse(fs.readFileSync(path.join(project, 'results.json'), 'utf8'));
+        const report = readJson(path.join(project, 'results.json'));
         const lifecycle = report.suites.find(suite => suite.file === '03-lifecycle.spec.cjs');
         const resultFor = title => lifecycle.specs.find(spec => spec.title === title).tests[0].results[0];
         const slow = resultFor('slow snapshot does not mask assertion');
@@ -304,8 +305,10 @@ describe('module spec path anchor', () => {
     it('passes', () => {});
 });
 `);
-        const cypress = require('cypress');
-        const result = await cypress.run({project, browser: 'chrome-for-testing', headed: true, runnerUi: process.env.MAGELENS_CYPRESS_RUNNER_UI !== 'false'});
+        const {launchCypress} = require('@magelens/core/browser-runner/v1');
+        const result = await launchCypress(require('cypress'), {
+            project, runnerUi: process.env.MAGELENS_CYPRESS_RUNNER_UI !== 'false'
+        });
         assert.equal(result.totalTests, 3, JSON.stringify({totalTests: result.totalTests, failures: result.failures}));
         assert.equal(result.totalFailed, 1, JSON.stringify({totalFailed: result.totalFailed, failures: result.failures}));
         assert.equal(result.totalPassed, 2, JSON.stringify({totalPassed: result.totalPassed}));

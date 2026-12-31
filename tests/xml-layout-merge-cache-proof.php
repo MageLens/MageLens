@@ -5,6 +5,11 @@
  * License: see LICENSE in the repository root.
  */
 declare(strict_types=1);
+
+use MageLens\Core\PhpCoverage\V1 as Php;
+
+require_once '/opt/php-coverage/index.php';
+
 require '/var/www/html/app/bootstrap.php';
 $hooks = dirname(getenv('MAGELENS_XML_HOOKS') ?: (require __DIR__ . '/project-root.php') . '/docker/php/xml-hooks.php');
 require $hooks . '/xml-hooks.php';
@@ -31,7 +36,7 @@ $seed = in_array('--seed', $argv, true);
 $nativeOnly = in_array('--without-collector', $argv, true);
 if (!in_array($mode, ['cold', 'package', 'merge', 'schedule', 'stale-provider'], true)) throw new RuntimeException('Unknown layout cache proof mode');
 $nonce = getenv('MAGELENS_LAYOUT_CACHE_PROOF') ?: bin2hex(random_bytes(16));
-if (!preg_match('/^[a-f0-9]{32}$/D', $nonce)) throw new RuntimeException('Invalid isolated cache identity');
+if (!Php\validId($nonce)) throw new RuntimeException('Invalid isolated cache identity');
 $keys = [];
 if (!$seed && $mode !== 'cold') {
     $process = proc_open([PHP_BINARY, __FILE__, $mode, '--seed', '--without-collector'],

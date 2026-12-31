@@ -6,6 +6,10 @@
  */
 declare(strict_types=1);
 
+use MageLens\Core\PhpCoverage\V1 as Php;
+
+require_once '/opt/php-coverage/index.php';
+
 $file = '/var/www/html/app/etc/config.php';
 $backup = $file . '.magelens-cache-proof';
 switch ($argv[1] ?? '') {
@@ -46,10 +50,10 @@ switch ($argv[1] ?? '') {
     case 'check-php':
         require_once '/opt/pcov-tools/pcov_manifest_tools.php';
         $run = $argv[2] ?? '';
-        if (!preg_match('/^[a-f0-9]{32}$/D', $run)) throw new InvalidArgumentException('Invalid fixture run ID');
+        if (!Php\validId($run)) throw new InvalidArgumentException('Invalid fixture run ID');
         $uncertain = 0;
         foreach (glob("/coverage/raw/php/$run/*.json") as $file) {
-            $request = json_decode(file_get_contents($file), true, flags: JSON_THROW_ON_ERROR);
+            $request = Php\readJson($file);
             parse_str(parse_url($request['uri'] ?? '', PHP_URL_QUERY) ?? '', $query);
             if (($query['proof'] ?? null) !== 'uncertain') continue;
             $pcov = pcov_record_load(substr($file, 0, -5) . '.pcov');

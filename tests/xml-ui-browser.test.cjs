@@ -6,7 +6,22 @@ const {projectFile} = require('./project-path.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {installUiBrowserObserver} = require(projectFile('bin/xml-ui-browser.cjs'));
-const {correlateBrowserEvidence} = require(projectFile('bin/xml-browser-evidence.cjs'));
+const {correlateBrowserEvidence, recordXmlBrowserEvidence} = require(projectFile('bin/xml-browser-evidence.cjs'));
+
+test('browser XML recording validates the complete active run token before writing', t => {
+    const fs = require('node:fs');
+    const cwd = process.cwd();
+    const root = require('@magelens/core/coverage-command/v1/contract').temporaryCheckout(t, 'active-token-');
+    process.chdir(root);
+    t.after(() => process.chdir(cwd));
+    fs.mkdirSync('coverage');
+    const entry = {type: 'ui-rendered', response: '1'.repeat(32), identity: 'example'};
+    fs.writeFileSync('coverage/.active-run', 'a'.repeat(32) + '\n');
+    assert.throws(() => recordXmlBrowserEvidence(entry), /Invalid browser XML run/);
+    assert.ok(!fs.existsSync('coverage/raw'));
+    fs.writeFileSync('coverage/.active-run', 'a'.repeat(32));
+    assert.equal(recordXmlBrowserEvidence(entry), null);
+});
 
 const formButton = 'form.button.clicked';
 const providerName = 'listing.data_source';

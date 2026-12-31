@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const fs = require('node:fs');
 const {browserIdentityFixture, isCoverageId, observeApplicationErrors, withPlaywrightCoverage} = require('@magelens/core/browser-suite/v1');
 const path = require('node:path');
@@ -27,7 +28,7 @@ function playwrightSpecPath(testInfo) {
 
 function snapshotMetadata(testInfo, pageIndex, phase, reason) {
     let runId = 'run-unknown';
-    try { runId = JSON.parse(fs.readFileSync(path.resolve(testInfo.config.rootDir, 'coverage/run.json'))).id || runId; }
+    try { runId = readJson(path.resolve(testInfo.config.rootDir, 'coverage/run.json')).id || runId; }
     catch { /* Keep the diagnostic useful when collection metadata is unavailable. */ }
     const titlePath = testInfo.titlePath;
     const spec = playwrightSpecPath(testInfo);

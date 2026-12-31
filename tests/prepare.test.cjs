@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson: read} = require('@magelens/core/shared-coverage/v1/data');
 const {projectFile} = require('./project-path.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
@@ -29,7 +30,6 @@ function fixture(t) {
     write(`src/${base}/Example.php`, '<?php echo 42;');
     return {root, base, write};
 }
-const read = file => JSON.parse(fs.readFileSync(file));
 
 test('prepared Hyvä property bindings work before attaching the coverage observer', async t => {
     const {base, write} = fixture(t);

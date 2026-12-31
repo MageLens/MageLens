@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const {suite} = require('./cli-fixture.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
@@ -9,15 +10,19 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {spawnSync} = require('node:child_process');
 
-test('native cron proof uses the locked Core package outside the runner volume', t => {
+test('native cron proof uses the verified Core archive outside the runner volume', t => {
     const {root, write} = suite(t);
-    const core = path.resolve(__dirname, '../node_modules/@magelens/core');
-    // Keep this fixture offline, using the same installed package as the integration suite.
-    write('.runtime/lock/package.json', JSON.stringify({name: 'cron-host', dependencies: {'@magelens/core': 'file:' + core}}));
-    const options = {cwd: root, encoding: 'utf8', env: {...process.env, NODE_PATH: '', npm_config_offline: 'true'}};
-    const lock = spawnSync('npm', ['install', '--prefix', '.runtime/lock', '--package-lock-only', '--ignore-scripts'], options);
-    assert.equal(lock.status, 0, lock.stderr);
-    for (const file of ['project-path.cjs', 'verify-cron-native.cjs', 'e2e-xml-proofs.sh'])
+    const {dependencyFixture, seedHostTools} = require('@magelens/core/coverage-command/v1/contract');
+    const {projectFile} = require('./project-path.cjs');
+    const {configured, select, yaml} = dependencyFixture(projectFile());
+    const {digest} = seedHostTools(root, configured('CORE_REVISION'));
+    write('dependencies.yaml', select(yaml, {CORE_SHA512: digest}));
+    write('bin/dependencies', fs.readFileSync(projectFile('bin/dependencies')));
+    write('bin/wget', '#!/bin/sh\nexit 1\n');
+    fs.chmodSync(path.join(root, 'bin/wget'), 0o755);
+    const options = {cwd: root, encoding: 'utf8', env: {...process.env, NODE_PATH: '', TMPDIR: root,
+        PATH: path.join(root, 'bin') + path.delimiter + process.env.PATH, XDG_CACHE_HOME: root}};
+    for (const file of ['project-path.cjs', 'verify-cron-native.cjs', 'host-node'])
         write('tests/' + file, fs.readFileSync(path.join(__dirname, file)));
     write('src/app/code/MageLens/Compatibility/Test/Cli/compatibility.test.cjs', `
 const {test, magento, magerun} = require('../../../../../../../cli/support.cjs');
@@ -26,14 +31,14 @@ test('MageRun cron job', () => magerun(['sys:cron:run', 'probe']));
 `);
     write('bin/application-compose', '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> commands\n');
     fs.chmodSync(path.join(root, 'bin/application-compose'), 0o755);
-    const result = spawnSync('bash', ['-euc', 'source tests/e2e-xml-proofs.sh; prove_native_cron "$PWD/.runtime/lock"'], options);
+    const result = spawnSync('bash', ['tests/host-node', 'tests/verify-cron-native.cjs'], options);
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /PASS native Magento cron job\nPASS native MageRun cron job/);
     const commands = fs.readFileSync(path.join(root, 'commands'), 'utf8');
     assert.match(commands, /php bin\/magento .* cron:run\n/);
     assert.match(commands, /php bin\/n98-magerun2.phar .* sys:cron:run probe\n/);
     assert.ok(!fs.existsSync(path.join(root, 'node_modules')));
-    assert.deepEqual(fs.readdirSync(path.join(root, '.runtime')), ['lock']);
+    assert.deepEqual(fs.readdirSync(root).filter(name => name.startsWith('core-node.')), []);
 });
 
 test('CLI relay preserves arguments and routes runner-independent specs through the same PHP executor', t => {
@@ -43,12 +48,13 @@ test('CLI relay preserves arguments and routes runner-independent specs through 
     fixture.write('src/app/code/Example/Module/etc/module.xml', '<module name="Example_Module"/>');
     fixture.write('src/app/code/Example/Module/Test/Cli/example.test.cjs', `
 const assert = require('node:assert/strict');
+const {isCoverageId} = require('@magelens/core/browser-suite/v1/browser');
 const {test, magento} = require('../../../../../../../cli/support.cjs');
 test('module command', async () => {
     const args = ['cron:run', '--group=example', 'literal spaces " and $'];
     const result = await magento(args, {timeout: 7500});
     const {attempt, ...request} = JSON.parse(result.stdout);
-    assert.match(attempt, /^[a-f0-9]{32}$/);
+    assert.ok(isCoverageId(attempt));
     assert.deepEqual(request, {run: 'a'.repeat(32), tool: 'magento', args, timeout: 7500});
     process.stdout.write('Test diagnostics go to stderr.\\n');
 });
@@ -95,11 +101,11 @@ test('fails after a command', async () => {
 `);
     const result = fixture.run();
     assert.equal(result.status, 1, result.stderr || result.error?.message);
-    const sent = JSON.parse(fs.readFileSync(path.join(fixture.root, 'coverage/sent.json'), 'utf8'));
+    const sent = readJson(path.join(fixture.root, 'coverage/sent.json'));
     assert.equal(sent[0], sent[1]);
     assert.notEqual(sent[1], sent[2]);
     const attempts = fs.readdirSync(path.join(fixture.root, 'coverage/raw/attempts'))
-        .map(file => JSON.parse(fs.readFileSync(path.join(fixture.root, 'coverage/raw/attempts', file), 'utf8')));
+        .map(file => readJson(path.join(fixture.root, 'coverage/raw/attempts', file)));
     assert.deepEqual(attempts.map(attempt => [attempt.id, attempt.runner, attempt.spec, attempt.test, attempt.retry, attempt.outcome]).sort(),
         [[sent[0], 'cli', 'cli/e2e/attempts.test.cjs', ['runs two commands'], 0, 'passed'],
             [sent[2], 'cli', 'cli/e2e/attempts.test.cjs', ['fails after a command'], 0, 'failed']].sort());
@@ -124,9 +130,9 @@ test('runs next', async () => {
 });
 `);
     assert.equal(fixture.run().status, 1);
-    const sent = JSON.parse(fs.readFileSync(path.join(fixture.root, 'coverage/sent.json'), 'utf8'));
+    const sent = readJson(path.join(fixture.root, 'coverage/sent.json'));
     const attempts = Object.fromEntries(fs.readdirSync(path.join(fixture.root, 'coverage/raw/attempts'))
-        .map(file => JSON.parse(fs.readFileSync(path.join(fixture.root, 'coverage/raw/attempts', file), 'utf8')))
+        .map(file => readJson(path.join(fixture.root, 'coverage/raw/attempts', file)))
         .map(attempt => [attempt.test[0], attempt]));
     assert.deepEqual(sent, [attempts['fails while a second command is queued'].id, attempts['runs next'].id]);
     assert.deepEqual([attempts['fails while a second command is queued'].outcome, attempts['runs next'].outcome], ['failed', 'passed']);
@@ -150,9 +156,9 @@ test('runs next', async () => {
 });
 `);
     assert.equal(fixture.run().status, 0);
-    const sent = JSON.parse(fs.readFileSync(path.join(fixture.root, 'coverage/sent.json'), 'utf8'));
+    const sent = readJson(path.join(fixture.root, 'coverage/sent.json'));
     const attempts = Object.fromEntries(fs.readdirSync(path.join(fixture.root, 'coverage/raw/attempts'))
-        .map(file => JSON.parse(fs.readFileSync(path.join(fixture.root, 'coverage/raw/attempts', file), 'utf8')))
+        .map(file => readJson(path.join(fixture.root, 'coverage/raw/attempts', file)))
         .map(attempt => [attempt.test[0], attempt.id]));
     assert.deepEqual(sent, {first: attempts['starts a chain'], chained: attempts['starts a chain'], next: attempts['runs next']});
 });

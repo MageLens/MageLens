@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson: read} = require('@magelens/core/shared-coverage/v1/data');
 const {projectRoot} = require('../project-path.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -13,7 +14,6 @@ const {validateSnapshot, compareThemes} = require('./report-equivalence.cjs');
 const {snapshotFile, xmlFile, readProjection} = require('./report-artifact.cjs');
 const {provenance, verifyRegressions} = require('@magelens/core/browser-runner');
 const {configuration: previewConfiguration, verifyEvidence: verifyPreviewEvidence} = require('./dependency-previews.cjs');
-const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 function verifyCase(entry, evidence, directory, context) {
     verifyPreviewEvidence(context.previews || {}, evidence.dependencyPreviews || {});
     for (const key of ['id', 'os', 'platform', 'theme', 'runner']) assert.equal(evidence[key], entry[key], key);

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -14,6 +15,11 @@ for (const failure of ['', 'isolation', 'magento/hyva/cypress', 'mageos/hyva/pla
         const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-matrix-test-'));
         t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
         fs.mkdirSync(path.join(directory, 'tests/ci'), {recursive: true});
+        fs.mkdirSync(path.join(directory, 'compose/bin'), {recursive: true});
+        fs.copyFileSync(path.join(__dirname, 'host-node'), path.join(directory, 'tests/host-node'));
+        for (const file of ['bin/dependencies', 'dependencies.yaml']) {
+            fs.copyFileSync(require('./project-path.cjs').projectFile(file), path.join(directory, 'compose', file));
+        }
         fs.copyFileSync(path.join(__dirname, 'ci/cases.cjs'), path.join(directory, 'tests/ci/cases.cjs'));
         fs.copyFileSync(path.join(__dirname, 'e2e-matrix.sh'), path.join(directory, 'tests/e2e-matrix.sh'));
         fs.writeFileSync(path.join(directory, 'tests/project-isolation.sh'), 'touch isolation-ran\n[[ "$TEST_FAILURE" != isolation ]]\n');
@@ -29,6 +35,8 @@ printf '%s %s\\n' "$combination" "$MAGELENS_E2E_PHP" >> calls
 printf '/reports/%s\\n' "$combination" > "$MAGELENS_E2E_RESULT_FILE"
 `);
         fs.writeFileSync(path.join(directory, 'tests/compare-matrix.cjs'), `
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
+require('node:assert/strict').equal(readJson(process.env.MAGELENS_MATRIX_REPORT).status, 'running');
 require('node:fs').writeFileSync(process.env.MAGELENS_MATRIX_REPORT, JSON.stringify({passed: true, reports: process.argv.slice(2)}));
 `);
         const report = path.join(directory, 'comparison.json');
@@ -44,7 +52,7 @@ require('node:fs').writeFileSync(process.env.MAGELENS_MATRIX_REPORT, JSON.string
         assert.deepEqual(fs.readFileSync(path.join(directory, 'calls'), 'utf8').trim().split('\n'),
             expected.map(combination => `${combination} ${php85.includes(combination) ? '8.5' : '8.4'}`));
         assert.deepEqual(fs.readdirSync(scratch), []);
-        const comparison = JSON.parse(fs.readFileSync(report));
+        const comparison = readJson(report);
         assert.equal(comparison.passed, !failure);
         if (failure) assert.equal(comparison.status, 'installation-failed');
         else assert.deepEqual(comparison.reports, expected.map(combination => `/reports/${combination}`));

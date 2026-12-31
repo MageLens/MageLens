@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {copyFixtureFiles} = require('@magelens/core/coverage-command/v1/contract');
+const {jsonReader} = require('@magelens/core/shared-coverage/v1/data');
 const {projectFile} = require('./project-path.cjs');
 // Isolated browser regression: ./bin/application-compose exec -T runner node tests/warmup-browser.cjs
 const assert = require('node:assert/strict');
@@ -68,7 +70,7 @@ function write(file, text) {
     fs.mkdirSync(path.dirname(path.join(scratch, file)), {recursive: true});
     fs.writeFileSync(path.join(scratch, file), text);
 }
-function read(file) { return JSON.parse(fs.readFileSync(path.join(scratch, file))); }
+const read = jsonReader(scratch);
 
 async function browser(warmup, shouldFail = false) {
     try {
@@ -88,9 +90,7 @@ async function browser(warmup, shouldFail = false) {
 
 (async () => {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    for (const file of ['cypress.config.cjs', 'bin', 'cypress/support', 'cypress/warmup']) {
-        fs.cpSync(path.join(root, file), path.join(scratch, file), {recursive: true});
-    }
+    copyFixtureFiles(root, scratch, ['cypress.config.cjs', 'bin', 'cypress/support', 'cypress/warmup']);
     fs.symlinkSync(path.dirname(path.dirname(require.resolve('cypress/package.json'))), path.join(scratch, 'node_modules'));
     write('coverage/project-fixtures.json', JSON.stringify({Admin: {warmupPaths: ['/admin-login/']}}));
     write('coverage/run.json', JSON.stringify({id: 'a'.repeat(32)}));

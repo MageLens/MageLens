@@ -37,10 +37,8 @@ class SeparateConcrete extends Shared {}
 class Nested implements Outer { public function __construct(public First $dependency) {} }
 class Throws implements Failing { public function __construct(Second $dependency) { throw new \RuntimeException('proof failure'); } }
 
-function check(bool $ok, string $description): void
-{
-    if (!$ok) throw new \RuntimeException($description);
-}
+use function MageLens\Core\PhpCoverage\V1\assertContract as check;
+require_once '/opt/php-coverage/assert-contract.php';
 
 if ($proof) {
     $frames = $observed = [];

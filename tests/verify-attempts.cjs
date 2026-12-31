@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson, jsonReader} = require('@magelens/core/shared-coverage/v1/data');
 const {projectFile} = require('./project-path.cjs');
 // Checks the test attempt records of a passing E2E run and the attempt IDs in its PHP records.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const read = file => JSON.parse(fs.readFileSync(path.join('coverage', file), 'utf8'));
+const read = jsonReader('coverage');
 const {id: run, runner} = read('run.json');
 const browser = read(`${runner}-results.json`);
 const cli = read('cli-results.json');
@@ -54,7 +55,7 @@ for (const file of fs.readdirSync('coverage/raw/javascript-attempts')) {
     assert.ok(attempts.get(path.basename(file, '.json'))?.runner === runner, 'JavaScript counters of an unknown attempt');
     mergeCounters(javascript, read(`raw/javascript-attempts/${file}`));
 }
-const aggregate = JSON.parse(fs.readFileSync('.nyc_output/out.json', 'utf8'));
+const aggregate = readJson('.nyc_output/out.json');
 let statements = 0;
 for (const [file, {s, f, b}] of Object.entries(aggregate)) {
     const attributed = javascript[file] || {};

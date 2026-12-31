@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const {projectFile} = require('./project-path.cjs');
 const fs = require('node:fs');
 const {temporaryCheckout} = require('@magelens/core/coverage-command/v1/contract');
@@ -46,7 +47,7 @@ console.log(JSON.stringify({code: request.tool === 'magerun' ? 2 : 0, stderr: ''
     return {root, write, run: () => spawnSync('bash', ['bin/cli-relay'], {
         cwd: root, encoding: 'utf8', timeout: 5000,
         env: {...process.env, NODE_PATH: path.dirname(path.dirname(require.resolve('playwright/package.json')))},
-    }), results: () => JSON.parse(fs.readFileSync(path.join(root, 'coverage/cli-results.json'), 'utf8'))};
+    }), results: () => readJson(path.join(root, 'coverage/cli-results.json'))};
 }
 
 module.exports = {suite};

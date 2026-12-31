@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace MageLens\XmlCoverage;
 
+use MageLens\Core\PhpCoverage\V1 as Php;
 use Magento\Framework\App\Cache\Type\Config;
 use Magento\Framework\App\State;
 use Magento\Framework\Cache\Frontend\Decorator\Bare;
@@ -32,7 +33,8 @@ final class UiOrigin
 
     public function __construct(private array $instances, private ?string $run)
     {
-        if ($run !== null && !preg_match('~^[a-f0-9]{32}$~D', $run)) {
+        require_once '/opt/php-coverage/index.php';
+        if ($run !== null && !Php\validId($run)) {
             throw new \RuntimeException('Invalid UI coverage run');
         }
         $this->documents = new \WeakMap();
@@ -196,7 +198,7 @@ final class UiOrigin
         if ($error || !is_string($result)) return;
         $file = $this->proofFile($name, $result);
         if ($file === null || !is_file($file)) return;
-        $proof = json_decode((string) file_get_contents($file), true, flags: JSON_THROW_ON_ERROR);
+        $proof = Php\readJson($file);
         if (isset($proof['failure'])) {
             $this->proofs[$name] = $proof;
             return;
@@ -222,7 +224,7 @@ final class UiOrigin
         try {
             if (!flock($lock, LOCK_EX)) return;
             if (is_file($file)) {
-                $previous = json_decode((string) file_get_contents($file), true, flags: JSON_THROW_ON_ERROR);
+                $previous = Php\readJson($file);
                 if ($previous === $proof || isset($previous['failure'])) return;
                 $proof = ['failure' => 'The same native cache payload was produced by different UI source traces'];
                 $this->proofs[$name] = $proof;

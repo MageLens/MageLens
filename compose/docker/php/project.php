@@ -1,15 +1,19 @@
 <?php
 /*
- * SPDX-FileCopyrightText: Private Entrepreneur Vitalii Boiko
+ * Copyright (c)  MageLens
  * SPDX-License-Identifier: Elastic-2.0
  * License: see LICENSE in the repository root.
  */
 
 declare(strict_types=1);
 
+use MageLens\Core\PhpCoverage\V1 as Php;
+
+require_once '/opt/php-coverage/index.php';
+
 function project(): array
 {
-    return json_decode(file_get_contents('/application/project.json'), true, flags: JSON_THROW_ON_ERROR);
+    return Php\readJson('/application/project.json');
 }
 
 if (realpath($_SERVER['SCRIPT_FILENAME']) === __FILE__) {

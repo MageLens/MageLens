@@ -4,6 +4,7 @@
 
 // Writes coverage/report.sqlite from the collector exports of a finished run
 // (docs/coverage.md#coverage-database). The schema lives in report-schema.sql.
+const {readJson, jsonReader} = require('@magelens/core/shared-coverage/v1/data');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -139,7 +140,7 @@ function writeAttribution(database, directory, run, xml) {
         addManifest.run('test-attribution', 'not_collected', scope, '[]', '[]');
         return;
     }
-    const index = JSON.parse(fs.readFileSync(file('index.json'), 'utf8'));
+    const index = readJson(file('index.json'));
     assert.equal(index.run, run.id, 'Test attribution belongs to another run');
     const addAttempt = database.prepare('INSERT INTO attempts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     index.attempts.forEach((attempt, position) => addAttempt.run(position, attempt.id, attempt.runner, attempt.spec, JSON.stringify(attempt.test),
@@ -150,7 +151,7 @@ function writeAttribution(database, directory, run, xml) {
     // Lines as the XML report paints them (bin/report-xml.cjs).
     const xmlLines = new Map(xml.files.flatMap(xmlFile => xmlFile.declarations.map(item => [item.id, {start: item.startLine, end: item.highlightEndLine ?? item.endLine}])));
     for (const collector of ['php', 'javascript', 'templates', 'xml']) {
-        const attribution = JSON.parse(fs.readFileSync(file(`${collector}.json`), 'utf8'));
+        const attribution = readJson(file(`${collector}.json`));
         assert.equal(attribution.run, run.id, `The ${collector} attribution belongs to another run`);
         for (const [sourceFile, units] of Object.entries(attribution.files)) {
             for (const [unit, owners] of Object.entries(units)) {
@@ -245,7 +246,7 @@ function checkTotals(database, source, expected, inventory) {
 }
 
 function writeDatabase({directory = 'coverage', root = '.', measured = false, partial = false, run, generatedAt, php, js, templates, templateLimitations, xml}) {
-    const read = require('@magelens/core/shared-coverage/v1/data').jsonReader(directory);
+    const read = jsonReader(directory);
     // Only the private fallback can omit collectors. Finalization still requires all four.
     if (!partial) assert.ok(!run.incomplete && php && js && templates && xml, 'Incomplete coverage reports');
     const failures = [];

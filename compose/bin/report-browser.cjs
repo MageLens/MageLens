@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson, jsonReader} = require('@magelens/core/shared-coverage/v1/data');
 const fs = require('node:fs');
 const {inventoryNote} = require('./template-report.cjs');
 const {merge, readRecords} = require('@magelens/magento-template-coverage');
@@ -14,7 +15,7 @@ const {isCoverageExcluded} = require('./project.cjs');
 const {checkSources, suiteOutcome, recordBrowserValidation} = require('./check-coverage-inputs.cjs');
 const {browserEvidence} = require('./test-attempts.cjs');
 const {checkBrowserRuntime} = require('./prepare.cjs');
-const read = require('@magelens/core/shared-coverage/v1/data').jsonReader('coverage');
+const read = jsonReader('coverage');
 const run = read('run.json');
 const machine = process.argv.includes('--include-machine-report');
 const workflow = machine || Boolean(run.incomplete) || fs.existsSync('coverage/suite-status.json');
@@ -32,7 +33,7 @@ function excludeSkippedPages(actual, skipped) {
     for (const id of skipped) {
         const file = `coverage/raw/javascript-attempts/${id}.json`;
         if (!fs.existsSync(file)) continue; // An attempt without hits has no sparse counters.
-        for (const [script, hit] of Object.entries(JSON.parse(fs.readFileSync(file)))) {
+        for (const [script, hit] of Object.entries(readJson(file))) {
             if (isCoverageExcluded(script)) continue;
             const data = actual.fileCoverageFor(script);
             for (const type of ['s', 'f']) {

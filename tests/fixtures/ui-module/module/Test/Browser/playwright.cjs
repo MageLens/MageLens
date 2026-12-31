@@ -5,7 +5,7 @@
 const fs = require('node:fs');
 const {expect} = require('@playwright/test');
 const {parent, menu, gridHead, columnLabels, rows, input, readOnly, button, initialValue, readOnlyValue,
-    proofDirectory, responseId, documentResponse, uiRequest, testValue,
+    proofDirectory, isCoverageId, documentResponse, uiRequest, testValue,
     initialDisabled, replacementButton, registerReplacement} = require('./journey.cjs');
 
 function waitForUiResponse(page, purpose) {
@@ -16,14 +16,14 @@ async function responseIdFor(pending, collect) {
     const response = await pending;
     expect(response.status()).toBe(200);
     const id = await response.headerValue('x-magelens-response');
-    if (collect) expect(id).toMatch(responseId);
+    if (collect) expect(isCoverageId(id)).toBe(true);
     else expect(id).toBeNull();
     return id;
 }
 
 async function pageResponse(page, collect) {
     const id = await page.evaluate(documentResponse);
-    if (collect) expect(id).toMatch(responseId);
+    if (collect) expect(isCoverageId(id)).toBe(true);
     else expect(id).toBeUndefined();
     return id;
 }

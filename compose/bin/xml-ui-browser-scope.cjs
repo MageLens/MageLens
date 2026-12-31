@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const types = new Set(['ui-constructed', 'ui-rendered', 'ui-action-invoked', 'ui-reloaded']);
 
 function loadUiBrowserScope(run) {
     if (!run || !fs.existsSync('coverage/xml-manifest.json')) return {};
-    const manifest = JSON.parse(fs.readFileSync('coverage/xml-manifest.json', 'utf8'));
+    const manifest = readJson('coverage/xml-manifest.json');
     assert.equal(manifest.run, run, 'Stale XML browser source inventory');
     const scope = new Map();
     for (const file of manifest.files) for (const item of file.declarations) {

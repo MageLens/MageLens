@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {copyFixtureFiles} = require('@magelens/core/coverage-command/v1/contract');
 const {projectFile} = require('./project-path.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
@@ -434,7 +435,7 @@ test('real expiration retires an ordinary active manifest, selects source builds
     const api = mockApi(fixture);
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-expiration-'));
     t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
-    for (const file of ['dependencies.yaml', '.dockerignore', 'bin', 'docker']) fs.cpSync(path.join(root, file), path.join(directory, file), {recursive: true});
+    copyFixtureFiles(root, directory, ['dependencies.yaml', '.dockerignore', 'bin', 'docker']);
     fs.writeFileSync(path.join(directory, 'package.json'), JSON.stringify({version: '2.0.1'}));
     const request = async url => {
         assert.equal(url, `${repositoryUrl}/releases/download/v2.0.1/${manifestFilename}`);

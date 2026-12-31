@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
-const fs = require('node:fs');
+const {readCoverageRun} = require('@magelens/core/browser-suite/v1');
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const {test: base, expect} = require('../../../../../../../playwright/support.cjs');
 const {observeStorefrontReadiness, lumaMessagesReady} = require('../storefront-readiness.cjs');
 // A shared module's beforeEach belongs only to its first importing spec.
@@ -13,8 +14,8 @@ const test = base.extend({
         await use(context);
     }
 });
-const fixtures = () => JSON.parse(fs.readFileSync('coverage/project-fixtures.json')).Application_Blog;
-const headers = () => ({'x-application-coverage': JSON.parse(fs.readFileSync('coverage/run.json')).id});
+const fixtures = () => readJson('coverage/project-fixtures.json').Application_Blog;
+const headers = () => ({'x-application-coverage': readCoverageRun().id});
 const get = (page, name) => page.locator(`[data-cy="${name}"]`);
 const message = (page, type) => page.locator(`.message-${type}, [ui-id="message-${type}"]`);
 async function waitForStorefront(page, {lumaMessages = false} = {}) {

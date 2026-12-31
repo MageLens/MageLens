@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const {projectFile} = require('./project-path.cjs');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const {readXmlJson} = require(projectFile('bin/xml-report/json.cjs'));
 
 const firstRun = readXmlJson(process.argv[2], {omit: ['requests']});
 const warm = readXmlJson('coverage/xml/coverage.json', {omit: ['requests']});
-const run = JSON.parse(fs.readFileSync('coverage/run.json', 'utf8'));
+const run = readJson('coverage/run.json');
 assert.notEqual(run.id, firstRun.run, 'Warm repeat reused a prior run ID');
 assert.equal(warm.run, run.id);
 assert.equal(warm.complete, true);

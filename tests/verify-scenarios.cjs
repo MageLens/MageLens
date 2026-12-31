@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
-const fs = require('node:fs');
-const path = require('node:path');
+const {jsonReader} = require('@magelens/core/shared-coverage/v1/data');
 const assert = require('node:assert/strict');
 const blogBrowserTitles = [
     'creates a category and illustrated article, publishes, moderates comments, and deletes records',
@@ -27,7 +26,7 @@ const cliTitles = [
 function verifyScenarios(directory, {bundledBlog = false} = {}) {
     const expectedBrowserTitles = bundledBlog ? blogBrowserTitles : browserTitles;
     const expectedCliTitles = bundledBlog ? [] : cliTitles;
-    const read = file => JSON.parse(fs.readFileSync(path.join(directory, file)));
+    const read = jsonReader(directory);
     const {id, runner = 'cypress'} = read('run.json');
     for (const [file, expected] of [[runner, expectedBrowserTitles], ['cli', expectedCliTitles]]) {
         const results = read(`${file}-results.json`);

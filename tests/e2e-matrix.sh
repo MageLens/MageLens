@@ -23,7 +23,7 @@ while read -r platform theme runner php; do
     else result=1; fi
 done <<< "$cases"
 if (( result == 0 )); then
-    node tests/compare-matrix.cjs "${reports[@]}" || result=1
+    bash tests/host-node tests/compare-matrix.cjs "${reports[@]}" || result=1
 else
     printf '{"passed":false,"status":"installation-failed"}\n' > "$MAGELENS_MATRIX_REPORT"
 fi

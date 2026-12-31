@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const {projectFile} = require('./project-path.cjs');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const {readXmlJson} = require(projectFile('bin/xml-report/json.cjs'));
 
 const theme = process.argv[3] || 'adminhtml/Magento/backend';
@@ -13,7 +13,7 @@ const report = readXmlJson(process.argv[2] || 'coverage/xml/coverage.json', {omi
 const screens = [['index', 'application.blog.manage']];
 if (theme === 'adminhtml/Magento/backend') screens.push(['edit', 'application.blog.edit']);
 else {
-    const roots = JSON.parse(fs.readFileSync('.runtime/stock-admin-themes.json'));
+    const roots = readJson('.runtime/stock-admin-themes.json');
     assert.deepEqual(roots.filter(root => root.startsWith('vendor/')),
         ['vendor/mage-os/theme-adminhtml-backend', 'vendor/mage-os/theme-adminhtml-m137'],
         'The measured vendor roots include the Admin request theme and its parent');

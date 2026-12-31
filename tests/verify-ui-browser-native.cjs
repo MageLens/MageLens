@@ -20,9 +20,9 @@ function nativePlaywright() {
 }
 
 async function nativeCypress() {
-    require('@magelens/core/browser-runner').verifyInstalled();
-    const result = await require('cypress').run({
-        browser: 'chrome-for-testing', headed: true,
+    const {launchCypress, verifyInstalled} = require('@magelens/core/browser-runner/v1');
+    verifyInstalled();
+    const result = await launchCypress(require('cypress'), {
         configFile: 'tests/fixtures/ui-module/cypress-native.config.cjs'
     });
     assert.equal(result.browserName, 'chrome-for-testing');

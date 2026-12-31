@@ -17,8 +17,7 @@ $tool = $request['tool'] ?? '';
 $args = $request['args'] ?? [];
 $timeout = $request['timeout'] ?? 0;
 $attempt = $request['attempt'] ?? null;
-if (!is_string($run) || !preg_match('/^[a-f0-9]{32}$/D', $run)
-    || ($attempt !== null && (!is_string($attempt) || !preg_match('/^[a-f0-9]{32}$/D', $attempt)))
+if (!Php\validId($run) || ($attempt !== null && !Php\validId($attempt))
     || !in_array($tool, ['magento', 'magerun'], true)
     || $tool !== ($argv[1] ?? '')
     || !is_array($args) || !array_is_list($args) || !$args

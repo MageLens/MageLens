@@ -16,10 +16,8 @@ use Magento\Framework\Serialize\Serializer\Json;
 require getenv('MAGELENS_EVENT_AUTOLOAD') ?: '/var/www/html/vendor/autoload.php';
 require (getenv('MAGELENS_XML_HOOKS') ?: (require __DIR__ . '/project-root.php') . '/docker/php/xml-hooks.php');
 
-function requireObserver(bool $condition, string $message): void
-{
-    if (!$condition) throw new RuntimeException($message);
-}
+use function MageLens\Core\PhpCoverage\V1\assertContract as requireObserver;
+require_once '/opt/php-coverage/assert-contract.php';
 
 $root = getenv('MAGELENS_OBSERVER_FIXTURES') ?: '/var/www/html/app/code/Application/Blog/Test/Configuration/fixtures';
 $schemaPath = (new ReflectionClass(Observer::class))->getFileName();

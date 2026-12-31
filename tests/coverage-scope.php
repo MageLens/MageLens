@@ -1,6 +1,6 @@
 <?php
 /*
- * SPDX-FileCopyrightText: Private Entrepreneur Vitalii Boiko
+ * Copyright (c)  MageLens
  * SPDX-License-Identifier: Elastic-2.0
  * License: see LICENSE in the repository root.
  */
@@ -9,10 +9,8 @@ declare(strict_types=1);
 require '/application/docker/php/manifest.php';
 require '/opt/report/vendor/autoload.php';
 
-function check(bool $condition, string $message): void
-{
-    if (!$condition) throw new RuntimeException($message);
-}
+use function MageLens\Core\PhpCoverage\V1\assertContract as check;
+require_once '/opt/php-coverage/assert-contract.php';
 
 $expected = array_map(static fn(string $file): string => '/var/www/html/' . $file, [
     'app/code/root.php', 'app/code/Magento/Local/registration.php',

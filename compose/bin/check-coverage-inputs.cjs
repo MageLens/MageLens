@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const fs = require('node:fs');
 const path = require('node:path');
 const {randomUUID} = require('node:crypto');
@@ -63,7 +64,7 @@ function checkInputs(directories) {
     let baseline;
     for (const directory of directories) {
         const read = file => {
-            try { return JSON.parse(fs.readFileSync(path.join(directory, file), 'utf8')); }
+            try { return readJson(path.join(directory, file)); }
             catch { throw new Error(`Incomplete coverage: missing or invalid ${file}`); }
         };
         try {

@@ -193,6 +193,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
       - name: Check out Warden 0.16.1
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -209,6 +213,7 @@ jobs:
           fixture=$(mktemp -d)
           mkdir -p "$fixture/tests/fixtures" "$fixture/home" "$fixture/composer"
           cp -R compose .warden-cli "$fixture/"
+          cp tests/host-node "$fixture/tests/"
           cp -R tests/warden "$fixture/tests/"
           cp -R tests/fixtures/todo "$fixture/tests/fixtures/"
           # Stock Warden PHP writes the native project bind mount as uid 1000.
@@ -233,6 +238,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
       - name: Install DDEV 1.25.6
         shell: bash
         run: |

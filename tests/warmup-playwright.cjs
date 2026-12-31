@@ -3,6 +3,7 @@
 // License: see LICENSE in the repository root.
 
 // Run inside the Playwright runner with node tests/warmup-playwright.cjs.
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const {projectFile} = require('./project-path.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -35,7 +36,7 @@ async function main() {
     });
     await warmup();
     const results = path.join(root, 'coverage/warmup-results.json');
-    const report = JSON.parse(fs.readFileSync(results));
+    const report = readJson(results);
     assert.equal(report.status, 'passed');
     assert.equal(report.browser.name, 'chrome');
     assert.equal(report.browser.version, process.env.CHROME_VERSION);

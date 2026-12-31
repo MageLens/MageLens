@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
-const {createHash} = require('node:crypto');
+const {digest} = require('@magelens/core/istanbul-coverage/v1/artifacts');
 const {spawnSync} = require('node:child_process');
 const {createCoverageMap} = require('istanbul-lib-coverage');
 const {createInstrumenter} = require('istanbul-lib-instrument');
@@ -52,7 +52,7 @@ function fixture(t, {javascriptFile = js, templateSource = sourceText} = {}) {
         [moduleRoot + '/Test/MageLens/hooks.php']: "<?php\nreturn '" + privateMarker + "';\n"
     })) {
         write('src/' + file, contents);
-        sources['src/' + file] = createHash('sha256').update(contents).digest('hex');
+        sources['src/' + file] = digest(contents);
     }
     const roots = ['app/code'];
     fs.mkdirSync(path.join(root, '.runtime'));
@@ -127,7 +127,7 @@ test('the export counts layout declarations and withholds their runtime evidence
     const source = '<page><body><block name="fixture"/></body></page>';
     report.write('src/' + layout, source);
     const run = JSON.parse(report.read('run.json'));
-    const sourceHash = createHash('sha256').update(source).digest('hex');
+    const sourceHash = digest(source);
     run.sources['src/' + layout] = sourceHash;
     report.artifact('run.json', run);
     const declarations = ['covered', 'uncovered', 'unmeasured'].map(state => ({

@@ -49,3 +49,22 @@ test('shard checks report every original failure before opening absent exports a
     write('cart/php/coverage-summary.json', {run: first, deploymentId});
     assert.match(check('guest', 'cart').stderr, /stale/);
 });
+
+test('browser UI scope reads fresh Core evidence and rejects another run before matching effects', t => {
+    const file = projectFile('bin/xml-ui-browser-scope.cjs');
+    const data = require('node:module').createRequire(file)('@magelens/core/shared-coverage/v1/data');
+    const reads = t.mock.method(data, 'readJson');
+    const {loadUiBrowserScope} = require(file);
+    const cwd = process.cwd();
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-ui-scope-'));
+    t.after(() => { process.chdir(cwd); fs.rmSync(root, {recursive: true, force: true}); });
+    process.chdir(root);
+    fs.mkdirSync('coverage');
+    const manifest = 'coverage/xml-manifest.json';
+    const entry = {family: 'ui-component', supported: true, path: 'form', effects: ['ui-rendered', 'layout']};
+    fs.writeFileSync(manifest, JSON.stringify({run: 'one', files: [{declarations: [entry]}]}));
+    assert.deepEqual(loadUiBrowserScope('one'), {form: ['ui-rendered']});
+    fs.writeFileSync(manifest, JSON.stringify({run: 'two'}));
+    assert.throws(() => loadUiBrowserScope('one'), /Stale XML browser source inventory/);
+    assert.deepEqual(reads.mock.calls.map(call => call.arguments[0]), [manifest, manifest]);
+});
