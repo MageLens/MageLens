@@ -5,6 +5,7 @@
 const {checkValidation} = require('./check-coverage-inputs.cjs');
 const {readXmlJson} = require('./xml-report/json.cjs');
 const fs = require('node:fs');
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const path = require('node:path');
 const {familyOutcomes} = require('./xml-family-report.cjs');
 const {templateReport, inventoryNote} = require('./template-report.cjs');
@@ -34,7 +35,7 @@ function section(label, totals, files) {
 
 function shareReportData(coverageDir) {
     const directory = fs.realpathSync(coverageDir);
-    function read(name, parse = file => JSON.parse(fs.readFileSync(file, 'utf8'))) {
+    function read(name, parse = readJson) {
         const file = path.join(directory, name);
         if (fs.realpathSync(file) !== file || !fs.statSync(file).isFile()) {
             throw new Error('Expected a regular coverage report file.');

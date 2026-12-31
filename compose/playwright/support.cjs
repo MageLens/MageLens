@@ -3,7 +3,7 @@
 // License: see LICENSE in the repository root.
 
 const fs = require('node:fs');
-const {browserIdentityFixture, observeApplicationErrors, withPlaywrightCoverage} = require('@magelens/core/browser-suite/v1');
+const {browserIdentityFixture, isCoverageId, observeApplicationErrors, withPlaywrightCoverage} = require('@magelens/core/browser-suite/v1');
 const path = require('node:path');
 const {randomUUID} = require('node:crypto');
 const {withTemplateCoverage} = require('@magelens/magento-template-coverage/playwright');
@@ -180,13 +180,16 @@ function withCoverage(base = playwright.test) {
                 attempt: coverageAttempt,
                 output: playwrightSnapshot(coverageAttempt),
                 async initialize(run) {
-                    await context.addInitScript(installUiBrowserObserver, loadUiBrowserScope(run.id));
+                    const scope = JSON.stringify(loadUiBrowserScope(run.id));
                     const menuBinding = '__magelensMenu' + randomUUID().replaceAll('-', '');
                     await context.exposeBinding(menuBinding, (_source, evidence) => { recordXmlBrowserEvidence(evidence); });
-                    await context.addInitScript({content:
-                            `if (window === window.top && location.origin === ${JSON.stringify(new URL(baseURL).origin)}) {
-                            (${observeAdminMenuNavigation})(window, () => '${menuBinding}', window.${menuBinding});
-                        }`});
+                    await context.addInitScript({content: `(() => {
+                        const validId = ${isCoverageId};
+                        (${installUiBrowserObserver})(JSON.parse(${JSON.stringify(scope)}), window, validId);
+                        if (window === window.top && location.origin === ${JSON.stringify(new URL(baseURL).origin)}) {
+                            (${observeAdminMenuNavigation})(window, () => '${menuBinding}', window.${menuBinding}, validId);
+                        }
+                    })();`});
                 },
                 publisherOptions,
                 receive: (snapshots, payload) => recordUiSnapshot(snapshots, uiCandidates, payload),

@@ -13,8 +13,7 @@ const {runnerVersions} = require('@magelens/core/browser-runner/v1');
 const {syncDependencies, stageCore} = require(projectFile('bin/sync-dependencies.cjs'));
 const {verifyInstalledDependencies} = require('./verify-e2e.cjs');
 const root = projectFile();
-const yaml = fs.readFileSync(path.join(root, 'dependencies.yaml'), 'utf8');
-const configured = key => yaml.match(new RegExp(`^${key}: \"([^\"]+)\"`, 'm'))[1];
+const {yaml, configured, select} = require('@magelens/core/coverage-command/v1/contract').dependencyFixture(root);
 const phpVersion = configured('PHP_IMAGE').match(/^php:([0-9]+\.[0-9]+\.[0-9]+)-/)[1];
 const phpBase = (version = phpVersion, upstream = configured('MARKSHUST_DOCKER_MAGENTO_VERSION')) => `magelens-php-base:${version}-markshust${upstream}`;
 const composerInstall = 'RUN curl -sS https://getcomposer.org/installer | php -- --version=2.9.8 --install-dir=/usr/local/bin --filename=composer';
@@ -52,8 +51,6 @@ const lockedPin = (pin, name) => {
     }
     return {version: pin};
 };
-const select = (content, values) => Object.entries(values).reduce((text, [key, value]) =>
-    text.replace(new RegExp(`^${key}:.*$`, 'm'), `${key}: \"${value}\"`), content);
 
 function checkDependencyContext(directory, runner) {
     const manifest = JSON.parse(fs.readFileSync(path.join(directory, 'package.json')));

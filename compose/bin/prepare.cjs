@@ -6,7 +6,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const command = require('@magelens/core/coverage-command/v1');
 const {artifactBytes, digest, instrumentScope} = require('@magelens/core/istanbul-coverage/v1');
-const {setBadgeSection} = require('./badges.cjs');
 const {discover, files, writeRuntime, writeChanged, nginxConfig, withThemeRoots, isCoverageExcluded, readCoverageConfig} = require('./project.cjs');
 const {createJavascriptScope} = require('./javascript-scope.cjs');
 const browserFile = file => /\.(js|html|phtml)$/.test(file) && !isCoverageExcluded(file);
@@ -43,7 +42,7 @@ function checkBrowserRuntime(run) {
     }
 }
 
-function prepare({selectionId, plain = false, runtimeOnly = false, updateReadme = false, themeRoots} = {}) {
+function prepare({selectionId, plain = false, runtimeOnly = false, themeRoots} = {}) {
     const discovered = discover();
     const project = themeRoots === undefined ? discovered : withThemeRoots(discovered, themeRoots);
     const inputs = sourceHashes(discovered.roots); // Reject symlinks before changing copies.
@@ -119,7 +118,6 @@ function prepare({selectionId, plain = false, runtimeOnly = false, updateReadme 
     });
     fs.mkdirSync('coverage/raw/templates', {recursive: true});
     fs.writeFileSync('coverage/template-manifest.json', templateBytes);
-    if (updateReadme) setBadgeSection('Coverage has not completed for the current run.');
     console.log(`Prepared fresh coverage run ${run.id}.`);
     // Compose supplies the published port (including its default). Existing-store adapters publish none.
     command.announceViewer();
@@ -130,7 +128,6 @@ if (require.main === module) {
     const index = process.argv.indexOf('--selection');
     const selection = index < 0 ? undefined : command.selectedSuite(process.argv[index + 1], process.env.MAGELENS_RUNNER);
     prepare({selectionId: selection?.id, plain: process.argv.includes('--plain'), runtimeOnly: process.argv.includes('--runtime-only'),
-        updateReadme: process.argv.includes('--update-readme'),
         themeRoots: themeOption < 0 ? undefined : JSON.parse(fs.readFileSync(process.argv[themeOption + 1], 'utf8'))});
 }
 module.exports = {sourceHashes, checkBrowserRuntime, prepare};

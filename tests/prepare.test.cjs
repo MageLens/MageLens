@@ -119,7 +119,7 @@ for (const readme of ['<!-- coverage-badges:start -->\nprevious results\n<!-- co
     });
 }
 
-test('README updates require opt-in and full preparation', t => {
+test('even an opted-in run preserves README bytes until publication', t => {
     fixture(t);
     const before = fs.readFileSync('README.md', 'utf8');
     prepare({runtimeOnly: true, updateReadme: true, themeRoots: []});
@@ -128,7 +128,7 @@ test('README updates require opt-in and full preparation', t => {
     const result = spawnSync(process.execPath, [path.join(projectRoot, 'bin/prepare.cjs'),
         '--theme-roots', 'themes.json', '--update-readme'], {encoding: 'utf8'});
     assert.equal(result.status, 0, result.stderr);
-    assert.match(fs.readFileSync('README.md', 'utf8'), /Coverage has not completed for the current run\./);
+    assert.equal(fs.readFileSync('README.md', 'utf8'), before);
 });
 
 test('source edits update runtime files in place without rewriting unchanged browser instrumentation', t => {

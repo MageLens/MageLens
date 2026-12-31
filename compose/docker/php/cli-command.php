@@ -60,12 +60,10 @@ $errors = stream_get_contents($stderr, 1024 * 1024 + 1);
 if (strlen($output) > 1024 * 1024 || strlen($errors) > 1024 * 1024) {
     throw new RuntimeException('CLI output exceeded 1 MiB');
 }
-if ($code === 124 || $code === 137) {
-    throw new RuntimeException('CLI command timed out');
-}
 $record = '/coverage/raw/php/' . $run . '/' . $id;
 if (!(is_file($record . '.pcov') || is_file($record . '.pcov.gz')) || !is_file($record . '.json') || is_file($record . '.error')) {
-    throw new RuntimeException('Missing CLI PHP coverage record. Inspect coverage/raw/php.');
+    fwrite(STDERR, "Missing CLI PHP coverage record. Inspect coverage/raw/php.\n");
+    exit($code ?: 1);
 }
 echo json_encode(['code' => $code, 'stdout' => $output, 'stderr' => $errors],
     JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR), "\n";

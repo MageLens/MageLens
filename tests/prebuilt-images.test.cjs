@@ -316,7 +316,7 @@ test('registry authorization and network failures remain errors even after inten
 });
 
 test('interrupted pulls do not re-fetch manifests or begin source builds', t => {
-    for (const status of [130, 143]) {
+    for (const status of [130, 137, 143]) {
         const fixture = installationRetirementFixture(t);
         const result = fixture.run({MOCK_PULL_STATUS: String(status)});
         assert.equal(result.status, status);

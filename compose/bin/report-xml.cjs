@@ -358,7 +358,7 @@ function writeReport(result, sources, directory = 'coverage/xml') {
 }
 
 function report() {
-    const read = file => JSON.parse(fs.readFileSync(file));
+    const {readJson: read} = require('@magelens/core/shared-coverage/v1/data');
     assert.equal(fs.existsSync('coverage/.active-run'), false, 'Stop and drain collection before XML reporting');
     const run = read('coverage/run.json');
     checkValidation(run);

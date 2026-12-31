@@ -228,7 +228,8 @@ async function verifyCypress() {
     try {
         const applicationDomain = process.env.APPLICATION_DOMAIN || 'magelens.test';
         write(path.join(project, 'cypress/support/failure-snapshot.js'), fs.readFileSync(path.join(root, 'cypress/support/failure-snapshot.js')));
-        write(path.join(project, 'cypress/support/failure-html.cjs'), fs.readFileSync(path.join(root, 'cypress/support/failure-html.cjs')));
+        // Resolve Core from the installed project just as the real support bundle does.
+        fs.symlinkSync(path.join(root, 'cypress/support/failure-html.cjs'), path.join(project, 'cypress/support/failure-html.cjs'));
         write(path.join(project, 'cypress/support/failure-metadata.cjs'), fs.readFileSync(path.join(root, 'cypress/support/failure-metadata.cjs')));
         write(path.join(project, 'cypress.config.cjs'), `
 const fs = require('node:fs');

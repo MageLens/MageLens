@@ -7,13 +7,12 @@
 // is written once, here.
 const fs = require('node:fs');
 const path = require('node:path');
-const {newCoverageId: newAttemptId} = require('@magelens/core/browser-suite/v1');
+const {newCoverageId: newAttemptId, isCoverageId: isAttemptId} = require('@magelens/core/browser-suite/v1');
 const {mergeCounters} = require('./javascript-attempts.cjs');
 
 const directory = 'coverage/raw/attempts';
 const javascriptDirectory = 'coverage/raw/javascript-attempts';
 const runners = ['cypress', 'playwright', 'cli'];
-const isAttemptId = id => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id);
 
 // Test files are identified relative to the project root in every runner and every record, with
 // forward slashes, whatever the runner's own root (for example a Playwright testDir) is.

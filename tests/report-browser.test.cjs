@@ -15,7 +15,7 @@ const {createHash} = require('node:crypto');
 const {DatabaseSync} = require('node:sqlite');
 const {createInstrumenter} = require('istanbul-lib-instrument');
 const {prepare} = require(projectFile('bin/prepare.cjs'));
-const {browserReport} = require('./browser-results.cjs');
+const {suiteReport: browserReport} = require('@magelens/core/coverage-command/v1/completion-contract');
 const {suiteOutcome} = require(projectFile('bin/check-coverage-inputs.cjs'));
 const {createMeasurer} = require(projectFile('bin/measure.cjs'));
 const {writeAttribution} = require(projectFile('bin/report-attribution.cjs'));
@@ -48,7 +48,7 @@ function coverage(file) {
     return instrumenter.lastFileCoverage();
 }
 
-function browserResults(run, statuses = ['passed'], status = 0) {
+function browserResults(run, statuses = ['passed'], status = 0, {historical = false} = {}) {
     if (statuses.includes('passed') && !status) {
         const id = newAttemptId();
         startAttempt({id, runner: run.runner, spec: 'shop.js', test: ['opens the cart']});
@@ -56,8 +56,28 @@ function browserResults(run, statuses = ['passed'], status = 0) {
         if (run.runner === 'playwright') fs.writeFileSync(playwrightSnapshot(id), '{}');
     }
     fs.writeFileSync('coverage/suite-status.json', JSON.stringify({run: run.id, [run.runner]: status, cli: 0}));
-    fs.writeFileSync('.runtime/browser-spec-selection.json', JSON.stringify({schema: 1, runner: run.runner, specs: ['shop.js']}));
-    fs.writeFileSync(`coverage/${run.runner}-results.json`, JSON.stringify(browserReport(run.id, run.runner, statuses)));
+    const file = '.runtime/browser-spec-selection.json';
+    const descriptor = JSON.parse(fs.readFileSync('coverage/run.json'));
+    const results = browserReport(run.id, run.runner, statuses);
+    if (historical) {
+        // Archived inputs stored only file names. Exercise the older reader
+        // separately from the native, fingerprinted fixtures below.
+        delete descriptor.executionSchema;
+        delete run.executionSchema;
+        fs.writeFileSync(file, JSON.stringify({schema: 1, runner: run.runner, specs: ['shop.js']}));
+    } else {
+        fs.writeFileSync('shop.js', 'throw Error("discovery must not execute a test")');
+        fs.writeFileSync(run.runner + '.config.cjs', run.runner === 'cypress'
+            ? "module.exports = {e2e: {specPattern: 'shop.js'}}" : "module.exports = {testMatch: '**/shop.js'}");
+        fs.rmSync(file, {force: true});
+        execFileSync(process.execPath, [projectFile('bin/project.cjs'), run.runner, '--write-selection', file]);
+        const selection = JSON.parse(fs.readFileSync(file));
+        descriptor.selectionId = run.selectionId = selection.id;
+        results.projects = selection.projects;
+        fs.writeFileSync('coverage/cli-results.json', JSON.stringify(browserReport(run.id, 'cli', [])));
+    }
+    fs.writeFileSync('coverage/run.json', JSON.stringify(descriptor));
+    fs.writeFileSync(`coverage/${run.runner}-results.json`, JSON.stringify(results));
 }
 
 function phpReport(run, base, write) {
@@ -185,7 +205,7 @@ for (const gate of ['php', 'phpCollection', 'xml', 'xmlCollection']) {
 test('only the prepared, zero-hit JavaScript baseline can contribute to a report', t => {
     const {base, write} = fixture(t);
     const asset = base + '/view/frontend/web/js/loaded.js';
-    write('src/' + asset, 'window.run = value => value ? 1 : 0;');
+    write('src/' + asset, contract.branchSources.browser);
     write('coverage.config.json', JSON.stringify({javascript: {requiredExecuted: [asset]}}));
     prepare({themeRoots: []});
     const run = JSON.parse(fs.readFileSync('coverage/run.json'));
@@ -285,6 +305,7 @@ for (const declaration of ['test', 'test.fail']) test(`Playwright ${declaration}
     assert.equal(results.totalPassed, expectedFailure ? 1 : 0);
     assert.equal(results.browser, null);
     write('coverage/suite-status.json', JSON.stringify({run: run.id, playwright: launch.status, cli: 0}));
+    write('coverage/cli-results.json', JSON.stringify(browserReport(run.id, 'cli', [])));
     const report = spawnSync(process.execPath, [projectFile('bin/report-browser.cjs'), '--include-machine-report'], {encoding: 'utf8'});
     assert.notEqual(report.status, 0);
     assert.match(report.stderr, /No Playwright test was executed/);
@@ -302,7 +323,7 @@ for (const runner of ['cypress', 'playwright']) {
         const run = {...JSON.parse(fs.readFileSync('coverage/run.json')), runner, incomplete: {xml: 'Configuration drift'}};
         write('coverage/run.json', JSON.stringify(run));
         phpReport(run, base, write);
-        browserResults(run, ['failed'], 1);
+        browserResults(run, ['failed'], 1, {historical: true});
         const outcome = () => suiteOutcome(run, runner, JSON.parse(fs.readFileSync(`coverage/${runner}-results.json`)),
             JSON.parse(fs.readFileSync('coverage/suite-status.json')));
         const attempt = (which, status) => {
@@ -349,7 +370,7 @@ for (const runner of ['cypress', 'playwright']) {
         assert.equal(db.prepare("SELECT covered FROM metric_totals WHERE source_type = 'js' AND metric = 'statements'").get().covered, 0);
     });
 
-    test(`${runner}: absent, stale or unexecuted tests cannot produce collected JavaScript`, t => {
+    test(`${runner}: archived reports with absent, stale or unexecuted tests cannot produce collected JavaScript`, t => {
         const {base, write} = fixture(t);
         const run = JSON.parse(fs.readFileSync('coverage/run.json'));
         run.runner = runner;
@@ -357,7 +378,7 @@ for (const runner of ['cypress', 'playwright']) {
         write('coverage/run.json', JSON.stringify(run));
         phpReport(run, base, write);
         for (const failure of ['startup', 'stale results', 'stale status', 'pending', 'exit mismatch']) {
-            browserResults(run, failure === 'pending' ? ['pending'] : ['passed'], ['startup', 'exit mismatch'].includes(failure) ? 1 : 0);
+            browserResults(run, failure === 'pending' ? ['pending'] : ['passed'], ['startup', 'exit mismatch'].includes(failure) ? 1 : 0, {historical: true});
             if (failure === 'stale results') write(`coverage/${runner}-results.json`, JSON.stringify(browserReport('previous', runner)));
             if (failure === 'startup') fs.unlinkSync(`coverage/${runner}-results.json`);
             if (failure === 'stale status') write('coverage/suite-status.json', JSON.stringify({run: 'previous', [runner]: 0}));
@@ -465,7 +486,7 @@ test('Cypress excludes pending page counters before checking required scripts an
     const {base, write} = fixture(t);
     const asset = base + '/view/frontend/web/js/loaded.js';
     const file = path.resolve('src', asset);
-    write(file, 'window.run = value => value ? 1 : 0;');
+    write(file, contract.branchSources.browser);
     write('coverage.config.json', JSON.stringify({javascript: {requiredExecuted: [asset]}}));
     prepare({themeRoots: []});
     const run = {...JSON.parse(fs.readFileSync('coverage/run.json')), incomplete: {php: 'Deployment changed'}};
@@ -911,4 +932,18 @@ for (const runner of ['cypress', 'playwright']) test(`${runner} preserves JavaSc
     execFileSync(process.execPath, [projectFile('bin/report-browser.cjs')]);
 
     contract.checkGroups({loaded, unvisited, library});
+});
+
+test('CLI transport failure blocks even a partial database before importing other collectors', t => {
+    const {base, write} = fixture(t);
+    const run = JSON.parse(fs.readFileSync('coverage/run.json'));
+    browserResults(run);
+    phpReport(run, base, write);
+    write('coverage/run.json', JSON.stringify({...run, incomplete: {xml: 'Configuration drift'}}));
+    write('coverage/cli-results.json', JSON.stringify({...browserReport(run.id, 'cli', []), infrastructureError: 'transport'}));
+    const result = spawnSync(process.execPath, [projectFile('bin/report-browser.cjs'), '--include-machine-report'], {encoding: 'utf8'});
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /CLI suite ended.*infrastructure/);
+    for (const file of ['report.sqlite', 'summary.json', 'index.html', 'js', 'badges'])
+        assert.equal(fs.existsSync('coverage/' + file), false);
 });

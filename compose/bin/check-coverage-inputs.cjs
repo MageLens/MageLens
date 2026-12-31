@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {randomUUID} = require('node:crypto');
 const {isDeepStrictEqual} = require('node:util');
+const {isCoverageId} = require('@magelens/core/browser-suite/v1');
 const {browserEvidence} = require('./test-attempts.cjs');
 
 function checkValidation(run) {
@@ -70,7 +71,7 @@ function checkInputs(directories) {
             checkValidation(run);
             const summary = read('summary.json');
             const php = read('php/coverage-summary.json');
-            if (typeof run.id !== 'string' || !/^[\da-f]{32}$/.test(run.id)
+            if (!isCoverageId(run.id)
                 || summary.run !== run.id || php.run !== run.id || runs.has(run.id)) {
                 throw new Error('Missing, stale or duplicate coverage run.');
             }

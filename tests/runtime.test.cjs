@@ -14,6 +14,7 @@ for (const [name, failure, until, expected, attempts] of [
     ['temporary download failures recover', 6, 2, 0, 3],
     ['persistent download failures retain their exit status', 23, 9, 23, 4],
     ['interrupted downloads stop immediately', 130, 9, 130, 1],
+    ['killed downloads stop immediately', 137, 9, 137, 1],
     ['terminated downloads stop immediately', 143, 9, 143, 1]
 ]) {
     test(name, () => {

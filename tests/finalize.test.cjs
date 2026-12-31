@@ -3,7 +3,7 @@
 // License: see LICENSE in the repository root.
 
 const {projectFile} = require('./project-path.cjs');
-const {browserReport} = require('./browser-results.cjs');
+const {suiteReport: browserReport, unexpectedExits} = require('@magelens/core/coverage-command/v1/completion-contract');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -369,6 +369,26 @@ for (const runner of ['cypress', 'playwright']) {
             assert.notEqual(result.status, 0);
             assert.match(result.stderr, message);
             for (const file of ['summary.json', 'index.html', 'badges']) assert.ok(!fs.existsSync(`${fixture.root}/coverage/${file}`), file);
+        });
+    }
+    for (const target of [runner, ...(runner === 'cypress' ? ['cli'] : [])]) {
+        test(`${target}: unexpected exits and native failures prevent publication`, t => {
+            const fixture = reports(t, 1, runner);
+            const failed = browserReport('fixture', target, ['failed']);
+            const exits = {run: 'fixture', [runner]: 0, cli: 0};
+            for (const code of unexpectedExits) {
+                for (const [native, wrapper] of [[1, code], [code, 1]]) {
+                    fixture.json(`coverage/${target}-results.json`, {...failed, nativeExitCode: native});
+                    fixture.json('coverage/suite-status.json', {...exits, [target]: wrapper});
+                    const result = fixture.run(['--update-readme', '--include-machine-report']);
+                    assert.notEqual(result.status, 0);
+                    assert.match(result.stderr, /suite ended with exit status/);
+                    for (const file of ['summary.json', 'index.html', 'report.sqlite', 'badges', 'combined']) {
+                        assert.ok(!fs.existsSync(`${fixture.root}/coverage/${file}`), file);
+                    }
+                    assert.equal(fs.readFileSync(path.join(fixture.root, 'README.md'), 'utf8'), '<!-- coverage-badges:start -->\n<!-- coverage-badges:end -->');
+                }
+            }
         });
     }
     // A suite status that disagrees with its failed tests is a runner error, not a test failure.
@@ -1104,4 +1124,61 @@ test('a JavaScript branch without its own location is placed at its branch state
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(database(t, fixture)("SELECT record_key, start_line, end_line FROM uncovered_records WHERE source_type = 'js'"),
         [{record_key: '0:1', start_line: 9, end_line: 11}]);
+});
+
+// Exercise the real two-process relay and CLI suite, including a complete
+// matching PHP command inventory. Only the PHP executor is simulated here.
+for (const [scenario, spec, exit, count] of [
+    ['no specs', '', 0, 0],
+    ['completed assertion failure', "test('index', async () => { await magento(['list']); throw new Error('assertion'); });", 1, 1],
+    ['disconnect', "test('disconnect', () => magento(['disconnect']));", 2, 0],
+    ['malformed JSON', "test('decode', () => magento(['invalid']));", 2, 0],
+    ['failure between commands', `test('index', async () => {
+        await magento(['list']);
+        await magento(['disconnect']);
+        await magento(['list']);
+    });`, 2, 1],
+    ['detached failure alongside a failed assertion', `test('first', () => { throw new Error('assertion'); });
+        test('second', () => { magento(['list']).then(() => magento(['invalid'])).catch(() => {}); });`, 2, 1],
+]) test('CLI relay publication with ' + scenario, t => {
+    const relay = require('./cli-fixture.cjs').suite(t, 'fixture');
+    if (spec) relay.write('cli/e2e/probe.test.cjs', `const {test, magento} = require('../support.cjs');\n${spec}`);
+    relay.write('bin/fixture.cjs', `
+const {args} = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+if (args[0] === 'disconnect') process.exit(1);
+if (args[0] === 'invalid') console.log('truncated{');
+else console.log(JSON.stringify({code: 0, stdout: '', stderr: ''}));
+`);
+    const child = relay.run();
+    assert.equal(child.status, exit, child.stderr || child.error?.message);
+    const cli = relay.results();
+    assert.equal(cli.commands, count);
+
+    const {root, json, run} = reports(t, 1);
+    const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+    const before = read('README.md');
+    const php = JSON.parse(read('coverage/php/coverage-summary.json'));
+    if (count) php.commands.push({commandId: 'b'.repeat(32), run: 'fixture', tool: 'magento', mode: 'full'});
+    json('coverage/php/coverage-summary.json', php);
+    json('coverage/cli-results.json', cli);
+    json('coverage/suite-status.json', {run: 'fixture', cypress: 0, cli: child.status});
+    if (exit <= 1) {
+        const result = run();
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(JSON.parse(read('coverage/summary.json')).tests.cli.failed, exit);
+        assert.ok(!fs.existsSync(path.join(root, 'coverage/.active-run')));
+        return;
+    }
+    // Even a wrapper which mistakenly maps the transport failure to the
+    // suite's apparent outcome must be unable to authorize publication.
+    for (const status of [child.status, cli.totalFailed ? 1 : 0]) {
+        json('coverage/suite-status.json', {run: 'fixture', cypress: 0, cli: status});
+        const result = run(['--update-readme', '--include-machine-report']);
+        assert.notEqual(result.status, 0, result.stderr);
+        assert.match(result.stderr, /CLI/);
+        for (const output of ['index.html', 'summary.json', 'combined', 'badges', 'report.sqlite'])
+            assert.equal(fs.existsSync(path.join(root, 'coverage', output)), false, output);
+        assert.equal(read('README.md'), before);
+        assert.equal(read('coverage/.active-run'), 'fixture');
+    }
 });

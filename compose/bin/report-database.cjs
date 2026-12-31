@@ -245,7 +245,7 @@ function checkTotals(database, source, expected, inventory) {
 }
 
 function writeDatabase({directory = 'coverage', root = '.', measured = false, partial = false, run, generatedAt, php, js, templates, templateLimitations, xml}) {
-    const read = file => JSON.parse(fs.readFileSync(path.join(directory, file), 'utf8'));
+    const read = require('@magelens/core/shared-coverage/v1/data').jsonReader(directory);
     // Only the private fallback can omit collectors. Finalization still requires all four.
     if (!partial) assert.ok(!run.incomplete && php && js && templates && xml, 'Incomplete coverage reports');
     const failures = [];

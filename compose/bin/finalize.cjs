@@ -4,7 +4,6 @@
 
 const {checkValidation, checkSources, suiteOutcome} = require('./check-coverage-inputs.cjs');
 const {readXmlJson} = require('./xml-report/json.cjs');
-const fs = require('node:fs');
 const {executedTests} = require('@magelens/core/browser-suite/v1');
 const assert = require('node:assert/strict');
 const {versionReportData, publishSummary} = require('@magelens/core/shared-coverage/v1');
@@ -15,7 +14,7 @@ const {buildCoverage} = require('./combined-report/data.cjs');
 const {writeCombinedReport} = require('./combined-report/index.cjs');
 const {templateReport} = require('./template-report.cjs');
 const {writeDatabase} = require('./report-database.cjs');
-const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+const {readJson: read} = require('@magelens/core/shared-coverage/v1/data');
 const run = read('coverage/run.json');
 checkValidation(run);
 const php = read('coverage/php/coverage-summary.json');
@@ -33,14 +32,14 @@ assert.deepEqual(xml.collectorErrors, []);
 const command = require('@magelens/core/coverage-command/v1');
 const {runner, tests} = command.browserReport(run);
 const label = runner === 'playwright' ? 'Playwright' : 'Cypress';
-const cli = read('coverage/cli-results.json');
 const exits = read('coverage/suite-status.json');
-const outcomes = {[runner]: suiteOutcome(run, runner, tests, exits), cli: suiteOutcome(run, 'cli', cli, exits)};
+const {results: cli, outcome: cliResult} = command.cliOutcome(run, exits);
+const outcomes = {[runner]: suiteOutcome(run, runner, tests, exits), cli: cliResult};
 command.checkCollection(run, php, js, {cli: 'required', cliResults: cli, commandTools: ['magento', 'magerun'], totals: [templates.lines, xml]});
 assert.equal(templates.schemaVersion, 2);
 assert.ok(templates.templates.every(template => template.path.endsWith('.html') || template.path.endsWith('.phtml') && template.kind === 'browser-phtml'), 'Only HTML and browser PHTML belong in template coverage');
 checkSources(run);
-command.checkReportPages(['php', 'js', 'templates', 'xml'].map(type => type + '/index.html'));
+command.checkReportDirectories(['php', 'js', 'templates', 'xml']);
 const scope = read('coverage/javascript-scope.json');
 assert.equal(scope.run, run.id);
 const combined = buildCoverage({run, templates, scope, php: read('coverage/php/line-coverage.json'),

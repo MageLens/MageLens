@@ -459,4 +459,4 @@ function details(left, right) {
     visit(left, right, '');
     return {totalDifferences: total, changes};
 }
-module.exports = {snapshot, templateSnapshot, validateSnapshot, compareThemes};
+module.exports = {hit, snapshot, templateSnapshot, validateSnapshot, compareThemes};

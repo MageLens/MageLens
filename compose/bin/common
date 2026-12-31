@@ -118,18 +118,11 @@ run_dc() {
     if [[ -f "$ROOT/src/.magelens-markshust" ]]; then sources+=(-f "$ROOT/docker/markshust.yaml"); fi
     MAGELENS_PHP_IMAGE="$APPLICATION_PHP_IMAGE" docker compose --project-directory "$ROOT" -f "$ROOT/compose.yaml" ${sources[@]+"${sources[@]}"} ${images[@]+"${images[@]}"} "$@"
 }
-say() { printf '\n==> %s\n' "$*"; }
-fail() { printf '\nError: %s\n' "$*" >&2; exit 1; }
+say() { core_say "$@"; }
+fail() { core_fail "$@"; }
 download_with_retry() {
-    local magelens_download_attempt magelens_download_status
-    for magelens_download_attempt in 1 2 3 4; do
-        if "$@"; then return 0; else magelens_download_status=$?; fi
-        # An interrupted command must not start another download.
-        [[ "$magelens_download_status" != 130 && "$magelens_download_status" != 143 ]] || return "$magelens_download_status"
-        (( magelens_download_attempt < 4 )) || return "$magelens_download_status"
-        printf 'Download failed (status %s); retrying in %s seconds (%s/4).\n' "$magelens_download_status" "$((magelens_download_attempt * 5))" "$((magelens_download_attempt + 1))" >&2
-        sleep "$((magelens_download_attempt * 5))"
-    done
+    declare -F core_download_with_retry >/dev/null || load_coverage_command || return 1
+    core_download_with_retry "$@"
 }
 start_dependencies() {
     if ! dc up -d --wait --wait-timeout 180 db redis opensearch runner; then

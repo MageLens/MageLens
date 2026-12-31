@@ -10,6 +10,7 @@ if [[ -n ${MAGELENS_STORE_ADAPTER:-} ]]; then
 fi
 
 source_core "environment-adapter/v1/${MAGELENS_STORE_ADAPTER:-markshust}.sh"
+source_core coverage-command/v1/command.sh
 # Keep these pipes on the host. The runner only sees standard input and output,
 # so it needs neither Docker access nor a command endpoint on the network.
 relay=$(mktemp -d "${TMPDIR:-/tmp}/magelens-cli.XXXXXX")
@@ -24,24 +25,42 @@ execute_request() {
     local tool=$1 request=$2
     if [[ "$tool" == magerun && -z ${MAGELENS_STORE_ADAPTER:-} ]]; then
         if [[ ! -x bin/n98-magerun2 ]] || ! grep -Fq 'MAGELENS_MAGERUN_PREPARE' bin/n98-magerun2; then
-            printf '%s\n' '{"code":125,"stdout":"","stderr":"Rerun ./install.sh with your saved selections to update ./bin/n98-magerun2."}'
-            return
+            printf '%s\n' 'Rerun ./install.sh with your saved selections to update ./bin/n98-magerun2.' >&2
+            return 125
         fi
         if ! MAGELENS_MAGERUN_PREPARE=1 ./bin/n98-magerun2 </dev/null >&2; then
-            printf '%s\n' '{"code":125,"stdout":"","stderr":"Could not prepare the pinned n98-magerun2 PHAR. See the wrapper output."}'
-            return
+            printf '%s\n' 'Could not prepare the pinned n98-magerun2 PHAR. See the wrapper output.' >&2
+            return 125
         fi
     fi
     php_exec php -d display_errors=stderr /application/docker/php/cli-command.php "$tool" <<< "$request"
 }
+runner_status=0 relay_status=0 awaiting_close=0
 while IFS=$'\t' read -r tool request <&3; do
-    [[ -n "$tool" ]] || break
-    if ! response=$(execute_request "$tool" "$request" 3<&- 4>&-) ||
-        ! printf '%s\n' "$response" >&4; then
-        exec 4>&- 3<&-
-        wait "$runner_pid" || true
-        fail 'Magento CLI command relay failed.'
+    if [[ -z "$tool" ]]; then
+        awaiting_close=0
+        printf 'complete\n' >&4 || relay_status=$?
+        break
     fi
+    awaiting_close=1
+    # Keep the trailing newline through command substitution. One PHP call
+    # must return exactly one complete frame, never part of the next reply.
+    # cli-command.php JSON-escapes Unicode and control bytes. Turn invalid
+    # bytes into extra delimiters before Bash drops NULs or the reader can
+    # replace invalid UTF-8 or treat a CR as another (possibly closing) frame.
+    if frame=$(execute_request "$tool" "$request" 3<&- 4>&- | LC_ALL=C tr '\000\015\200-\377' '\n' && printf .); then
+        response=${frame%$'\n.'}
+        if [[ "$frame" == "$response" || "$response" == *$'\n'* ]]; then
+            printf '%s\n' 'Invalid PHP command relay frame.' >&2
+            relay_status=2
+        fi
+    else
+        relay_status=$?
+    fi
+    if (( relay_status )); then response=$(printf '{"relayExitCode":%d}' "$relay_status"); fi
+    printf '%s\n' "$response" >&4 || { relay_status=$?; break; }
 done
 exec 4>&- 3<&-
-wait "$runner_pid"
+wait "$runner_pid" || runner_status=$?
+if (( awaiting_close && ! relay_status )); then relay_status=1; fi
+core_relay_exit "$runner_status" "$relay_status"

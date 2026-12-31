@@ -4,10 +4,9 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const {newCoverageId} = require('@magelens/core/browser-suite/v1');
+const {newCoverageId, isCoverageId} = require('@magelens/core/browser-suite/v1');
 const {digest} = require('@magelens/core/istanbul-coverage/v1');
 
-const token = /^[a-f0-9]{32}$/;
 const identity = /^[A-Za-z0-9_:#.\/-]{1,240}$/;
 const menuSelector = /^[a-z0-9-]{1,240}$/;
 const anchors = new Map([
@@ -24,15 +23,15 @@ function validate(entry, withRun) {
     if (entry?.candidate === true && entry.type?.startsWith('ui-')) expected.push('candidate');
     if (withRun) expected.push('run');
     assert.ok(entry && Object.keys(entry).sort().join() === expected.sort().join(), 'Invalid browser XML observation shape');
-    assert.ok(anchors.has(entry.type) && token.test(entry.response)
+    assert.ok(anchors.has(entry.type) && isCoverageId(entry.response)
         && (menu ? menuSelector.test(entry.selector) : identity.test(entry.identity)), 'Invalid browser XML observation');
     if (menu) {
-        assert.ok(token.test(entry.destination) && entry.destination !== entry.response, 'Invalid menu destination response');
+        assert.ok(isCoverageId(entry.destination) && entry.destination !== entry.response, 'Invalid menu destination response');
     }
 }
 
 function browserDirectory(run) {
-    assert.match(run, token);
+    assert.ok(isCoverageId(run), 'Invalid browser XML run');
     return `coverage/raw/xml-browser/${run}`;
 }
 
@@ -49,7 +48,7 @@ function readXmlBrowserEvidence(run) {
     const directory = browserDirectory(run);
     if (!fs.existsSync(directory)) return [];
     return fs.readdirSync(directory).sort().map(file => {
-        assert.match(file, /^[a-f0-9]{32}\.json$/);
+        assert.ok(file.endsWith('.json') && isCoverageId(file.slice(0, -5)), 'Invalid browser XML record name');
         return JSON.parse(fs.readFileSync(`${directory}/${file}`));
     });
 }
@@ -61,7 +60,7 @@ function matchMenuDestination(record, targetHash) {
 
 function correlateBrowserEvidence(run, records, declarations, observations) {
     if (!observations.length) return new Map();
-    const http = new Map(records.filter(record => record.run === run && !record.tool && token.test(record.request))
+    const http = new Map(records.filter(record => record.run === run && !record.tool && isCoverageId(record.request))
         .map(record => [record.request, record]));
     const result = new Map();
     for (const observation of observations) {

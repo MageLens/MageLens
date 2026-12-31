@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: MageLens/Core/coverage-command/v1@acea312c62c3e48dde3d8de6682e3e83902c64f0
+      - uses: MageLens/Core/coverage-command/v1@5fd6489ee7d7201f079dec8f8c13b3907f03f3c6
         with:
           candidates: |
             MageLens/MageLens refs/pull/251/head

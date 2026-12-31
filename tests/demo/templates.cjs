@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const {createHash} = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const {templateSnapshot} = require('../ci/report-equivalence.cjs');
+const {hit, templateSnapshot} = require('../ci/report-equivalence.cjs');
 
 const features = [
     {
@@ -29,7 +29,6 @@ const features = [
         ]
     }
 ];
-const positive = value => Number.isSafeInteger(value) && value > 0;
 
 function verifyExpressions(report, sources, {file, journey, statements}, attribution) {
     const entry = report.templates.find(item => item.path === file);
@@ -40,12 +39,12 @@ function verifyExpressions(report, sources, {file, journey, statements}, attribu
     for (const [binding, syntax, expression] of statements) {
         const statement = entry.statements.find(item => item.binding === binding && item.syntax === syntax &&
             item.start.line === item.end.line && source[item.start.line - 1]?.slice(item.start.column, item.end.column) === expression);
-        assert.ok(positive(statement?.hits) && positive(entry.lineHits[statement.start.line]?.hits),
+        assert.ok(hit(statement?.hits ?? 0) && hit(entry.lineHits[statement.start.line]?.hits ?? 0),
             'Missing execution of ' + expression + ' in ' + file);
         if (attribution) {
             const owners = attribution.files[file]?.[statement.id];
             const executed = attribution.attempts.some((attempt, index) => attempt.outcome === 'passed' &&
-                attempt.test.at(-1) === journey && positive(owners?.[index]));
+                attempt.test.at(-1) === journey && hit(owners?.[index] ?? 0));
             assert.ok(executed, `Missing execution of ${expression} by "${journey}"`);
         }
         console.log(`${file}:${statement.start.line} ${expression} — ${statement.hits} hits`);
@@ -59,9 +58,9 @@ function verifyTemplates(site, theme, sources, attribution) {
     assert.ok(data, 'Missing Template lines report');
     const {directories: [lines], files} = JSON.parse(data[1]);
     const report = JSON.parse(fs.readFileSync(path.join(site, 'templates/coverage-summary.json'), 'utf8'));
-    assert.ok(report.status === 'collected' && positive(report.records), 'Missing template observations');
+    assert.ok(report.status === 'collected' && hit(report.records), 'Missing template observations');
     for (const {covered, total} of [lines, report.lines]) {
-        assert.ok(positive(covered) && positive(total) && covered <= total, 'Expected covered template lines');
+        assert.ok(hit(covered) && hit(total) && covered <= total, 'Expected covered template lines');
     }
 
     for (const feature of features) {
@@ -79,7 +78,7 @@ function verifyTemplates(site, theme, sources, attribution) {
         }
         const total = inventory.reduce((sum, file) => sum + file.total, 0);
         const covered = inventory.reduce((sum, file) => sum + file.covered, 0);
-        assert.ok(positive(total) && positive(covered) && covered <= total, 'Missing template lines for ' + root);
+        assert.ok(hit(total) && hit(covered) && covered <= total, 'Missing template lines for ' + root);
         console.log(`${root} ${covered}/${total} template lines (${(100 * covered / total).toFixed(2)}%)`);
         assert.ok(covered * 100 >= 40 * total, 'Expected at least 40% template line coverage for ' + root);
     }

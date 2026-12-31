@@ -14,11 +14,12 @@ const {isCoverageExcluded} = require('./project.cjs');
 const {checkSources, suiteOutcome, recordBrowserValidation} = require('./check-coverage-inputs.cjs');
 const {browserEvidence} = require('./test-attempts.cjs');
 const {checkBrowserRuntime} = require('./prepare.cjs');
-const read = file => JSON.parse(fs.readFileSync('coverage/' + file));
+const read = require('@magelens/core/shared-coverage/v1/data').jsonReader('coverage');
 const run = read('run.json');
 const machine = process.argv.includes('--include-machine-report');
 const workflow = machine || Boolean(run.incomplete) || fs.existsSync('coverage/suite-status.json');
-const runner = run.runner || 'cypress';
+const command = require('@magelens/core/coverage-command/v1');
+const runner = command.reportRunner(run);
 
 // Cypress combines every page before the attempt's outcome is known. Remove
 // only skipped pages, keeping shared setup and overlapping hits from other tests.
@@ -52,8 +53,7 @@ function reportJavascript(evidence) {
     // Standalone instrumentation probes can render raw maps without running a suite.
     // Workflow reports and private database imports require current execution.
     if (workflow) {
-        require('@magelens/core/coverage-command/v1').checkRunner(runner);
-        suiteOutcome(run, runner, read(`${runner}-results.json`), read('suite-status.json'), evidence);
+        suiteOutcome(run, runner, command.browserReport(run).tests, read('suite-status.json'), evidence);
     }
     const readSource = createSourceReader(process.cwd(), 'coverage');
     const groups = reportBrowser(run, {
@@ -101,6 +101,8 @@ function attempt(label, report) {
     }
 }
 
+// Private, partial collector exports must never import a broken command stream.
+if (workflow && (run.selectionId || fs.existsSync('coverage/cli-results.json'))) command.cliOutcome(run);
 if (workflow) attempt('original sources', () => checkSources(run));
 const phpSourcesValid = !failures.length || failures[0].browserAssetsOnly;
 attempt('browser instrumentation', () => checkBrowserRuntime(run));

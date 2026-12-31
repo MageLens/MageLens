@@ -30,6 +30,7 @@ function workflow(t, args = [], failure = '', interrupted = false, runner = 'cyp
     if (interrupted) fs.writeFileSync(path.join(directory, '.runtime/hooks-active'), '');
     fs.writeFileSync(path.join(directory, 'bin/cli-relay'), `#!/usr/bin/env bash
 echo cli-relay >> calls
+if [[ "$TEST_FAILURE" == cli-exit-* ]]; then exit "\${TEST_FAILURE##*-}"; fi
 [[ "$TEST_FAILURE" != cli && "$TEST_FAILURE" != both ]]
 `, {mode: 0o755});
     fs.appendFileSync(path.join(directory, 'bin/common'), `
@@ -41,7 +42,8 @@ adapter_test_selection() {
     # an early interrupt can return before the record exists.
     case "$TEST_FAILURE" in interrupt|terminate|killed|signal|slow-cleanup|term-signal|stop|second-interrupt) echo '7 1' > .runtime/runner-suite ;; esac
     case "$TEST_FAILURE" in
-        tests|both|tests+finalize|tests+publish) return 23 ;;
+        tests|both|tests+finalize|tests+publish) return 1 ;;
+        browser-exit-*) return "\${TEST_FAILURE##*-}" ;;
         interrupt|stop|early-interrupt|second-interrupt) return 130 ;;
         terminate) return 143 ;;
         killed) return 137 ;;
@@ -427,7 +429,8 @@ test(`${runner}: README flag reaches preparation and finalization only when requ
     assert.doesNotMatch(defaultRun.calls, /--update-readme/);
     const optedIn = workflow(t, ['--update-readme', '--start'], '', false, runner);
     assert.equal(optedIn.status, 0, optedIn.stderr);
-    assert.match(optedIn.calls, /prepare\.cjs --theme-roots \.runtime\/active-themes\.json --selection \.runtime\/browser-spec-selection\.json --update-readme/);
+    assert.match(optedIn.calls, /prepare\.cjs --theme-roots \.runtime\/active-themes\.json --selection \.runtime\/browser-spec-selection\.json\n/);
+    assert.doesNotMatch(optedIn.calls, /prepare\.cjs[^\n]*--update-readme/);
     assert.match(optedIn.calls, /finalize\.cjs "\$@".* sh --update-readme/);
 });
 
@@ -754,6 +757,20 @@ test(`${runner}: refreshes run only when requested`, t => {
     assert.doesNotMatch(cache.calls, /refresh-assets.sh/);
 });
 
+for (const source of ['browser', 'cli']) {
+    test(`${runner}: ${source} infrastructure exits stop publication and preserve cleanup`, t => {
+        for (const code of require('@magelens/core/coverage-command/v1/completion-contract').unexpectedExits) {
+            const result = workflow(t, ['--include-machine-report', '--update-readme'], `${source}-exit-${code}`, false, runner);
+            assert.equal(result.status, code, result.stderr);
+            assert.doesNotMatch(result.calls, /report.php|finalize.cjs|public-report.cjs/);
+            assert.match(result.calls, /collection.php stop/);
+            assert.match(result.calls, /project-hooks.php cleanup/);
+            assert.doesNotMatch(result.stdout, /Open the combined/);
+            assert.ok(!fs.existsSync(path.join(result.directory, '.runtime/workflow.lock')));
+        }
+    });
+}
+
 for (const [failure, suites] of [['tests', `the ${runner} suite`], ['cli', 'the CLI suite'], ['both', `the ${runner} suite and the CLI suite`]]) {
     test(`${runner}: failed tests in ${suites} still run every suite and publish reports, then fail the run`, t => {
         const result = workflow(t, ['--update-readme'], failure, true, runner);
@@ -769,7 +786,7 @@ for (const [failure, suites] of [['tests', `the ${runner} suite`], ['cli', 'the 
         assert.match(result.stdout, /Open the combined coverage report: http:\/\/custom.test:8080/);
         assert.match(result.stderr, new RegExp(`Tests failed in ${suites}\\. The reports include their results\\.`));
         assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, 'coverage/suite-status.json'))),
-            {run: runId, [runner]: failure === 'cli' ? 0 : 23, cli: failure === 'tests' ? 0 : 1});
+            {run: runId, [runner]: failure === 'cli' ? 0 : 1, cli: failure === 'tests' ? 0 : 1});
         assert.equal(fs.existsSync(path.join(result.directory, '.runtime/hooks-active')), false);
     });
 }
