@@ -6,6 +6,7 @@
  */
 declare(strict_types=1);
 
+use function MageLens\Core\PhpCoverage\V1\assertContract as expectAdminNavigation;
 use MageLens\XmlCoverage\AdminNavigationFamily;
 use Magento\Backend\Model\Menu\Config as MenuConfig;
 use Magento\Framework\Acl\AclResource\{Provider, ProviderInterface};

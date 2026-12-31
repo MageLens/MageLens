@@ -7,6 +7,7 @@
 declare(strict_types=1);
 namespace MageLens\PreferenceProof;
 
+use function MageLens\Core\PhpCoverage\V1\assertContract as check;
 use MageLens\XmlCoverage\{PreferenceManifest, Preferences, Recorder};
 use Magento\Framework\App\{Area, AreaList};
 use Magento\Framework\App\ObjectManager as AppObjectManager;
