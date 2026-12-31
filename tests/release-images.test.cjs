@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {execFileSync, spawnSync} = require('node:child_process');
-const {createHash} = require('node:crypto');
+const {digest: manifestChecksum} = require('@magelens/core/istanbul-coverage/v1');
 const {packages: kinds, kinds: variants, imageRegistry, packageFor, inputs, platforms, resolve, repository, repositoryUrl, manifestFilename, expirationProtocol} = require(projectFile('bin/image-inputs.cjs'));
 const {manifest} = require('./release/images.cjs');
 const {promote, publicationStatus} = require('./release/promotion.cjs');
@@ -743,8 +743,6 @@ for (const [failure, invalidate, diagnostic] of [
         }
     });
 }
-
-const manifestChecksum = bytes => createHash('sha256').update(bytes).digest('hex');
 
 function prereleaseFixture() {
     const sha = 'a'.repeat(40);

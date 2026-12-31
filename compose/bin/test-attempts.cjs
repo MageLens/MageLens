@@ -7,7 +7,7 @@
 // is written once, here.
 const fs = require('node:fs');
 const path = require('node:path');
-const {randomBytes} = require('node:crypto');
+const {newCoverageId: newAttemptId} = require('@magelens/core/browser-suite/v1');
 const {mergeCounters} = require('./javascript-attempts.cjs');
 
 const directory = 'coverage/raw/attempts';
@@ -19,10 +19,6 @@ const isAttemptId = id => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id);
 // forward slashes, whatever the runner's own root (for example a Playwright testDir) is.
 function projectPath(file, root = process.cwd()) {
     return path.relative(root, path.resolve(root, file)).split(path.sep).join('/');
-}
-
-function newAttemptId() {
-    return randomBytes(16).toString('hex');
 }
 
 function attemptFile(id) {

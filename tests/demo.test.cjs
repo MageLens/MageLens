@@ -826,6 +826,7 @@ test('the demo runner relays each journey on demand, keeping returned data off t
     const bin = path.join(directory, 'bin');
     fs.mkdirSync(demo, {recursive: true});
     fs.mkdirSync(bin);
+    fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(directory, 'node_modules'), 'dir');
     for (const file of ['run.sh', 'runner.cjs']) fs.copyFileSync(projectFile('docker/demo', file), path.join(demo, file));
     fs.writeFileSync(path.join(bin, 'common'), `
 set -euo pipefail
@@ -874,6 +875,9 @@ const assert = require('node:assert/strict');
     assert.equal(setup.status, 0, setup.stderr);
     const result = run('suite.cjs');
     assert.equal(result.status, 23, result.stderr);
+    fs.writeFileSync(path.join(directory, 'terminate.cjs'), "process.kill(process.pid, 'SIGTERM');");
+    const interrupted = run('terminate.cjs');
+    assert.equal(interrupted.status, 143, interrupted.stderr);
     const cleanup = run('--restore-show-author');
     assert.equal(cleanup.status, 0, cleanup.stderr);
     assert.doesNotMatch(result.stdout + result.stderr, /private-result/);

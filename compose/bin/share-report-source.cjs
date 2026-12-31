@@ -4,7 +4,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const {createHash} = require('node:crypto');
+const {digest} = require('@magelens/core/istanbul-coverage/v1');
 const {isCoverageExcluded} = require('./project.cjs');
 
 function isCoverageSourcePath(file) {
@@ -45,7 +45,7 @@ function createSourceReader(projectRoot, coverageDir) {
         try {
             if (!fs.fstatSync(fd).isFile()) throw new Error('Expected a regular coverage source file.');
             const bytes = fs.readFileSync(fd);
-            if (createHash('sha256').update(bytes).digest('hex') !== sources[key]) {
+            if (digest(bytes) !== sources[key]) {
                 throw new Error('Original source has changed. Rerun coverage before including source.');
             }
             return bytes.toString('utf8');

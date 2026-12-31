@@ -17,6 +17,7 @@ const os = require('node:os');
 const path = require('node:path');
 const readline = require('node:readline');
 const {execFileSync} = require('node:child_process');
+const {interruptedExit} = require('@magelens/core/coverage-command/v1');
 const {DatabaseSync} = require('node:sqlite');
 const {commitSha, schemaVersion, collectors} = require('./report-database.cjs');
 
@@ -95,8 +96,7 @@ function createMeasurer({directory = 'coverage', root = '.', environment = proce
         write(stage);
     }
 
-    // 130 and 143: the run stopped on SIGINT or SIGTERM.
-    const failure = code => code === null || code === 130 || code === 143 ? 'interrupted' : 'failed';
+    const failure = code => code === null || interruptedExit(code) ? 'interrupted' : 'failed';
 
     function stop(code = null) {
         const outcome = failure(code);

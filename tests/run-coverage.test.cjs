@@ -39,11 +39,12 @@ source_core coverage-command/v1/runner-stub.sh
 adapter_test_selection() {
     # docker exec returns on an interrupt while the suite and its record stay in the runner;
     # an early interrupt can return before the record exists.
-    case "$TEST_FAILURE" in interrupt|terminate|signal|slow-cleanup|term-signal|stop|second-interrupt) echo '7 1' > .runtime/runner-suite ;; esac
+    case "$TEST_FAILURE" in interrupt|terminate|killed|signal|slow-cleanup|term-signal|stop|second-interrupt) echo '7 1' > .runtime/runner-suite ;; esac
     case "$TEST_FAILURE" in
         tests|both|tests+finalize|tests+publish) return 23 ;;
         interrupt|stop|early-interrupt|second-interrupt) return 130 ;;
         terminate) return 143 ;;
+        killed) return 137 ;;
         signal|slow-cleanup) kill -INT $$; return 1 ;;
         term-signal) sh -c 'echo $$ > term-child; sleep 0.2; kill -TERM $PPID; exec sleep 30' </dev/null >/dev/null 2>&1; return 1 ;;
     esac
@@ -494,7 +495,7 @@ test(`${runner}: --measure keeps the stages of a failed run and marks the failed
 });
 
 // interrupt: the suite exits 130; signal: INT reaches the script; term-signal: an untrapped TERM ends it at once.
-for (const [failure, status] of [['interrupt', 130], ['signal', 130], ['term-signal', 143]]) {
+for (const [failure, status] of [['interrupt', 130], ['killed', 137], ['signal', 130], ['term-signal', 143]]) {
     test(`${runner}: --measure marks a run ended by ${failure} as interrupted and still cleans up`, t => {
         const result = workflow(t, ['--include-machine-report', '--measure'], failure, false, runner);
         assert.ok(result.status === status || (failure === 'term-signal' && result.signal === 'SIGTERM'), `${result.status} ${result.signal} ${result.stderr}`);
@@ -594,7 +595,7 @@ test(`${runner}: publishes complete reports after cleanup`, t => {
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, 'coverage/suite-status.json'))), {run: runId, [runner]: 0, cli: 0});
 });
 
-for (const failure of ['mount', 'warmup', 'interrupt', 'terminate', 'signal', 'term-signal', 'run-id', 'php-report', 'xml-provenance', 'browser-report', 'xml-report', 'finalize', 'cleanup', 'url', 'staging', 'publish']) {
+for (const failure of ['mount', 'warmup', 'interrupt', 'terminate', 'killed', 'signal', 'term-signal', 'run-id', 'php-report', 'xml-provenance', 'browser-report', 'xml-report', 'finalize', 'cleanup', 'url', 'staging', 'publish']) {
     test(`${runner}: ${failure} failure leaves no public report or success URL`, t => {
         const result = workflow(t, [], failure, false, runner, currentRuntime, directory => {
             fs.mkdirSync(path.join(directory, 'src/pub/media'), {recursive: true});
@@ -608,10 +609,10 @@ for (const failure of ['mount', 'warmup', 'interrupt', 'terminate', 'signal', 't
             assert.ok(fs.existsSync(path.join(result.directory, '.runtime/hooks-active')), 'Failed cleanup must retain the recovery marker');
             assert.doesNotMatch(result.calls, /report-url.php/, 'Failed cleanup must prevent publication');
         }
-        if (['interrupt', 'terminate', 'signal', 'term-signal'].includes(failure)) {
+        if (['interrupt', 'terminate', 'killed', 'signal', 'term-signal'].includes(failure)) {
             // TERM is not trapped: it ends the run through the EXIT cleanup without waiting for the running suite.
             if (failure === 'term-signal') assert.ok(result.duration < 15000 && (result.status === 143 || result.signal === 'SIGTERM'), `${result.status} ${result.signal} ${result.duration}ms`);
-            else assert.equal(result.status, failure === 'terminate' ? 143 : 130, result.stderr);
+            else assert.equal(result.status, failure === 'terminate' ? 143 : failure === 'killed' ? 137 : 130, result.stderr);
             assert.doesNotMatch(result.calls, /cli-relay|report.php|finalize.cjs/, 'An interrupted run must not continue');
             // The suite keeps running in the runner after docker exec returned; cleanup stops it before collection stops.
             assert.ok(result.calls.includes('exec -T runner bash bin/runner-suite stop\n'), 'An interrupted run must stop its suite');

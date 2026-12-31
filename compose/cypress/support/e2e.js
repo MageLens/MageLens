@@ -3,7 +3,7 @@
 // License: see LICENSE in the repository root.
 
 require('./javascript-coverage');
-const {setCoverageCookies} = require('@magelens/core/browser-suite/v1/browser');
+const {newCoverageId, setCoverageCookies} = require('@magelens/core/browser-suite/v1/browser');
 const {currentAttempt, setAttempt} = require('./attempt');
 const {registerTemplateCoverage} = require('@magelens/magento-template-coverage/cypress');
 // Template records carry the attempt ID where the package supports record metadata.
@@ -40,7 +40,7 @@ Cypress.on('window:before:load', win => {
 
 beforeEach(function () {
     // Each attempt, including a retry, has its own ID; see docs/coverage.md#test-attempts.
-    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+    const id = newCoverageId();
     cy.task('mageLensAttempt', {event: 'start', id, spec: Cypress.spec.relative,
         test: Cypress.currentTest.titlePath, retry: this.currentTest.currentRetry()}, {log: false}).then(() => setAttempt(id));
     // With test isolation disabled, a surviving page emits no new load event.

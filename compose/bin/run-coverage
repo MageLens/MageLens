@@ -140,7 +140,7 @@ finish_measuring() {
 # An interrupt also stops the writer's docker exec; the writer records that as an interruption.
 wait_measuring() {
     [[ -n "$measure_pid" ]] || return 0
-    wait "$measure_pid" || (( $1 == 130 || $1 == 143 )) \
+    wait "$measure_pid" || core_interrupted_exit "$1" \
         || printf 'Measurements are incomplete: the measurement writer failed. See the output above.\n' >&2
     rm -rf "$measure_directory"
     measure_pid=''
@@ -213,7 +213,7 @@ cleanup() {
 }
 failed_suites=''
 record_failure() {
-    [[ "$1" != 130 && "$1" != 143 ]] || exit "$1"
+    if core_interrupted_exit "$1"; then exit "$1"; fi
     failed_suites+="${failed_suites:+ and the }$2"
 }
 trap cleanup EXIT
@@ -299,7 +299,7 @@ browser_report() {
     measure_event start browser-report
     runner_exec node bin/report-browser.cjs ${report_options[@]+"${report_options[@]}"} || status=$?
     measure_event end browser-report "$status"
-    (( status != 130 && status != 143 )) || exit "$status"
+    if core_interrupted_exit "$status"; then exit "$status"; fi
     return "$status"
 }
 validate_report() {

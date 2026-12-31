@@ -8,6 +8,7 @@ function browserReport(run, runner, statuses = ['passed']) {
     const count = status => statuses.filter(value => value === status).length;
     return {
         schema: 1, run, runner,
+        status: runner === 'cypress' ? 'finished' : count('failed') ? 'failed' : 'passed',
         specs: runner === 'cypress' ? [{path: 'shop.js', tests: statuses.length}] : ['shop.js'],
         tests: statuses.map((status, index) => ({title: 'test ' + index, status})),
         totalTests: statuses.length, totalPassed: count('passed'), totalFailed: count('failed'),

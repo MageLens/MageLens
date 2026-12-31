@@ -374,6 +374,9 @@ for (const runner of ['cypress', 'playwright']) {
     // A suite status that disagrees with its failed tests is a runner error, not a test failure.
     const counts = browserReport('fixture', runner, ['passed', 'passed']);
     for (const [name, results, exits] of [
+        ['a passed status with a failed test', {...browserReport('fixture', runner, ['failed']), status: 'passed'}, {[runner]: 1, cli: 0}],
+        ['a foreign or invalid failure status', {...browserReport('fixture', runner, ['failed']), status: runner === 'cypress' ? 'failed' : 'finished'}, {[runner]: 1, cli: 0}],
+        ['a missing browser completion status', {...counts, status: undefined}, {[runner]: 0, cli: 0}],
         ['a signal exit alongside a failed test', browserReport('fixture', runner, ['passed', 'failed']), {[runner]: 143, cli: 0}],
         ['an interrupted suite alongside a failed test', {...browserReport('fixture', runner, ['passed', 'failed']), status: 'interrupted'}, {[runner]: 1, cli: 0}],
         ['an interrupted attempt alongside a failed test', {...browserReport('fixture', runner, ['passed', 'failed']), interrupted: true}, {[runner]: 1, cli: 0}],

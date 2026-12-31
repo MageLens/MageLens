@@ -6,7 +6,7 @@ const {templateReport, inventoryNote} = require('../template-report.cjs');
 const nativePath = require('node:path');
 const {posix: path} = nativePath;
 const parent = file => path.dirname(file) === '.' ? '' : path.dirname(file);
-const {createHash} = require('node:crypto');
+const {digest} = require('@magelens/core/istanbul-coverage/v1');
 const {adapters, link, metric, render, renderSource: sourceBody, writePage, writeStyles} = require('@magelens/core/shared-coverage/v1');
 
 const headings = labels => labels.map((label, index) => ({label, className: index === 0 ? 'name' : ''}));
@@ -121,7 +121,7 @@ function writeTemplates(output, input) {
     const collected = report.status === 'collected';
     const labels = ['Lines', 'Statements', 'Functions', 'Branches', 'DOM presence'];
     const directoryFile = directory => directory
-        ? `directories/${createHash('sha256').update(directory).digest('hex').slice(0, 32)}.html` : 'index.html';
+        ? `directories/${digest(directory).slice(0, 32)}.html` : 'index.html';
     const fileMetric = entry => ({
         Lines: entry.lineSummary, Statements: entry.statementSummary, Functions: entry.functionSummary,
         Branches: entry.branchSummary,

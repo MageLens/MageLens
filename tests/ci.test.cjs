@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {createHash} = require('node:crypto');
+const {digest: hash} = require('@magelens/core/istanbul-coverage/v1');
 const {spawnSync} = require('node:child_process');
 const {cases} = require('./ci/cases.cjs');
 const {verifyCase} = require('./ci/gate.cjs');
@@ -341,7 +341,6 @@ test('layout qualification requires the summary even when every declaration is u
 });
 
 test('layout qualification requires the same actual Admin theme evidence', () => {
-    const hash = value => createHash('sha256').update(value).digest('hex');
     const custom = 'adminhtml/Custom/theme-4';
     const entries = ['magento', 'mageos'].map(platform => ({
         id: platform, theme: 'luma', platform,

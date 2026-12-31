@@ -23,6 +23,7 @@ function prepare(journey) {
 module.exports = {prepare};
 
 if (require.main === module) {
+    const {childExitCode} = require('@magelens/core/coverage-command/v1');
     const {spawn} = require('node:child_process');
     const {randomUUID} = require('node:crypto');
     const {createInterface} = require('node:readline');
@@ -45,8 +46,8 @@ if (require.main === module) {
             env: {...process.env, MAGELENS_DEMO_SOCKET: socket},
             stdio: ['ignore', 2, 2]
         });
-        suite.on('exit', status => {
-            process.exitCode = status ?? 1;
+        suite.on('exit', (status, signal) => {
+            process.exitCode = childExitCode(status, signal);
             server.close();
             responses.close();
         });

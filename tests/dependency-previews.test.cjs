@@ -60,7 +60,8 @@ test('PCOV source previews preserve every unrelated PHP recipe installation', ()
     assert.ok(preview.includes('OPENTELEMETRY_SHA256'));
     assert.ok(preview.includes('COPY docker/php/dependency-preview-pcov /tmp/pcov-preview'));
     assert.ok(preview.includes('cp -R modules/pcov.so LICENSE tools /opt/pcov/'));
-    assert.ok(preview.includes('php /opt/php-coverage/verify.php /opt/report/vendor/autoload.php'));
+    assert.ok(preview.includes('RUN sh /opt/php-coverage/enable-pcov.sh /opt/pcov'));
+    assert.ok(preview.includes('RUN sh /opt/php-coverage/install-report.sh /opt/report'));
     assert.ok(!preview.includes('build-pcov.sh'));
     assert.throws(() => pcovRecipe(recipe.replace('build-pcov.sh', 'other.sh')));
     assert.throws(() => pcovRecipe(recipe + recipe));

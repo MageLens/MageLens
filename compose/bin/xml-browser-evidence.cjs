@@ -4,7 +4,8 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const {createHash, randomBytes} = require('node:crypto');
+const {newCoverageId} = require('@magelens/core/browser-suite/v1');
+const {digest} = require('@magelens/core/istanbul-coverage/v1');
 
 const token = /^[a-f0-9]{32}$/;
 const identity = /^[A-Za-z0-9_:#.\/-]{1,240}$/;
@@ -40,7 +41,7 @@ function recordXmlBrowserEvidence(entry) {
     const run = fs.readFileSync('coverage/.active-run', 'utf8').trim();
     const directory = browserDirectory(run);
     fs.mkdirSync(directory, {recursive: true});
-    fs.writeFileSync(`${directory}/${randomBytes(16).toString('hex')}.json`, JSON.stringify({...entry, run}), {flag: 'wx'});
+    fs.writeFileSync(`${directory}/${newCoverageId()}.json`, JSON.stringify({...entry, run}), {flag: 'wx'});
     return null;
 }
 
@@ -55,7 +56,7 @@ function readXmlBrowserEvidence(run) {
 
 function matchMenuDestination(record, targetHash) {
     if (record?.method !== 'GET' || record.status !== 200 || !record.uri?.startsWith('/')) return false;
-    return createHash('sha256').update(record.uri).digest('hex') === targetHash;
+    return digest(record.uri) === targetHash;
 }
 
 function correlateBrowserEvidence(run, records, declarations, observations) {

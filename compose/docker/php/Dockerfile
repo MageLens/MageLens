@@ -16,9 +16,7 @@ ARG CORE_SHA512
 COPY docker/php/fetch-php-coverage.sh /tmp/
 RUN sh /tmp/fetch-php-coverage.sh
 RUN sh /opt/php-coverage/build-pcov.sh /opt/pcov
-RUN ln -s /opt/pcov/tools /opt/pcov-tools \
-    && echo 'extension=/opt/pcov/pcov.so' > "$PHP_INI_DIR/conf.d/pcov.ini" \
-    && php -r 'if (extension_loaded("xdebug")) exit(1);'
+RUN sh /opt/php-coverage/enable-pcov.sh /opt/pcov
 COPY docker/php/opentelemetry-receiver-filter.patch /tmp/opentelemetry-receiver-filter.patch
 RUN curl -fsSL --retry 4 --retry-max-time 120 --connect-timeout 20 --max-time 60 \
         "https://pecl.php.net/get/opentelemetry-${OPENTELEMETRY_VERSION}.tgz" -o /tmp/opentelemetry.tgz \
@@ -32,10 +30,7 @@ RUN curl -fsSL --retry 4 --retry-max-time 120 --connect-timeout 20 --max-time 60
     && php -r 'if (phpversion("opentelemetry") !== getenv("OPENTELEMETRY_VERSION") || !function_exists("OpenTelemetry\\Instrumentation\\hook_post_for_receiver")) exit(1);'
 # Magento is installed with upstream's Composer workflow at runtime. Marketplace
 # credentials and application source never become part of this image.
-WORKDIR /opt/report
-RUN cp /opt/php-coverage/composer.json /opt/php-coverage/composer.lock ./ \
-    && composer install --no-dev --no-plugins --no-scripts --prefer-dist --no-interaction --no-progress \
-    && php /opt/php-coverage/verify.php /opt/report/vendor/autoload.php
+RUN sh /opt/php-coverage/install-report.sh /opt/report
 COPY --chmod=0644 docker/php/coverage.ini /usr/local/etc/php/conf.d/zz-application-coverage.ini
 RUN install -d -m 0755 /opt/application
 COPY --chmod=0644 docker/php/collect.php /opt/application/collect.php
