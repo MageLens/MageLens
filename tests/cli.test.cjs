@@ -9,6 +9,33 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {spawnSync} = require('node:child_process');
 
+test('native cron proof uses the locked Core package outside the runner volume', t => {
+    const {root, write} = suite(t);
+    const core = path.resolve(__dirname, '../node_modules/@magelens/core');
+    // Keep this fixture offline, using the same installed package as the integration suite.
+    write('.runtime/lock/package.json', JSON.stringify({name: 'cron-host', dependencies: {'@magelens/core': 'file:' + core}}));
+    const options = {cwd: root, encoding: 'utf8', env: {...process.env, NODE_PATH: '', npm_config_offline: 'true'}};
+    const lock = spawnSync('npm', ['install', '--prefix', '.runtime/lock', '--package-lock-only', '--ignore-scripts'], options);
+    assert.equal(lock.status, 0, lock.stderr);
+    for (const file of ['project-path.cjs', 'verify-cron-native.cjs', 'e2e-xml-proofs.sh'])
+        write('tests/' + file, fs.readFileSync(path.join(__dirname, file)));
+    write('src/app/code/MageLens/Compatibility/Test/Cli/compatibility.test.cjs', `
+const {test, magento, magerun} = require('../../../../../../../cli/support.cjs');
+test('Magento cron job', () => magento(['cron:run']));
+test('MageRun cron job', () => magerun(['sys:cron:run', 'probe']));
+`);
+    write('bin/application-compose', '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> commands\n');
+    fs.chmodSync(path.join(root, 'bin/application-compose'), 0o755);
+    const result = spawnSync('bash', ['-euc', 'source tests/e2e-xml-proofs.sh; prove_native_cron "$PWD/.runtime/lock"'], options);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /PASS native Magento cron job\nPASS native MageRun cron job/);
+    const commands = fs.readFileSync(path.join(root, 'commands'), 'utf8');
+    assert.match(commands, /php bin\/magento .* cron:run\n/);
+    assert.match(commands, /php bin\/n98-magerun2.phar .* sys:cron:run probe\n/);
+    assert.ok(!fs.existsSync(path.join(root, 'node_modules')));
+    assert.deepEqual(fs.readdirSync(path.join(root, '.runtime')), ['lock']);
+});
+
 test('CLI relay preserves arguments and routes runner-independent specs through the same PHP executor', t => {
     const fixture = suite(t);
     fixture.write('bin/n98-magerun2', '#!/bin/bash\n[[ "$MAGELENS_MAGERUN_PREPARE" == 1 ]]\n');

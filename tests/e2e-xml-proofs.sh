@@ -30,6 +30,17 @@ layout_cases() {
     for variant in "$@"; do layout_proof "$name" "$variant"; done
 }
 
+# Compose and the native cron proof run on the host. The runner's dependency
+# volume is private, so resolve CLI support from the original lock in isolation.
+prove_native_cron() (
+    local tools
+    tools=$(mktemp -d "$PWD/.runtime/native-cron.XXXXXX")
+    trap 'rm -rf "$tools"' EXIT
+    cp "$1/package.json" "$1/package-lock.json" "$tools/"
+    npm ci --prefix "$tools" --include=dev --ignore-scripts --no-audit --no-fund
+    NODE_PATH="$tools/node_modules" node tests/verify-cron-native.cjs
+)
+
 prove_layout_getter_load() (
     cleanup_getter_load() {
         local result=$?
