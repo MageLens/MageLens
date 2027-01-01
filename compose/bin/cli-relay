@@ -45,12 +45,11 @@ while IFS=$'\t' read -r tool request <&3; do
     awaiting_close=1
     # Keep the trailing newline through command substitution. One PHP call
     # must return exactly one complete frame, never part of the next reply.
-    # cli-command.php JSON-escapes Unicode and control bytes. Turn invalid
-    # bytes into extra delimiters before Bash drops NULs or the reader can
-    # replace invalid UTF-8 or treat a CR as another (possibly closing) frame.
-    if frame=$(execute_request "$tool" "$request" 3<&- 4>&- | LC_ALL=C tr '\000\015\200-\377' '\n' && printf .); then
+    # PHP escapes Unicode and control bytes. Mark invalid bytes before Bash
+    # drops NULs, keeping the original LF distinct from the error marker.
+    if frame=$(execute_request "$tool" "$request" 3<&- 4>&- | LC_ALL=C tr '\000\015\200-\377' '\001' && printf .); then
         response=${frame%$'\n.'}
-        if [[ "$frame" == "$response" || "$response" == *$'\n'* ]]; then
+        if [[ "$frame" == "$response" || "$response" == *$'\n'* || "$response" == *$'\001'* ]]; then
             printf '%s\n' 'Invalid PHP command relay frame.' >&2
             relay_status=2
         fi

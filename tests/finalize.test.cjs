@@ -1134,6 +1134,7 @@ for (const [scenario, spec, exit, count] of [
     ['completed assertion failure', "test('index', async () => { await magento(['list']); throw new Error('assertion'); });", 1, 1],
     ['disconnect', "test('disconnect', () => magento(['disconnect']));", 2, 0],
     ['malformed JSON', "test('decode', () => magento(['invalid']));", 2, 0],
+    ['NUL instead of a newline', "test('framing', () => magento(['nul']));", 2, 0],
     ['failure between commands', `test('index', async () => {
         await magento(['list']);
         await magento(['disconnect']);
@@ -1148,6 +1149,7 @@ for (const [scenario, spec, exit, count] of [
 const {args} = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
 if (args[0] === 'disconnect') process.exit(1);
 if (args[0] === 'invalid') console.log('truncated{');
+else if (args[0] === 'nul') process.stdout.write(JSON.stringify({code: 0, stdout: '', stderr: ''}) + '\\0');
 else console.log(JSON.stringify({code: 0, stdout: '', stderr: ''}));
 `);
     const child = relay.run();

@@ -242,6 +242,8 @@ for (const [failure, execution, exit] of [
     ['unavailable PHP executor', 'process.exit(17)', 17],
     ['missing response', '', 2],
     ['unterminated frame', "process.stdout.write(JSON.stringify({code:0,stdout:'',stderr:''}))", 2],
+    ...[0x00, 0x0d, 0xff].map(byte => [`frame ending in byte ${byte} instead of LF`,
+        `process.stdout.write(JSON.stringify({code:0,stdout:'',stderr:''})); process.stdout.write(Buffer.from([${byte}]))`, 2]),
     ['malformed JSON', "console.log('not json')", 2],
     ['NUL-prefixed frame', "process.stdout.write('\\0'); console.log(JSON.stringify({code:0,stdout:'',stderr:''}))", 2],
     ['invalid UTF-8', `process.stdout.write('{"code":0,"stdout":"'); process.stdout.write(Buffer.from([255])); console.log('","stderr":""}')`, 2],
