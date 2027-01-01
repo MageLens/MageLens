@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
+const {jsonReader} = require('@magelens/core/shared-coverage/v1/data');
 const {projectFile} = require('./project-path.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {createHash} = require('node:crypto');
+const {digest: hash} = require('@magelens/core/istanbul-coverage/v1');
 const {spawnSync} = require('node:child_process');
 const {cases} = require('./ci/cases.cjs');
 const {verifyCase} = require('./ci/gate.cjs');
@@ -119,7 +121,7 @@ test('final gate fails when the Debug job did not succeed', t => {
 test('artifact projection removes credentials, source, private packages and arbitrary test errors', t => {
     const {directory} = fixture(t);
     const file = path.join(directory, 'run.json');
-    const run = JSON.parse(fs.readFileSync(file));
+    const run = readJson(file);
     run.mode.private = 'SECRET';
     fs.writeFileSync(file, JSON.stringify(run));
     const safe = sanitizedCoverage(directory);
@@ -132,7 +134,7 @@ test('a large sanitized report preserves its complete inventory within the artif
     fs.copyFileSync(projectFile('dependencies.yaml'), path.join(directory, 'dependencies.yaml'));
     fs.writeFileSync(path.join(directory, 'magelens-result'), directory);
     const rawXml = path.join(directory, 'xml/coverage.json');
-    const xml = JSON.parse(fs.readFileSync(rawXml));
+    const xml = readJson(rawXml);
     const warning = {path: xml.files[1].path, reason: 'SECRET'};
     xml.warnings = Array.from({length: 60_000}, () => warning);
     fs.writeFileSync(rawXml, JSON.stringify(xml));
@@ -150,7 +152,7 @@ test('a large sanitized report preserves its complete inventory within the artif
     assert.deepEqual(readGzip(xmlFile), JSON.parse(JSON.stringify(expected.xml)));
     assert.doesNotMatch(JSON.stringify(projected), /SECRET/);
     assert.equal(verifyCase(entry, evidence, coverage, context), 'fresh');
-    const written = JSON.parse(fs.readFileSync(path.join(directory, 'ci-reports', entry.id, 'evidence.json')));
+    const written = readJson(path.join(directory, 'ci-reports', entry.id, 'evidence.json'));
     assert.equal(written.mode, 'production');
 });
 test('case gate accepts complete evidence and rejects stale, skipped, canceled and forged host evidence', t => {
@@ -167,7 +169,7 @@ test('case gate accepts complete evidence and rejects stale, skipped, canceled a
 test('case gate rejects a report collected outside Fast mode with Magento in production', t => {
     const {directory, entry, evidence, context} = fixture(t);
     const file = path.join(directory, 'run.json');
-    const run = JSON.parse(fs.readFileSync(file));
+    const run = readJson(file);
     for (const mode of [{magelens: 'debug', magento: 'developer'}, {magelens: 'fast', magento: 'developer'}, undefined]) {
         fs.writeFileSync(file, JSON.stringify({...run, mode}));
         assert.throws(() => verifyCase(entry, evidence, directory, context), /Fast mode/);
@@ -182,7 +184,7 @@ test('the Windows case passes the selected mode into WSL', () => {
 test('case gate rejects a PHP version different from the one assigned to the case', t => {
     const {directory, entry, evidence, context} = fixture(t);
     const file = path.join(directory, 'installation.json');
-    fs.writeFileSync(file, JSON.stringify({...JSON.parse(fs.readFileSync(file)), phpVersion: expectedPhp({php: '8.5'})}));
+    fs.writeFileSync(file, JSON.stringify({...readJson(file), phpVersion: expectedPhp({php: '8.5'})}));
     assert.throws(() => verifyCase(entry, evidence, directory, context), /Wrong PHP runtime/);
 });
 test('final gate fails when reports are missing even if all job results claim success', t => {
@@ -191,7 +193,7 @@ test('final gate fails when reports are missing even if all job results claim su
     const result = spawnSync(process.execPath, [path.join(__dirname, 'ci/gate.cjs'), 'absent'], {cwd: directory, encoding: 'utf8', env: {...process.env,
         CI_SHA: 'candidate', GITHUB_STEP_SUMMARY: '', CI_NEEDS: JSON.stringify(Object.fromEntries(['static', 'integration', 'copyright', 'e2e', 'magento', 'debug', 'images', 'warden', 'ddev'].map(job => [job, {result: 'success'}])))}});
     assert.equal(result.status, 1);
-    const report = JSON.parse(fs.readFileSync(`${directory}/ci-gate/qualification.json`));
+    const report = readJson(`${directory}/ci-gate/qualification.json`);
     assert.equal(report.passed, false);
     assert.equal(report.completedCases, 0);
     assert.equal(report.expectedCases, 8);
@@ -212,7 +214,7 @@ test('complete qualification uses the Windows report for the eighth mode and sti
         const artifact = path.join(root, 'ci-artifacts', `case-${runId}-attempt-1`);
         const coverage = path.join(artifact, 'coverage');
         fs.cpSync(directory, coverage, {recursive: true});
-        const read = file => JSON.parse(fs.readFileSync(path.join(coverage, file)));
+        const read = jsonReader(coverage);
         const write = (file, value) => fs.writeFileSync(path.join(coverage, file), JSON.stringify(value));
         for (const file of ['summary.json', 'php/coverage-summary.json', 'javascript-summary.json', 'javascript-scope.json', 'xml/coverage.json']) {
             write(file, {...read(file), run: runId});
@@ -262,18 +264,31 @@ test('complete qualification uses the Windows report for the eighth mode and sti
         CI_NEEDS: JSON.stringify(Object.fromEntries(['static', 'integration', 'copyright', 'e2e', 'magento', 'debug', 'images', 'warden', 'ddev'].map(job => [job, {result: 'success'}])))}});
     const complete = run();
     assert.equal(complete.status, 0, complete.stdout + complete.stderr);
-    const qualification = JSON.parse(fs.readFileSync(path.join(root, 'ci-gate/qualification.json')));
+    const qualification = readJson(path.join(root, 'ci-gate/qualification.json'));
     assert.equal(qualification.completedCases, 8);
     assert.equal(qualification.expectedAcceptanceTests, 64);
-    const comparison = JSON.parse(fs.readFileSync(path.join(root, 'ci-gate/matrix-comparison.json')));
+    const comparison = readJson(path.join(root, 'ci-gate/matrix-comparison.json'));
     assert.ok(comparison.runs.some(entry => entry.directory.includes('windows-latest-mageos-luma-cypress')));
     assert.equal(comparison.runs.length, 8, 'Debug must stay outside the Fast comparison');
+    // The standalone matrix runs before npm ci. Only tests/host-node supplies Core.
+    for (const file of ['host-node', 'compare-matrix.cjs', 'verify-scenarios.cjs', 'project-path.cjs',
+        'ci/report-equivalence.cjs', 'ci/report-artifact.cjs']) {
+        fs.cpSync(path.join(__dirname, file), path.join(root, 'tests', file));
+    }
+    for (const file of ['bin/dependencies', 'bin/xml-report', 'bin/xml-family-report.cjs']) {
+        fs.cpSync(projectFile(file), path.join(root, file), {recursive: true});
+    }
+    const standalone = spawnSync('bash', ['tests/host-node', 'tests/compare-matrix.cjs',
+        ...comparison.runs.map(run => run.directory)], {cwd: root, encoding: 'utf8',
+        env: {...process.env, NODE_PATH: '', MAGELENS_MATRIX_REPORT: 'standalone/comparison.json'}});
+    assert.equal(standalone.status, 0, standalone.stdout + standalone.stderr);
+    assert.deepEqual(readJson(path.join(root, 'standalone/comparison.json')), comparison);
     const debugArtifact = artifacts.get(debugId);
     fs.renameSync(debugArtifact, debugArtifact + '-old');
     assert.equal(run().status, 1, 'A successful Debug job must supply its own current report');
     fs.renameSync(debugArtifact + '-old', debugArtifact);
     const debugRun = path.join(debugArtifact, 'coverage/run.json');
-    const originalRun = JSON.parse(fs.readFileSync(debugRun));
+    const originalRun = readJson(debugRun);
     fs.writeFileSync(debugRun, JSON.stringify({...originalRun, mode: {magelens: 'fast', magento: 'production'}}));
     const wrongMode = run();
     assert.equal(wrongMode.status, 1);
@@ -289,7 +304,7 @@ test('complete qualification uses the Windows report for the eighth mode and sti
     divergent.xml.layout.covered--;
     writeProjection(hyvaCoverage, divergent);
     assert.equal(run().status, 1, 'A valid report with different layout outcomes in the same theme must fail');
-    const failed = JSON.parse(fs.readFileSync(path.join(root, 'ci-gate/qualification.json')));
+    const failed = readJson(path.join(root, 'ci-gate/qualification.json'));
     assert.equal(failed.completedCases, 8);
     assert.equal(failed.themeReportsEqual, false);
     writeProjection(hyvaCoverage, original);
@@ -336,12 +351,11 @@ test('layout qualification requires the summary even when every declaration is u
         }],
     };
     delete complete.xml.layout;
-    const summary = JSON.parse(fs.readFileSync(path.join(directory, 'summary.json')));
+    const summary = readJson(path.join(directory, 'summary.json'));
     assert.throws(() => validateSnapshot(complete, complete.run, summary), /Missing layout coverage summary/);
 });
 
 test('layout qualification requires the same actual Admin theme evidence', () => {
-    const hash = value => createHash('sha256').update(value).digest('hex');
     const custom = 'adminhtml/Custom/theme-4';
     const entries = ['magento', 'mageos'].map(platform => ({
         id: platform, theme: 'luma', platform,
@@ -359,7 +373,7 @@ test('layout qualification requires the same actual Admin theme evidence', () =>
 test('case gate rejects missing or incomplete runner regressions and stale source builds', t => {
     const {directory, entry, evidence, context} = fixture(t);
     const file = path.join(directory, 'cypress-runner-results.json');
-    const complete = JSON.parse(fs.readFileSync(file));
+    const complete = readJson(file);
     for (const patch of [{schema: 2}, {totalTests: 0}, {totalPassed: 8}, {totalFailed: 1}, {totalPending: 1}, {totalSkipped: 1},
         {cypressVersion: '16.2.0'}, {browserName: 'electron'}, {build: {...complete.build, patchSha256: 'stale'}}]) {
         fs.writeFileSync(file, JSON.stringify({...complete, ...patch}));
@@ -369,7 +383,7 @@ test('case gate rejects missing or incomplete runner regressions and stale sourc
     assert.throws(() => verifyCase(entry, evidence, directory, context), /ENOENT/);
     fs.writeFileSync(file, JSON.stringify(complete));
     const installationFile = path.join(directory, 'installation.json');
-    const installation = JSON.parse(fs.readFileSync(installationFile));
+    const installation = readJson(installationFile);
     delete installation.runnerBuild;
     fs.writeFileSync(installationFile, JSON.stringify(installation));
     assert.throws(() => verifyCase(entry, evidence, directory, context), /Cypress source build/);
@@ -377,7 +391,7 @@ test('case gate rejects missing or incomplete runner regressions and stale sourc
 test('case gate rejects missing, different or unpinned browser results', t => {
     const {directory, entry, evidence, context} = fixture(t);
     const file = path.join(directory, `${entry.runner}-results.json`);
-    const results = JSON.parse(fs.readFileSync(file));
+    const results = readJson(file);
     for (const browser of [null, {name: 'electron', version: pins.CHROME_VERSION},
         {name: 'chrome-for-testing', version: '0.0.0.0'}]) {
         fs.writeFileSync(file, JSON.stringify({...results, browser}));
@@ -400,7 +414,7 @@ test('final gate consumes only artifacts from the current workflow attempt', t =
             CI_SHA: 'candidate', GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '2', GITHUB_STEP_SUMMARY: '',
             CI_NEEDS: JSON.stringify(Object.fromEntries(['static', 'integration', 'copyright', 'e2e', 'magento', 'debug', 'images', 'warden', 'ddev'].map(job => [job, {result: 'success'}])))}});
         assert.equal(result.status, 1, 'A single report must never qualify the full matrix');
-        return JSON.parse(fs.readFileSync(path.join(root, 'ci-gate/qualification.json')));
+        return readJson(path.join(root, 'ci-gate/qualification.json'));
     };
     install('1');
     assert.equal(run().completedCases, 0, 'An older artifact cannot satisfy a rerun');
@@ -414,7 +428,7 @@ test('final gate consumes only artifacts from the current workflow attempt', t =
 test('case gate rejects stale collection reports and missing coverage evidence', t => {
     const {directory, entry, evidence, context} = fixture(t);
     const summaryFile = path.join(directory, 'summary.json');
-    const summary = JSON.parse(fs.readFileSync(summaryFile));
+    const summary = readJson(summaryFile);
     fs.writeFileSync(summaryFile, JSON.stringify({...summary, run: 'warmup'}));
     assert.throws(() => verifyCase(entry, evidence, directory, context), /warmup/);
     fs.writeFileSync(summaryFile, JSON.stringify(summary));
@@ -451,7 +465,7 @@ test('failed harness uploads sanitized failing test counts without completed rep
         CI_CASE: entry.id, CI_SHA: 'candidate', RUNNER_TEMP: directory, GITHUB_STEP_SUMMARY: '',
         CI_STEPS: JSON.stringify({e2e: {outcome: 'failure'}, cleanup: {outcome: 'success'}})}});
     assert.equal(result.status, 0, result.stderr);
-    const report = JSON.parse(fs.readFileSync(path.join(directory, 'ci-reports', entry.id, 'evidence.json')));
+    const report = readJson(path.join(directory, 'ci-reports', entry.id, 'evidence.json'));
     assert.equal(report.passed, false);
     assert.equal(report.counts.totalFailed, 1);
     assert.equal(report.counts.totalPassed, 6);
@@ -474,7 +488,7 @@ test('invalid full report fails its case while retaining safe acceptance and leg
         CI_STEPS: JSON.stringify({e2e: {outcome: 'success'}, cleanup: {outcome: 'success'}})}});
     assert.equal(result.status, 1, result.stderr);
     const target = path.join(directory, 'ci-reports', entry.id);
-    const evidence = JSON.parse(fs.readFileSync(path.join(target, 'evidence.json')));
+    const evidence = readJson(path.join(target, 'evidence.json'));
     assert.equal(evidence.passed, false);
     assert.deepEqual(evidence.counts, counts);
     assert.ok(evidence.diagnosticLocations.some(location => location.includes('report-equivalence.cjs:')));

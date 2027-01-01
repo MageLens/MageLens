@@ -8,7 +8,8 @@ declare(strict_types=1);
 require (require __DIR__ . '/project-root.php') . '/docker/php/xml-manifest.php';
 require_once (require __DIR__ . '/project-root.php') . '/docker/php/xml-routing-runtime.php';
 use MageLens\XmlCoverage\{FamilyEvidence, LayoutManifest, RoutingRuntime, Xml};
-function checkXml(bool $condition, string $message): void { if (!$condition) throw new RuntimeException($message); }
+use function MageLens\Core\PhpCoverage\V1\assertContract as checkXml;
+require_once '/opt/php-coverage/assert-contract.php';
 $themeRoots = Xml::registeredThemeAreas([
     'adminhtml/MageLens/probe' => '/app/app/design/adminhtml/MageLens/probe',
     'adminhtml/Acme/probe' => '/app/vendor/acme/admin-theme',

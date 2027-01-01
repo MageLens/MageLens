@@ -241,7 +241,7 @@ prove_native_configuration_cache() (
     ./bin/runner node -e '
         const assert = require("node:assert/strict");
         const fs = require("node:fs");
-        const read = path => JSON.parse(fs.readFileSync(path, "utf8"));
+        const {readJson: read} = require("@magelens/core/shared-coverage/v1/data");
         const run = read("coverage/run.json").id;
         const directory = `coverage/raw/php/${run}`;
         const report = read("coverage/xml/coverage.json");

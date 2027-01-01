@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {copyFixtureFiles} = require('@magelens/core/coverage-command/v1/contract');
+const {jsonReader} = require('@magelens/core/shared-coverage/v1/data');
 const {projectFile} = require('./project-path.cjs');
 // Isolated browser regression: ./bin/application-compose exec -T runner node tests/warmup-browser.cjs
 const assert = require('node:assert/strict');
@@ -68,11 +70,11 @@ function write(file, text) {
     fs.mkdirSync(path.dirname(path.join(scratch, file)), {recursive: true});
     fs.writeFileSync(path.join(scratch, file), text);
 }
-function read(file) { return JSON.parse(fs.readFileSync(path.join(scratch, file))); }
+const read = jsonReader(scratch);
 
 async function browser(warmup, shouldFail = false) {
     try {
-        await execute(process.execPath, ['bin/run-browser.cjs', ...(warmup ? ['--warmup'] : [])], {
+        await execute(process.execPath, ['bin/run-browser.cjs', ...(warmup ? ['--warmup'] : ['--selection', 'selection.json'])], {
             cwd: scratch, env: {...process.env, CYPRESS_BASE_URL: `http://127.0.0.1:${server.address().port}`},
             timeout: 90000, maxBuffer: 2 * 1024 * 1024
         });
@@ -88,9 +90,7 @@ async function browser(warmup, shouldFail = false) {
 
 (async () => {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    for (const file of ['cypress.config.cjs', 'bin', 'cypress/support', 'cypress/warmup']) {
-        fs.cpSync(path.join(root, file), path.join(scratch, file), {recursive: true});
-    }
+    copyFixtureFiles(root, scratch, ['cypress.config.cjs', 'bin', 'cypress/support', 'cypress/warmup']);
     fs.symlinkSync(path.dirname(path.dirname(require.resolve('cypress/package.json'))), path.join(scratch, 'node_modules'));
     write('coverage/project-fixtures.json', JSON.stringify({Admin: {warmupPaths: ['/admin-login/']}}));
     write('coverage/run.json', JSON.stringify({id: 'a'.repeat(32)}));
@@ -125,13 +125,16 @@ async function browser(warmup, shouldFail = false) {
         expect(Cypress.config('pageLoadTimeout')).to.equal(60000);
         expect(Cypress.config('defaultCommandTimeout')).to.equal(15000);
     });`);
+    await execute(process.execPath, ['bin/project.cjs', 'cypress', '--write-selection', 'selection.json'], {cwd: scratch});
+    write('coverage/run.json', JSON.stringify({...read('coverage/run.json'), runner: 'cypress', selectionId: read('selection.json').id}));
+    write('cypress/e2e/late.cy.js', 'throw Error("A spec added after discovery ran")');
     await browser(false);
     assert.equal(read('coverage/cypress-results.json').totalPassed, 1);
     assert.ok(requests.filter(request => request.url === '/fresh').every(request => request.cookie.includes('application_coverage=')));
     console.log('PASS: homepage and fixture assets finish loading without page transitions; retained initializer markers do not block; warm-up produces no coverage; tests start with fresh state and existing timeouts.');
 
     write('cypress/warmup/storefront.cy.js', fs.readFileSync(path.join(root, 'cypress/warmup/storefront.cy.js'), 'utf8')
-        .replace("describe('Storefront warm-up',", "describe('Storefront warm-up', {defaultCommandTimeout: 1500},"));
+        .replace('registerCypressWarmup()', 'registerCypressWarmup({defaultCommandTimeout: 1500})'));
     for (scenario of ['module', 'request']) {
         await browser(true, true);
         const diagnostics = read('coverage/warmup-diagnostics.json');

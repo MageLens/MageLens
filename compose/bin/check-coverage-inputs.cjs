@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const fs = require('node:fs');
 const path = require('node:path');
 const {randomUUID} = require('node:crypto');
 const {isDeepStrictEqual} = require('node:util');
+const {isCoverageId} = require('@magelens/core/browser-suite/v1');
 const {browserEvidence} = require('./test-attempts.cjs');
 
 function checkValidation(run) {
@@ -43,26 +45,15 @@ function checkSources(run) {
     }
 }
 
-// A failed test provides coverage. A failed runner without an executed test cannot.
 function suiteOutcome(run, suite, results, exits, evidence) {
-    const name = {cypress: 'Cypress', playwright: 'Playwright', cli: 'CLI'}[suite];
-    if (!name || results.run !== run.id || exits.run !== run.id) throw new Error('Suite results belong to another run');
-    const {testOutcome} = require('@magelens/core/browser-suite/v1');
-    if (suite !== 'cli' && results.runner !== suite) throw new Error('Unsupported browser results');
-    const outcome = testOutcome(results, suite === 'cli' ? {requireDetails: true} : {
-        expectedSpecs: require('./project.cjs').readSpecSelection('.runtime/browser-spec-selection.json', suite, run.id)
+    return require('@magelens/core/coverage-command/v1').reportOutcome(run, suite, results, exits, {
+        file: '.runtime/browser-spec-selection.json',
+        executionCount() {
+            // Expected Playwright failures can mask launch errors. Require collector evidence.
+            evidence ??= browserEvidence(run.id, suite);
+            return suite === 'playwright' ? evidence.snapshots.length : evidence.attempts.size;
+        }
     });
-    const failed = outcome.failed > 0;
-    if (!Number.isInteger(exits[suite]) || (exits[suite] !== 0) !== failed || (outcome.status === 'failed') !== failed) {
-        throw new Error(`The ${name} suite ended with exit status ${exits[suite]} and run status ${results.status ?? 'none'} but reported ${outcome.failed} failed tests`);
-    }
-    if (suite !== 'cli') {
-        // An expected Playwright failure can count a launch error as a pass.
-        evidence ??= browserEvidence(run.id, suite);
-        const executed = suite === 'playwright' ? evidence.snapshots.length : evidence.attempts.size;
-        if (!executed || !(outcome.passed + outcome.failed)) throw new Error(`No ${name} test was executed`);
-    }
-    return outcome;
 }
 
 // Project CI can run this before staging any shard's raw records. Inspect every
@@ -73,7 +64,7 @@ function checkInputs(directories) {
     let baseline;
     for (const directory of directories) {
         const read = file => {
-            try { return JSON.parse(fs.readFileSync(path.join(directory, file), 'utf8')); }
+            try { return readJson(path.join(directory, file)); }
             catch { throw new Error(`Incomplete coverage: missing or invalid ${file}`); }
         };
         try {
@@ -81,7 +72,7 @@ function checkInputs(directories) {
             checkValidation(run);
             const summary = read('summary.json');
             const php = read('php/coverage-summary.json');
-            if (typeof run.id !== 'string' || !/^[\da-f]{32}$/.test(run.id)
+            if (!isCoverageId(run.id)
                 || summary.run !== run.id || php.run !== run.id || runs.has(run.id)) {
                 throw new Error('Missing, stale or duplicate coverage run.');
             }

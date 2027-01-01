@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {escapeHtml} = require('@magelens/core/shared-coverage/v1/format');
+
 function failureHtmlFilename(title, {attempt = 1, runId = 'run', workerId = 'worker'} = {}) {
     const safe = value => String(value).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 16) || 'unknown';
     const safeTitle = String(title).replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 120);
@@ -174,12 +176,11 @@ function failureSnapshotDocument(documentOrMetadata = {}, suppliedMetadata = {})
 }
 
 function failureSnapshotUnavailable(metadata = {}, reason = 'The application page was unavailable.') {
-    const safe = value => String(value).replace(/[&<>"']/g, character => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[character]));
     let serialized;
     try { serialized = JSON.stringify(metadata).slice(0, 4000); }
     catch { serialized = '{"metadata":"unavailable"}'; }
-    const details = safe(serialized);
-    const message = safe(String(reason).slice(0, 500));
+    const details = escapeHtml(serialized);
+    const message = escapeHtml(String(reason).slice(0, 500));
     return `<!doctype html><html><head><meta charset="utf-8"><meta name="magelens-failure-snapshot" content="${details}"></head><body><main><h1>HTML snapshot unavailable</h1><p>${message}</p></main></body></html>`;
 }
 

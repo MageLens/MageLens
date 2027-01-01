@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const {projectFile} = require('./project-path.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -10,7 +11,7 @@ const {merge} = require(projectFile('bin/report-xml.cjs'));
 const [field, outcome, input, sourceRoot = 'src'] = process.argv.slice(2);
 assert.ok(['template', 'data'].includes(field));
 assert.ok(['success', 'failed'].includes(outcome));
-const data = JSON.parse(fs.readFileSync(input));
+const data = readJson(input);
 const manifest = {id: 'reflection-proof', run: 'reflection-proof', files: data.files, layoutSources: data.layoutSources};
 const sources = Object.fromEntries(data.files.map(file => [file.path, fs.readFileSync(path.join(sourceRoot, file.path))]));
 const {files, layoutSources, ...evidence} = data;

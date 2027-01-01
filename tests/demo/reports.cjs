@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
@@ -18,8 +19,8 @@ function readReports(directory, commit, attempt, matrixResult) {
     for (const name of expected) {
         const source = path.join(directory, `demo-report-${name}-attempt-${attempt}`);
         if (!fs.existsSync(path.join(source, 'index.html'))) continue;
-        const result = JSON.parse(fs.readFileSync(path.join(source, 'demo-result.json'), 'utf8'));
-        const summary = JSON.parse(fs.readFileSync(path.join(source, 'summary.json'), 'utf8'));
+        const result = readJson(path.join(source, 'demo-result.json'));
+        const summary = readJson(path.join(source, 'summary.json'));
         assert.equal(result.commit, commit);
         validateRevisions(result.revisions, commit);
         assert.equal(`${result.theme}-${result.runner}`, name);

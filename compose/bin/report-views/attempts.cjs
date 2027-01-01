@@ -13,7 +13,7 @@ const {attemptFile} = require('../combined-report/data.cjs');
 function collect(run, directory) {
     const indexFile = path.join(directory, 'attribution', 'index.json');
     if (!fs.existsSync(indexFile)) return null;
-    const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+    const {readJson: read} = require('@magelens/core/shared-coverage/v1/data');
     const {run: current, attempts, schemaVersion} = read(indexFile);
     assert.equal(schemaVersion, 1, 'Unsupported test attribution schema');
     assert.equal(current, run.id, 'Test attribution belongs to another run');

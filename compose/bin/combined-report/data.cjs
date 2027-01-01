@@ -14,7 +14,7 @@ const attributionKeys = {php: 'php', js: 'javascript', template: 'templates', xm
 const emptyDimension = () => ({lines: new Map()});
 
 function phpDimension(lines) {
-    const mapped = new Map(Object.entries(lines).map(([line, hits]) => [Number(line), {hits}]));
+    const mapped = adapters.hitLines(lines);
     return {lines: mapped, select: hits => ({lines: new Map([...mapped.keys()].map(line => [line, {hits: Number(Boolean(hits[line]))}]))})};
 }
 

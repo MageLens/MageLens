@@ -8,13 +8,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const {createHash} = require('node:crypto');
+const {digest} = require('@magelens/core/istanbul-coverage/v1');
 const {readXmlJson, writeXmlJson} = require(projectFile('bin/xml-report/json.cjs'));
 const {merge, writeReport, layoutEvents, countsAsLayoutCoverage} = require(projectFile('bin/report-xml.cjs'));
 function fixture() {
     const file = 'app/code/Acme/Blog/etc/config.xml';
     const source = '<config>\n<first>used</first><second>unused</second>\n<!-- <script>unsafe</script> -->\n</config>';
-    const sha = createHash('sha256').update(source).digest('hex');
+    const sha = digest(source);
     const declaration = (id, startLine, endLine, supported = true) => ({id, path: `blog/display/${id}`, family: 'config', declaredScope: {type: 'default', code: ''}, startLine, endLine, supported});
     return {sources: {[file]: Buffer.from(source)}, manifest: {id: 'manifest', run: 'fresh', files: [{path: file, sourceHash: sha,
         declarations: [declaration('first', 2, 2), declaration('second', 2, 2), declaration('unsupported', 3, 3, false)]}]},
@@ -199,7 +199,7 @@ test('observer coverage counts eligible registrations independently in each HTTP
     const source = Buffer.from('<config>\n<event name="save">\n<observer name="observer"/>\n</event>\n</config>');
     sources[file] = source;
     const registration = {event: 'save', observer: 'observer'};
-    manifest.files.push({path: file, sourceHash: createHash('sha256').update(source).digest('hex'), declarations: [{
+    manifest.files.push({path: file, sourceHash: digest(source), declarations: [{
         id: 'observer', family: 'events', path: 'save/observer', declaredScope: {type: 'global', code: ''},
         startLine: 3, endLine: 3, supported: true, registration,
         areas: {global: {status: 'eligible'}, frontend: {status: 'eligible'}, adminhtml: {status: 'disabled', reason: 'disabled override'}}
@@ -231,11 +231,11 @@ test('plugin counts use declaration areas and count each measured source line on
     const registration = {target: 'Acme\\Contract', name: 'shared'};
     const callback = (method, phase) => ({subject: 'Acme\\Concrete', method, phase});
     const before = callback('save', 'before'), after = callback('save', 'after'), unused = callback('unused', 'before');
-    const key = ({subject, method, phase}) => createHash('sha256').update(JSON.stringify([subject, method, phase])).digest('hex');
+    const key = ({subject, method, phase}) => digest(JSON.stringify([subject, method, phase]));
     const callbacks = Object.fromEntries([before, after, unused].map(callback => [key(callback), callback]));
     const deferred = {...callback('stream', 'around'), reason: 'Generator callback bodies execute on iteration outside synchronous plugin coverage'};
     sources[file] = source;
-    manifest.files.push({path: file, family: 'plugins', sourceHash: createHash('sha256').update(source).digest('hex'), declarations: [{
+    manifest.files.push({path: file, family: 'plugins', sourceHash: digest(source), declarations: [{
         id: 'plugin', family: 'plugins', path: 'Acme\\Contract/shared', declaredScope: {type: 'global', code: ''},
         startLine: 3, endLine: 4, supported: true, effective: true, registration,
         areas: {global: {status: 'eligible', callbacks}, frontend: {status: 'eligible', callbacks: structuredClone(callbacks),
@@ -284,7 +284,7 @@ test('preference reports validate effective routes and publish healthy zero-hit 
     const file = 'app/code/Acme/Blog/etc/di.xml';
     const source = Buffer.from('<config>\n<preference for="Acme\\Container\\Contract"\n type="Acme\\Concrete"/>\n</config>');
     sources[file] = source;
-    const sourceHash = createHash('sha256').update(source).digest('hex');
+    const sourceHash = digest(source);
     const binding = {requested: 'Acme\\Container\\Contract', replacement: 'Acme\\Concrete'};
     const origin = {id: 'binding', path: file, startLine: 2, endLine: 3, fingerprint: sourceHash};
     const eligible = {status: 'eligible', reason: null, origin, resolved: binding.replacement, effectiveReplacement: binding.replacement};
@@ -328,7 +328,7 @@ test('virtual and constructor usage require live evidence and preserve independe
     const {manifest, record, sources} = fixture();
     const file = 'app/code/Acme/Blog/etc/di.xml';
     sources[file] = Buffer.from('<config>\n<virtualType name="AcmeAlias" type="AcmeType">\n <argument/>\n</virtualType>\n</config>');
-    const fingerprint = createHash('sha256').update(sources[file]).digest('hex');
+    const fingerprint = digest(sources[file]);
     const virtual = {id: 'virtual', family: 'virtual-types', binding: {requested: 'AcmeAlias', replacement: 'AcmeType'},
         path: 'AcmeAlias', startLine: 2, endLine: 4, highlightEndLine: 2};
     const argument = {id: 'argument', family: 'arguments', binding: {declaringType: 'AcmeAlias', argument: 'unused'},
@@ -385,7 +385,7 @@ test('layout reports validate effects and keep superseded and zero-hit declarati
     const declaration = (id, kind) => ({id, family: 'layout', path: '/page/body/block', startLine: 1, endLine: 1,
         declaredScope: {type: 'frontend', code: ''}, layout: {kind, element: 'blog', ordinal: 2, handle: 'blog_index_index',
             fileType: 'page', instruction: 'block'}, supported: true});
-    const sourceHash = createHash('sha256').update(source).digest('hex');
+    const sourceHash = digest(source);
     manifest.files.push({path: file, sourceHash, family: 'layout',
         declarations: [declaration('created', 'block'), declaration('template', 'template')]});
     manifest.layoutSources = {[file]: {hash: sourceHash,
@@ -397,7 +397,7 @@ test('layout reports validate effects and keep superseded and zero-hit declarati
         supported: true, effective: true, effects: ['webapi-match']};
     const routeFile = 'app/code/Acme/Blog/etc/webapi.xml';
     sources[routeFile] = Buffer.from('<routes/>');
-    manifest.files.push({path: routeFile, sourceHash: createHash('sha256').update(sources[routeFile]).digest('hex'),
+    manifest.files.push({path: routeFile, sourceHash: digest(sources[routeFile]),
         declarations: [route]});
     const rest = {...record, uri: '/rest/default/V1/example', layoutRequired: false, layoutHook: false,
         events: [{id: route.id, type: 'webapi-match', outcome: 'matched', area: 'webapi_rest', reason: null, hits: 1}]};
@@ -433,7 +433,7 @@ test('creation and template selection remain facts without granting rendering cr
     const {manifest, record, sources} = fixture();
     const file = 'app/code/Acme/Blog/view/frontend/layout/unrendered.xml';
     const source = Buffer.from('<layout><block name="unrendered" template="unvisited.phtml"/></layout>');
-    const sourceHash = createHash('sha256').update(source).digest('hex');
+    const sourceHash = digest(source);
     const declaration = kind => ({id: kind, family: 'layout', path: '/layout/block', node: '/layout/block',
         startLine: 1, endLine: 1, supported: true, declaredScope: {type: 'frontend', code: ''},
         layout: {kind, element: 'unrendered', ordinal: 1, handle: 'unrendered', fileType: 'generic', instruction: 'block'}});
@@ -485,7 +485,7 @@ test('XML reporting rejects a symlink to an otherwise identical layout source', 
     fs.symlinkSync(original, filename);
     fs.writeFileSync(path.join(root, 'coverage/run.json'), JSON.stringify({id: 'fresh'}));
     fs.writeFileSync(path.join(root, 'coverage/xml-manifest.json'), JSON.stringify({
-        run: 'fresh', files: [{path: file, sourceHash: createHash('sha256').update(bytes).digest('hex')}]
+        run: 'fresh', files: [{path: file, sourceHash: digest(bytes)}]
     }));
     const {spawnSync} = require('node:child_process');
     const result = spawnSync(process.execPath, [projectFile('bin/report-xml.cjs')], {cwd: root, encoding: 'utf8'});
@@ -515,7 +515,7 @@ test('reference target observations retain zero hits and require independent nat
         const {manifest, record, sources} = fixture();
         const file = 'app/code/Acme/Blog/view/frontend/layout/references.xml';
         const source = Buffer.from('<layout><referenceBlock name="subject"/></layout>');
-        const sourceHash = createHash('sha256').update(source).digest('hex');
+        const sourceHash = digest(source);
         manifest.files.push({path: file, sourceHash, family: 'layout', declarations: [{
             id: 'reference', family: 'layout', path: '/layout/referenceBlock', startLine: 1, endLine: 1,
             supported: true, declaredScope: {type: 'frontend', code: ''},
@@ -552,7 +552,7 @@ test('layout action ambiguity remains visible and contributes zero hits', () => 
     const {manifest, record, sources} = fixture();
     const file = 'app/code/Acme/Blog/view/frontend/layout/blog_index_index.xml';
     const source = Buffer.from('<page><body><block name="blog"><action method="prepare"/></block></body></page>');
-    const sourceHash = createHash('sha256').update(source).digest('hex');
+    const sourceHash = digest(source);
     manifest.files.push({path: file, sourceHash, family: 'layout', declarations: [
         {id: 'action', family: 'layout', path: '/page/body/block/action', startLine: 1, endLine: 1, supported: true,
             declaredScope: {type: 'frontend', code: ''}, layout: {kind: 'action', element: 'prepare', ordinal: 3,
@@ -581,7 +581,7 @@ test('argument name operands require matching native value application in the sa
         const {manifest, record, sources} = fixture();
         const file = 'app/code/Acme/Blog/view/frontend/layout/names.xml';
         const source = Buffer.from('<layout><block name="subject"/></layout>');
-        const sourceHash = createHash('sha256').update(source).digest('hex');
+        const sourceHash = digest(source);
         manifest.files.push({path: file, sourceHash, family: 'layout', declarations: [bodyKind, nameKind].map((kind, index) => ({
             id: index ? 'name' : 'body', family: 'layout', path: '/layout/block/argument' + (index ? '/@name' : ''),
             startLine: 1, endLine: 1, supported: true, declaredScope: {type: 'frontend', code: ''},
@@ -644,7 +644,7 @@ test('layout structural and page-value reports require the correct native effect
         const {manifest, record, sources} = fixture();
         const path = 'app/code/Acme/Blog/view/frontend/layout/fixture.xml';
         const source = Buffer.from('<page><body/></page>');
-        const sourceHash = createHash('sha256').update(source).digest('hex');
+        const sourceHash = digest(source);
         manifest.files.push({path, sourceHash, family: 'layout', declarations: [
             {id: 'effect', family: 'layout', path: '/page/body', startLine: 1, endLine: 1, supported: true,
                 declaredScope: {type: 'frontend', code: ''}, layout: {kind, element: 'fixture', ordinal: 1,
@@ -735,7 +735,7 @@ test('template selection and an unconfirmed execution input retain independent e
     const {manifest, record, sources} = fixture();
     const path = 'app/code/Acme/Blog/view/frontend/layout/fixture.xml';
     const source = Buffer.from('<page><body/></page>');
-    const sourceHash = createHash('sha256').update(source).digest('hex');
+    const sourceHash = digest(source);
     manifest.files.push({path, sourceHash, family: 'layout', declarations: [
         {id: 'template', family: 'layout', path: '/page/body/block/@template', startLine: 1, endLine: 1, supported: true,
             declaredScope: {type: 'frontend', code: ''}, layout: {kind: 'template', element: 'fixture', ordinal: 1,
@@ -770,7 +770,7 @@ test('shared objects and unverified registrations cannot turn construction into 
     const {manifest, record, sources} = fixture();
     const path = 'app/code/Acme/Blog/view/frontend/layout/fixture.xml';
     const source = Buffer.from('<layout><block name="fixture"/></layout>');
-    const sourceHash = createHash('sha256').update(source).digest('hex');
+    const sourceHash = digest(source);
     manifest.files.push({path, sourceHash, family: 'layout', declarations: [
         {id: 'block', family: 'layout', path: '/layout/block', startLine: 1, endLine: 1, supported: true,
             declaredScope: {type: 'frontend', code: ''}, layout: {kind: 'block', element: 'fixture', ordinal: 1,
@@ -796,7 +796,7 @@ test('native file selection remains a zero-hit observation and cannot substitute
     const {manifest, record, sources} = fixture();
     const file = 'app/code/Acme/Blog/view/frontend/layout/empty.xml';
     const source = Buffer.from('<page/>');
-    const sourceHash = createHash('sha256').update(source).digest('hex');
+    const sourceHash = digest(source);
     const item = {id: 'file-selected', family: 'layout', path: '/page', node: '/page', startLine: 1, endLine: 1,
         supported: false, reason: 'Merged input observation', declaredScope: {type: 'frontend', code: ''},
         layout: {kind: 'file-selection', element: '', ordinal: 0, handle: 'empty', fileType: 'page', instruction: 'page'}};
@@ -826,7 +826,7 @@ test('cached storefront handles and independent Admin evidence have order-indepe
     ]) {
         const path = `app/code/Acme/Blog/view/${area}/layout/${handle}.xml`;
         const source = Buffer.from('<layout><container name="fixture"/></layout>');
-        const sourceHash = createHash('sha256').update(source).digest('hex');
+        const sourceHash = digest(source);
         const item = {id, family: 'layout', path: '/layout/container', startLine: 1, endLine: 1, supported: true,
             declaredScope: {type: area, code: ''}, layout: {kind: 'container', element: 'fixture', ordinal: 1,
                 handle, fileType: 'generic', instruction: 'container'}};
@@ -860,7 +860,7 @@ test('cache and opaque file-list observations preserve a functioning zero-hit la
     const {manifest, record, sources} = fixture();
     const path = 'app/code/Acme/Blog/view/frontend/layout/fixture.xml';
     const source = Buffer.from('<layout><container name="fixture"/></layout>');
-    const sourceHash = createHash('sha256').update(source).digest('hex');
+    const sourceHash = digest(source);
     manifest.files.push({path, sourceHash, family: 'layout', declarations: [
         {id: 'container', family: 'layout', path: '/layout/container', startLine: 1, endLine: 1, supported: true,
             declaredScope: {type: 'frontend', code: ''}, layout: {kind: 'container', element: 'fixture', ordinal: 1,
@@ -925,7 +925,7 @@ test('empty layout operands remain zero-hit decisions while zero class interpola
         const {manifest, record, sources} = fixture();
         const path = 'app/code/Acme/Blog/view/frontend/layout/empty.xml';
         const source = Buffer.from('<layout/>');
-        const sourceHash = createHash('sha256').update(source).digest('hex');
+        const sourceHash = digest(source);
         sources[path] = source;
         manifest.files.push({path, sourceHash, family: 'layout', declarations: [
             {id: 'operand', family: 'layout', path: '/layout/block/@field', startLine: 1, endLine: 1, supported: true,
@@ -949,7 +949,7 @@ test('argument group selection and ignored descendants retain separate native ou
         const {manifest, record, sources} = fixture();
         const path = 'app/code/Acme/Blog/view/frontend/layout/groups.xml';
         const source = Buffer.from('<layout/>');
-        const sourceHash = createHash('sha256').update(source).digest('hex');
+        const sourceHash = digest(source);
         sources[path] = source;
         manifest.files.push({path, sourceHash, family: 'layout', declarations: [{id: 'group-field', family: 'layout',
             path: '/layout/block/arguments', startLine: 1, endLine: 1, supported: true,
@@ -979,7 +979,7 @@ test('layout argument type operands require their own native dispatch evidence',
         const {manifest, record, sources} = fixture();
         const path = 'app/code/Acme/Blog/view/frontend/layout/types.xml';
         const source = Buffer.from('<layout/>');
-        const sourceHash = createHash('sha256').update(source).digest('hex');
+        const sourceHash = digest(source);
         sources[path] = source;
         manifest.files.push({path, sourceHash, family: 'layout', declarations: [{id: 'type-field', family: 'layout',
             path: '/layout/block/arguments/argument' + (instruction === 'item' ? '/item' : '') + '/@xsi:type', startLine: 1, endLine: 1, supported: true,
@@ -1008,7 +1008,7 @@ test('argument modifier facts require an original operand and their own complete
         const {manifest, record, sources} = fixture();
         const path = 'app/code/Acme/Blog/view/frontend/layout/modifiers.xml';
         const source = Buffer.from('<layout/>');
-        const sourceHash = createHash('sha256').update(source).digest('hex');
+        const sourceHash = digest(source);
         const kind = 'argument-' + attribute;
         sources[path] = source;
         manifest.files.push({path, sourceHash, family: 'layout', declarations: [{id: 'modifier', family: 'layout',
@@ -1035,7 +1035,7 @@ test('unobserved template field access cannot infer XML execution or erase earli
         const {manifest, record, sources} = fixture();
         const path = 'app/code/Acme/Blog/view/frontend/layout/direct.xml';
         const source = Buffer.from('<layout/>');
-        const sourceHash = createHash('sha256').update(source).digest('hex');
+        const sourceHash = digest(source);
         sources[path] = source;
         manifest.files.push({path, sourceHash, family: 'layout', declarations: [{id: 'direct', family: 'layout',
             path: '/layout/block/@template', startLine: 1, endLine: 1, supported: true,
@@ -1062,7 +1062,7 @@ test('unobserved block data field access preserves application and cannot grant 
     const {manifest, record, sources} = fixture();
     const path = 'app/code/Acme/Blog/view/frontend/layout/data.xml';
     const source = Buffer.from('<layout/>');
-    const sourceHash = createHash('sha256').update(source).digest('hex');
+    const sourceHash = digest(source);
     sources[path] = source;
     manifest.files.push({path, sourceHash, family: 'layout', declarations: [{id: 'data', family: 'layout',
         path: '/layout/block/arguments/argument', startLine: 1, endLine: 1, supported: true,
@@ -1089,7 +1089,7 @@ test('template-valued XML arguments retain selection and execution as independen
         const {manifest, record, sources} = fixture();
         const path = 'app/code/Acme/Blog/view/frontend/layout/template.xml';
         const source = Buffer.from('<layout/>');
-        const sourceHash = createHash('sha256').update(source).digest('hex');
+        const sourceHash = digest(source);
         sources[path] = source;
         manifest.files.push({path, sourceHash, family: 'layout', declarations: [{id: 'filename', family: 'layout',
             path: '/layout/block/arguments/argument', startLine: 1, endLine: 1, supported: true,
@@ -1124,7 +1124,7 @@ test('failed action boundaries retain zero call hits and independent argument ev
         const {manifest, record, sources} = fixture();
         const path = 'app/code/Acme/Blog/view/frontend/layout/failure.xml';
         const source = Buffer.from('<layout/>');
-        const sourceHash = createHash('sha256').update(source).digest('hex');
+        const sourceHash = digest(source);
         sources[path] = source;
         manifest.files.push({path, sourceHash, family: 'layout', declarations: [{id: 'failed', family: 'layout',
             path: '/layout/block/action', startLine: 1, endLine: 1, supported: true,
@@ -1144,7 +1144,7 @@ test('unverified native action snapshots retain zero-hit original call operands'
         const {manifest, record, sources} = fixture();
         const path = 'app/code/Acme/Blog/view/frontend/layout/action.xml';
         const source = Buffer.from('<layout/>');
-        const sourceHash = createHash('sha256').update(source).digest('hex');
+        const sourceHash = digest(source);
         sources[path] = source;
         manifest.files.push({path, sourceHash, family: 'layout', declarations: [{id: 'call', family: 'layout',
             path: '/layout/block/action', startLine: 1, endLine: 1, supported: true,
@@ -1164,7 +1164,7 @@ test('native action scope decisions remain independent of action calls and skipp
         const {manifest, record, sources} = fixture();
         const path = 'app/code/Acme/Blog/view/frontend/layout/guards.xml';
         const source = Buffer.from('<layout/>');
-        const sourceHash = createHash('sha256').update(source).digest('hex');
+        const sourceHash = digest(source);
         sources[path] = source;
         manifest.files.push({path, sourceHash, family: 'layout', declarations: [
             {id: 'guard', family: 'layout', path: '/layout/block/action/@ifconfig', startLine: 1, endLine: 1,
@@ -1195,7 +1195,7 @@ test('a multiline layout attribute anchors and highlights only its lexical lines
     const {manifest, record, sources} = fixture();
     const path = 'app/code/Acme/Blog/view/frontend/layout/range.xml';
     const source = Buffer.from('<layout>\n <block\n name="untouched"\n template="Fixture_Module::a\n b.phtml">\n </block>\n</layout>\n');
-    const sourceHash = createHash('sha256').update(source).digest('hex');
+    const sourceHash = digest(source);
     const common = {family: 'layout', supported: true, declaredScope: {type: 'frontend', code: ''}};
     const layout = {element: 'untouched', ordinal: 1, handle: 'range', fileType: 'generic', instruction: 'block'};
     manifest.files.push({path, sourceHash, family: 'layout', declarations: [
@@ -1245,17 +1245,16 @@ function familyFixture() {
     const {manifest, record, sources} = fixture();
     const file = 'app/code/Acme/Blog/etc/crontab.xml';
     const source = Buffer.from('<config>\n<job name="observed"/>\n<job name="untouched"/>\n<job name="shadowed"/>\n</config>');
-    const id = name => createHash('sha256').update(name).digest('hex');
     const effects = ['cron-schedule-evaluated', 'cron-handler-entered', 'cron-handler-completed'];
     sources[file] = source;
-    manifest.files.push({path: file, family: 'cron', sourceHash: id(source),
+    manifest.files.push({path: file, family: 'cron', sourceHash: digest(source),
         declarations: ['observed', 'untouched', 'shadowed'].map((name, index) => ({
-            id: id(name), family: 'cron', path: name, supported: true, effective: true, effects,
+            id: digest(name), family: 'cron', path: name, supported: true, effective: true, effects,
             declaredScope: {type: 'source', code: ''}, startLine: 2 + index, endLine: 2 + index
         }))
     });
     const event = (name, type, outcome, reason = null) => ({
-        id: id(name), type, outcome, reason, area: 'crontab', hits: 1
+        id: digest(name), type, outcome, reason, area: 'crontab', hits: 1
     });
     record.events.push(
         event('observed', effects[0], 'cache-only', 'Schedule was read from the cache'),
@@ -1331,7 +1330,7 @@ test('browser XML effects require delivery from the same active HTTP response', 
     const file = 'app/code/Acme/Blog/view/adminhtml/ui_component/screen.xml';
     const id = '1'.repeat(64), request = '2'.repeat(32), identity = 'screen.screen.field';
     sources[file] = Buffer.from('<listing>\n<field name="field"/>\n</listing>');
-    manifest.files.push({path: file, family: 'ui-component', sourceHash: createHash('sha256').update(sources[file]).digest('hex'),
+    manifest.files.push({path: file, family: 'ui-component', sourceHash: digest(sources[file]),
         declarations: [{id, family: 'ui-component', path: identity, effects: ['ui-delivered', 'ui-constructed', 'ui-rendered'],
             supported: true, effective: true, declaredScope: {type: 'adminhtml', code: ''}, startLine: 2, endLine: 2}]
     });
@@ -1356,7 +1355,6 @@ test('browser XML effects require delivery from the same active HTTP response', 
 test('menu follows match the exact native rendered route and its document response', () => {
     const {manifest, record, sources} = fixture();
     const file = 'app/code/Acme/Blog/etc/adminhtml/menu.xml';
-    const hash = value => createHash('sha256').update(value).digest('hex');
     const routes = [
         ['products', 'catalog/product/', '/index.php/backend/catalog/product/index/key/example/'],
         ['posts', 'blog/manage/index/section/posts', '/index.php/backend/blog/manage/index/section/posts/key/example/?sort=asc'],
@@ -1364,15 +1362,15 @@ test('menu follows match the exact native rendered route and its document respon
     ];
     sources[file] = Buffer.from('<config/>');
     const items = routes.map(([name, action]) => ({
-        id: hash(name), path: 'Acme_Blog::' + name, family: 'menu', binding: {action},
+        id: digest(name), path: 'Acme_Blog::' + name, family: 'menu', binding: {action},
         effects: ['menu-emitted', 'menu-followed'], supported: true, effective: true,
         declaredScope: {type: 'adminhtml', code: ''}, startLine: 1, endLine: 1
     }));
-    manifest.files.push({path: file, family: 'menu', sourceHash: hash(sources[file]), declarations: items});
+    manifest.files.push({path: file, family: 'menu', sourceHash: digest(sources[file]), declarations: items});
     const source = {...record, request: 'a'.repeat(32), status: 200,
         events: items.map(({id}) => ({id, type: 'menu-emitted', area: 'adminhtml', outcome: 'observed', reason: null, hits: 1})),
         menuLinks: Object.fromEntries(items.map(({id}, index) => [id, {
-            selector: 'menu-acme-blog-' + routes[index][0], targetHash: hash(routes[index][2])
+            selector: 'menu-acme-blog-' + routes[index][0], targetHash: digest(routes[index][2])
         }]))
     };
     const destinations = routes.map(([, , uri], index) => ({...record, events: [], request: String(index + 1).repeat(32),

@@ -9,13 +9,12 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const {startFamilyDeclaration, observeFamilyEffect, finishFamilyDeclaration} = require('./xml-family-report.cjs');
 const {correlateBrowserEvidence, readXmlBrowserEvidence, browserEffects} = require('./xml-browser-evidence.cjs');
-const {createHash} = require('node:crypto');
+const {digest} = require('@magelens/core/istanbul-coverage/v1');
 const {layoutEvents, layoutDecisions, layoutLimitations, countsAsLayoutCoverage} = require('./xml-report/layout/index.cjs');
 const {BLOG_CONFIGURATION_ROUTE, WARM_REQUEST_SUFFIX, XML_REQUEST_METADATA} = require('./xml-report/regex.cjs');
 const {assertSourcePath, readSources} = require('./xml-report/source-files.cjs');
 const {writeXmlPages} = require('./report-views/xml.cjs');
-const hash = bytes => createHash('sha256').update(bytes).digest('hex');
-const callbackKey = ({subject, method, phase}) => hash(JSON.stringify([subject, method, phase]));
+const callbackKey = ({subject, method, phase}) => digest(JSON.stringify([subject, method, phase]));
 const CACHE_READ_REASON = 'Read from configuration without confirmed XML provenance in the cache.';
 const sameCode = (left, right) => left.toLowerCase() === right.toLowerCase();
 function cacheReadOrigins(manifest, candidates, scope) {
@@ -53,8 +52,8 @@ function merge(manifest, records, sources, browserObservations = []) {
     const declarations = new Map(), files = structuredClone(manifest.files);
     for (const file of files) {
         assertSourcePath(file.path);
-        assert.equal(hash(sources[file.path]), file.sourceHash, `XML source changed: ${file.path}`);
-        file.sourceFingerprint = hash(sources[file.path].toString().replaceAll('\r\n', '\n'));
+        assert.equal(digest(sources[file.path]), file.sourceHash, `XML source changed: ${file.path}`);
+        file.sourceFingerprint = digest(sources[file.path].toString().replaceAll('\r\n', '\n'));
         file.lines = {};
         for (const item of file.declarations) {
             assert.ok(!declarations.has(item.id), 'Duplicate XML declaration');
@@ -359,7 +358,7 @@ function writeReport(result, sources, directory = 'coverage/xml') {
 }
 
 function report() {
-    const read = file => JSON.parse(fs.readFileSync(file));
+    const {readJson: read} = require('@magelens/core/shared-coverage/v1/data');
     assert.equal(fs.existsSync('coverage/.active-run'), false, 'Stop and drain collection before XML reporting');
     const run = read('coverage/run.json');
     checkValidation(run);

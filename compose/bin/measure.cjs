@@ -12,11 +12,13 @@
 //   finish <exit code>            the run ends; stages still running failed (or were interrupted)
 // End of input without `finish` means the run was interrupted. The stage `run` spans from the
 // writer's start to `finish` and takes the run's outcome from the exit code.
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const readline = require('node:readline');
 const {execFileSync} = require('node:child_process');
+const {interruptedExit} = require('@magelens/core/coverage-command/v1');
 const {DatabaseSync} = require('node:sqlite');
 const {commitSha, schemaVersion, collectors} = require('./report-database.cjs');
 
@@ -38,8 +40,8 @@ function bytes(target, excluded) {
 function pins(root) {
     const file = path.join(root, 'dependencies.yaml');
     if (!fs.existsSync(file)) return [];
-    const output = execFileSync('bash', ['-c', 'source "$1" && load_dependencies "$2" --print-pins',
-        'magelens-pins', path.join(__dirname, 'dependencies'), file], {encoding: 'utf8'});
+    const output = execFileSync('bash', ['-c', 'source "$3" && source "$1" && configure_dependencies "$2" --print-pins',
+        'magelens-pins', path.join(__dirname, 'dependencies'), file, require.resolve('@magelens/core/dependency-config/v1')], {encoding: 'utf8'});
     const configured = output.trimEnd().split('\n').map(line => line.split('='));
     const tools = require('@magelens/core/php-coverage/v1/composer.json').require;
     return [...configured, ['PCOV_VERSION', tools['ext-pcov']], ['PHP_CODE_COVERAGE_VERSION', tools['phpunit/php-code-coverage']]];
@@ -58,7 +60,7 @@ function createMeasurer({directory = 'coverage', root = '.', environment = proce
         .run(collector, schemaVersion, run.id, clock().toISOString(), commitSha(root), status, scopeText, '[]', '[]');
 
     function prepared() {
-        run = JSON.parse(fs.readFileSync(path.join(directory, 'run.json'), 'utf8'));
+        run = readJson(path.join(directory, 'run.json'));
         const configuredPins = pins(root);
         if (fs.existsSync(file)) throw new Error(`${file} exists before the run wrote its measurements`);
         database = new DatabaseSync(file);
@@ -95,8 +97,7 @@ function createMeasurer({directory = 'coverage', root = '.', environment = proce
         write(stage);
     }
 
-    // 130 and 143: the run stopped on SIGINT or SIGTERM.
-    const failure = code => code === null || code === 130 || code === 143 ? 'interrupted' : 'failed';
+    const failure = code => code === null || interruptedExit(code) ? 'interrupted' : 'failed';
 
     function stop(code = null) {
         const outcome = failure(code);

@@ -25,7 +25,7 @@ function checkResources() {
         // WSL's sparse virtual disk must not hide the Windows drive limit.
         hostFree = Math.min(hostFree, free(process.env.MAGELENS_CI_HOST_PATH));
     }
-    const image = fs.readFileSync(path.join(projectRoot(process.cwd()), 'dependencies.yaml'), 'utf8').match(/^PLAYWRIGHT_RUNNER_IMAGE: "([^"]+)"$/m)?.[1];
+    const image = require('../project-path.cjs').dependencyPins().PLAYWRIGHT_RUNNER_IMAGE;
     if (!image) throw new Error('Missing resource probe image pin');
     // The host probe already pulled this image. Read the engine filesystem and
     // memory from a disposable container, including Colima's local Linux VM.

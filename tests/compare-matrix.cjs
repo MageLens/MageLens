@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {jsonReader} = require('@magelens/core/shared-coverage/v1/data');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const {execFileSync} = require('node:child_process');
+const {verifyScenarios} = require('./verify-scenarios.cjs');
 const {snapshot, compareThemes} = require('./ci/report-equivalence.cjs');
 const {snapshotFile, readProjection} = require('./ci/report-artifact.cjs');
 const directories = process.argv.slice(2);
@@ -32,8 +33,8 @@ function javascriptLines(coverage) {
 }
 const themeReports = [];
 const runs = directories.map(directory => {
-    const read = file => JSON.parse(fs.readFileSync(path.join(directory, file)));
-    execFileSync(process.execPath, [path.join(__dirname, 'verify-scenarios.cjs'), directory], {stdio: 'inherit'});
+    const read = jsonReader(directory);
+    verifyScenarios(directory);
     const themePaths = read('project-fixtures.json').Application_Blog.themePaths;
     const theme = themePaths.includes('Hyva/default-csp') ? 'hyva' : 'luma';
     assert.equal(themePaths[0], {'hyva': 'Hyva/default-csp', luma: 'Magento/luma'}[theme], 'Matrix must exercise the installer-selected base theme');

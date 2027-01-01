@@ -60,8 +60,46 @@ test('PCOV source previews preserve every unrelated PHP recipe installation', ()
     assert.ok(preview.includes('OPENTELEMETRY_SHA256'));
     assert.ok(preview.includes('COPY docker/php/dependency-preview-pcov /tmp/pcov-preview'));
     assert.ok(preview.includes('cp -R modules/pcov.so LICENSE tools /opt/pcov/'));
-    assert.ok(preview.includes('php /opt/php-coverage/verify.php /opt/report/vendor/autoload.php'));
+    assert.ok(preview.includes('RUN sh /opt/php-coverage/enable-pcov.sh /opt/pcov'));
+    assert.ok(preview.includes('RUN sh /opt/php-coverage/install-report.sh /opt/report'));
     assert.ok(!preview.includes('build-pcov.sh'));
     assert.throws(() => pcovRecipe(recipe.replace('build-pcov.sh', 'other.sh')));
     assert.throws(() => pcovRecipe(recipe + recipe));
+});
+
+test('template previews synchronize both locks before npm ci', t => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-preview-'));
+    t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+    for (const file of ['tests/host-node', 'tests/project-path.cjs', 'tests/ci/with-dependency-previews.sh',
+        'tests/ci/dependency-previews.cjs', 'compose/bin/dependencies', 'compose/bin/sync-dependencies.cjs',
+        'compose/dependencies.yaml', 'compose/install.sh', 'package.json', 'package-lock.json',
+        'compose/package.json', 'compose/package-lock.json']) {
+        const target = path.join(root, file);
+        fs.mkdirSync(path.dirname(target), {recursive: true});
+        fs.copyFileSync(path.join(__dirname, '..', file), target);
+    }
+    const version = require('./project-path.cjs').dependencyPins(root).TEMPLATE_COVERAGE_VERSION;
+    const name = '@magelens/magento-template-coverage';
+    const repo = path.join(root, 'library');
+    fs.mkdirSync(repo);
+    const git = (...args) => execFileSync('git', args, {cwd: repo, encoding: 'utf8'}).trim();
+    git('init', '--quiet');
+    fs.writeFileSync(path.join(repo, 'package.json'), JSON.stringify({name, version}));
+    git('add', 'package.json');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'preview');
+    fs.mkdirSync(path.join(root, '.github'));
+    fs.writeFileSync(path.join(root, '.github/dependency-previews.json'), JSON.stringify({
+        schema: 1, templateCoverage: {...source, sha: git('rev-parse', 'HEAD'), version}
+    }));
+    const env = {...process.env, GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'pull_request',
+        GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'url.' + repo + '.insteadOf',
+        GIT_CONFIG_VALUE_0: 'https://github.com/' + source.repository + '.git',
+        GIT_ALLOW_PROTOCOL: 'file', npm_config_cache: path.join(root, 'cache'),
+        npm_config_offline: 'true', MAGELENS_E2E_RUNNER: 'cypress'};
+    execFileSync('bash', ['tests/ci/with-dependency-previews.sh'], {cwd: root, env});
+    for (const directory of [root, path.join(root, 'compose')]) {
+        const lock = JSON.parse(fs.readFileSync(path.join(directory, 'package-lock.json')));
+        assert.equal(lock.packages['node_modules/' + name].resolved, 'file:.runtime/template-coverage.tgz');
+        assert.equal(fs.existsSync(path.join(directory, 'node_modules')), false);
+    }
 });

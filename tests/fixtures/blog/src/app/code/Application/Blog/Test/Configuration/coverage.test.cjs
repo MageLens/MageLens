@@ -4,14 +4,16 @@
 
 // Verifies real current-run request evidence after both browser runners exercise
 // the disposable Blog fixture. Missing artifacts fail; no skips or fabricated hits.
+const {jsonReader} = require('@magelens/core/shared-coverage/v1/data');
+const {isCoverageId} = require('@magelens/core/browser-suite/v1/browser');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const {createHash} = require('node:crypto');
+const {digest} = require('@magelens/core/istanbul-coverage/v1/artifacts');
 const {readXmlJson} = require('../../../../../../../bin/xml-report/json.cjs');
 const directory = process.env.MAGELENS_XML_ACCEPTANCE_DIR || 'coverage';
-const read = file => JSON.parse(fs.readFileSync(path.join(directory, file)));
+const read = jsonReader(directory);
 const config = 'app/code/Application/Blog/etc/config.xml';
 const system = 'app/code/Application/Blog/etc/adminhtml/system.xml';
 const layoutFixtureDi = 'app/code/MageLens/Compatibility/etc/frontend/di.xml';
@@ -62,7 +64,7 @@ test('reports original XML bytes and nested directory/source HTML with no struct
     for (const filePath of [config, system]) {
         const file = result.files.find(entry => entry.path === filePath);
         const original = fs.readFileSync(path.join(__dirname, 'fixtures', filePath.slice('app/code/Application/Blog/'.length)));
-        assert.equal(file.sourceHash, createHash('sha256').update(original).digest('hex'));
+        assert.equal(file.sourceHash, digest(original));
         assert.match(fs.readFileSync(path.join(directory, 'xml', filePath + '.html'), 'utf8'), /class="line (covered|uncovered)"/);
         for (let parent = path.posix.dirname(filePath); parent !== '.'; parent = path.posix.dirname(parent)) {
             assert.match(fs.readFileSync(path.join(directory, 'xml', parent, 'index.html'), 'utf8'), /<html/i);
@@ -403,7 +405,7 @@ test('attributes real REST and GraphQL calls to their own DI and observer source
         const selected = new Set(expected.map(([item]) => item.id));
         const outcomes = expected.map(([item, , , kind]) => [item.id, kind, area, 1]).sort();
         const observedPaths = requests.map(({id, events}) => {
-            assert.match(id, /^[a-f0-9]{32}$/);
+            assert.ok(isCoverageId(id));
             const request = read(path.join('raw', 'php', result.run, id + '.json'));
             assert.equal(request.run, result.run);
             assert.equal(request.method, 'GET');

@@ -106,7 +106,7 @@ jobs:
           test "$(readlink compose/src/pub/media/coverage)" = ../../../coverage/.site
           test -s "$site/index.html"
           mkdir "$output"
-          node tests/demo/verify-report.cjs compose/coverage "$output" "$DEMO_RUNNER" "$DEMO_THEME" "$DEMO_COMMIT" "$DEMO_COVERAGE_OUTCOME" compose/.runtime/demo-install.json
+          bash tests/host-node tests/demo/verify-report.cjs compose/coverage "$output" "$DEMO_RUNNER" "$DEMO_THEME" "$DEMO_COMMIT" "$DEMO_COVERAGE_OUTCOME" compose/.runtime/demo-install.json
           cp -a "$site/." "$output/"
       - name: Upload this combination's demo reports
         if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
@@ -137,7 +137,7 @@ jobs:
       - name: Verify the demo reports and write the manifest
         env:
           DEMO_COMMIT: ${{ inputs.release-sha || github.sha }}
-        run: node tests/demo/qualify.cjs demo-reports demo-combination.json "$DEMO_COMMIT" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+        run: bash tests/host-node tests/demo/qualify.cjs demo-reports demo-combination.json "$DEMO_COMMIT" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: demo-qualification-attempt-${{ github.run_attempt }}

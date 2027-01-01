@@ -4,40 +4,27 @@
 
 const {projectFile} = require('./project-path.cjs');
 const {test} = require('node:test');
-const {warmupPaths} = require('@magelens/core/browser-suite/v1');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {discover, specPatterns, cypressSpecFiles, writeRuntime, withThemeRoots, isCoverageExcluded,
-    playwrightSpecFiles, playwrightSelection, expectedSpecs} = require(projectFile('bin/project.cjs'));
+const {discover, specPatterns, cypressSelection, writeRuntime, withThemeRoots, isCoverageExcluded,
+    selectionOptions} = require(projectFile('bin/project.cjs'));
+const {NoSpecsError, playwrightSelection, expectedSpecs} = require('@magelens/core/coverage-command/v1');
 const {sourceHashes} = require(projectFile('bin/prepare.cjs'));
 
-test('warm-up visits the homepage and each fixture page once, without assuming an Admin path', () => {
-    assert.deepEqual(warmupPaths({}), ['/']);
-    assert.deepEqual(warmupPaths({Blog: {warmupPaths: ['/custom-admin/', '/']},
-        Catalog: {warmupPaths: ['/custom-admin/', '/catalog/']}, Other: {id: 1}}),
-    ['/', '/custom-admin/', '/catalog/']);
-});
-
-test('warm-up rejects malformed lists and paths outside the application origin', () => {
-    for (const paths of ['/admin/', [null], [42], ['https://outside.test/'], ['//outside.test/'],
-        ['/\\outside.test/'], ['/admin/\n'], ['admin/']]) {
-        assert.throws(() => warmupPaths({Blog: {warmupPaths: paths}}), /warmupPaths/);
-    }
-});
+const contract = require('@magelens/core/coverage-command/v1/contract');
+contract.registerWarmupTests();
 
 test('coverage exclusions match whole directory names across file types and path separators', () => {
-    for (const file of ['Test/fixture.php', 'Setup/Patch/Data/Example.php',
-        'app/code/Acme/Blog/Test/Unit/example.js', 'app/code/Acme/Blog/Setup/example.html',
-        'app/design/frontend/Acme/shop/Test/example.phtml', 'app/design/adminhtml/Acme/admin/Setup/example.js',
-        'C:\\project\\src\\app\\code\\Acme\\Blog\\Test\\fixture.php']) {
-        assert.equal(isCoverageExcluded(file), true, file);
-    }
-    for (const file of ['app/code/Acme/Blog/Test.php', 'app/code/Acme/Blog/Setup.php',
-        'app/code/Acme/Blog/TestHelper/example.js', 'app/code/Acme/Blog/SetupTools/example.html']) {
-        assert.equal(isCoverageExcluded(file), false, file);
-    }
+    contract.assertSourcePaths(isCoverageExcluded, {
+        excluded: ['Test/fixture.php', 'Setup/Patch/Data/Example.php',
+            'app/code/Acme/Blog/Test/Unit/example.js', 'app/code/Acme/Blog/Setup/example.html',
+            'app/design/frontend/Acme/shop/Test/example.phtml', 'app/design/adminhtml/Acme/admin/Setup/example.js',
+            'C:\\project\\src\\app\\code\\Acme\\Blog\\Test\\fixture.php'],
+        included: ['app/code/Acme/Blog/Test.php', 'app/code/Acme/Blog/Setup.php',
+            'app/code/Acme/Blog/TestHelper/example.js', 'app/code/Acme/Blog/SetupTools/example.html']
+    });
 });
 
 function workspace(t) {
@@ -93,12 +80,12 @@ test('Cypress discovers only its own project and module specs', t => {
     const module = 'src/app/code/Acme/Blog';
     fs.mkdirSync(`${module}/etc`, {recursive: true});
     fs.writeFileSync(`${module}/etc/module.xml`, '<config><module name="Acme_Blog"/></config>');
-    assert.deepEqual(cypressSpecFiles(), []);
+    assert.throws(cypressSelection, {exitCode: 3, message: /No Cypress tests available/});
     for (const file of ['cypress/e2e/shop.cy.js', `${module}/Test/Playwright/blog.spec.ts`]) {
         fs.mkdirSync(path.dirname(file), {recursive: true});
         fs.writeFileSync(file, '');
     }
-    assert.deepEqual(cypressSpecFiles(), ['cypress/e2e/shop.cy.js']);
+    assert.deepEqual(cypressSelection().specs, ['cypress/e2e/shop.cy.js']);
 });
 
 test('Playwright discovers hidden and configured spec files without loading their fixtures', async t => {
@@ -108,11 +95,11 @@ test('Playwright discovers hidden and configured spec files without loading thei
     fs.mkdirSync('playwright/e2e/.hidden', {recursive: true});
     fs.writeFileSync('playwright/e2e/ignored.check.ts', 'throw new Error("Ignore this spec");');
     fs.writeFileSync('playwright/e2e/unmatched.spec.ts', 'throw new Error("Ignore this spec");');
-    assert.deepEqual(await playwrightSpecFiles(), []);
+    await assert.rejects(playwrightSelection(), NoSpecsError);
     fs.writeFileSync('playwright/e2e/.hidden/fixture.check.ts',
         "require('node:fs').readFileSync('coverage/project-fixtures.json');");
-    assert.deepEqual((await playwrightSpecFiles()).map(file => path.relative(process.cwd(), file)),
-        [path.join('playwright', 'e2e', '.hidden', 'fixture.check.ts')]);
+    assert.deepEqual((await playwrightSelection()).specs,
+        ['playwright/e2e/.hidden/fixture.check.ts']);
     assert.equal(fs.existsSync('coverage/project-fixtures.json'), false);
 });
 
@@ -121,23 +108,23 @@ test('Playwright grep can exclude only existing files selected exclusively by fi
     fs.writeFileSync('playwright.config.cjs', `module.exports = {projects: [
         {name: 'filtered', grep: /@cart/}, {name: 'all', testMatch: '**/shared.spec.js'}
     ]};`);
-    const shared = path.resolve('shared.spec.js'), other = path.resolve('other.spec.js');
+    const shared = 'shared.spec.js', other = 'other.spec.js';
     for (const file of [shared, other]) fs.writeFileSync(file, 'throw new Error("Preflight loaded a spec");');
     const selection = await playwrightSelection();
     assert.deepEqual(selection.grepSpecs, [other]);
     fs.mkdirSync('coverage');
     const writePlan = (run, specs) => fs.writeFileSync('coverage/playwright-selection.json',
-        JSON.stringify({runner: 'playwright', run, specs}));
-    const expected = () => expectedSpecs(selection, 'current');
+        JSON.stringify({schema: 1, runner: 'playwright', run, specs}));
+    const expected = () => expectedSpecs(selection, selectionOptions(selection, 'current'));
     assert.throws(expected, /playwright-selection/);
     for (const [run, specs] of [['previous', [shared]], ['current', [other]], ['current', [shared, 'extra.spec.js']]]) {
         writePlan(run, specs);
-        assert.throws(expected, /Invalid Playwright selection/);
+        assert.throws(expected, /Invalid Playwright plan|Missing unfiltered Playwright spec/);
     }
     writePlan('current', [shared]);
     assert.deepEqual(expected(), [shared]);
     fs.unlinkSync(other);
-    assert.throws(expected, /Invalid Playwright selection/);
+    assert.throws(expected, /ENOENT.*other.spec.js/);
 });
 
 test('all app/code files participate in source fingerprints regardless of namespace or purpose', t => {

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson: read} = require('@magelens/core/shared-coverage/v1/data');
 const {projectFile} = require('./project-path.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
@@ -29,7 +30,6 @@ function fixture(t) {
     write(`src/${base}/Example.php`, '<?php echo 42;');
     return {root, base, write};
 }
-const read = file => JSON.parse(fs.readFileSync(file));
 
 test('prepared Hyvä property bindings work before attaching the coverage observer', async t => {
     const {base, write} = fixture(t);
@@ -74,7 +74,7 @@ test('preparation advertises the published Compose viewer and omits it for exist
     };
     for (const adapter of ['ddev', 'warden']) {
         const {overlay} = require(projectFile('docker', adapter, 'overlay.cjs'));
-        const {services} = overlay({workspace: '/workspace', source: '/shop', url: 'https://shop.test/'}, []);
+        const {services} = overlay({workspace: '/workspace', source: '/shop', browser: 'playwright', inputs: [], url: 'https://shop.test/'}, []);
         assert.doesNotMatch(run(services.runner.environment), /Watch tests at/);
     }
     const environment = {APPLICATION_DOMAIN: 'shop.test', CYPRESS_VIEW_PORT: '6090'};
@@ -119,7 +119,7 @@ for (const readme of ['<!-- coverage-badges:start -->\nprevious results\n<!-- co
     });
 }
 
-test('README updates require opt-in and full preparation', t => {
+test('even an opted-in run preserves README bytes until publication', t => {
     fixture(t);
     const before = fs.readFileSync('README.md', 'utf8');
     prepare({runtimeOnly: true, updateReadme: true, themeRoots: []});
@@ -128,7 +128,7 @@ test('README updates require opt-in and full preparation', t => {
     const result = spawnSync(process.execPath, [path.join(projectRoot, 'bin/prepare.cjs'),
         '--theme-roots', 'themes.json', '--update-readme'], {encoding: 'utf8'});
     assert.equal(result.status, 0, result.stderr);
-    assert.match(fs.readFileSync('README.md', 'utf8'), /Coverage has not completed for the current run\./);
+    assert.equal(fs.readFileSync('README.md', 'utf8'), before);
 });
 
 test('source edits update runtime files in place without rewriting unchanged browser instrumentation', t => {

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const {projectFile} = require('./project-path.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
@@ -11,7 +12,7 @@ const path = require('node:path');
 const {spawnSync} = require('node:child_process');
 const {DatabaseSync} = require('node:sqlite');
 
-const currentRuntime = '9';
+const currentRuntime = '11';
 const runId = '0123456789abcdef0123456789abcdef';
 function workflow(t, args = [], failure = '', interrupted = false, runner = 'cypress', installedVersion = currentRuntime, setup = () => {}) {
     const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-workflow-')));
@@ -22,20 +23,37 @@ function workflow(t, args = [], failure = '', interrupted = false, runner = 'cyp
         fs.copyFileSync(projectFile('bin', file), path.join(directory, 'bin', file));
     }
     fs.writeFileSync(path.join(directory, '.runtime/installed'), installedVersion + '\n');
+    if (!workflow.env?.MAGELENS_STORE_ADAPTER) {
+        fs.writeFileSync(path.join(directory, '.runtime/install-profile'),
+            `hyva ${runner} mageos 8.5 ${workflow.env?.TEST_MODE ?? 'fast'}\n`);
+    }
+    fs.writeFileSync(path.join(directory, '.runtime/coverage-profile'), '1 application ' + runner + ' managed\n' + directory + '\n');
     if (interrupted) fs.writeFileSync(path.join(directory, '.runtime/hooks-active'), '');
     fs.writeFileSync(path.join(directory, 'bin/cli-relay'), `#!/usr/bin/env bash
 echo cli-relay >> calls
+if [[ "$TEST_FAILURE" == cli-exit-* ]]; then exit "\${TEST_FAILURE##*-}"; fi
 [[ "$TEST_FAILURE" != cli && "$TEST_FAILURE" != both ]]
 `, {mode: 0o755});
     fs.appendFileSync(path.join(directory, 'bin/common'), `
-MAGELENS_PLATFORM=mageos
-MAGELENS_THEME=hyva
-MAGELENS_RUNNER=${runner}
-MAGELENS_MODE=\${TEST_MODE-fast}
 preflight() { :; }
+source_core compose-project/v1/index.sh
+source_core coverage-command/v1/runner-stub.sh
+adapter_test_selection() {
+    # docker exec returns on an interrupt while the suite and its record stay in the runner;
+    # an early interrupt can return before the record exists.
+    case "$TEST_FAILURE" in interrupt|terminate|killed|signal|slow-cleanup|term-signal|stop|second-interrupt) echo '7 1' > .runtime/runner-suite ;; esac
+    case "$TEST_FAILURE" in
+        tests|both|tests+finalize|tests+publish) return 1 ;;
+        browser-exit-*) return "\${TEST_FAILURE##*-}" ;;
+        interrupt|stop|early-interrupt|second-interrupt) return 130 ;;
+        terminate) return 143 ;;
+        killed) return 137 ;;
+        signal|slow-cleanup) kill -INT $$; return 1 ;;
+        term-signal) sh -c 'echo $$ > term-child; sleep 0.2; kill -TERM $PPID; exec sleep 30' </dev/null >/dev/null 2>&1; return 1 ;;
+    esac
+}
 say() { printf '%s\\n' \"$*\"; }
 fail() { echo "$*" >&2; exit 1; }
-lock_workflow() { mkdir .runtime/workflow.lock; trap 'rmdir .runtime/workflow.lock' EXIT; }
 [[ "$TEST_FAILURE" != mkfifo ]] || mkfifo() { return 1; }
 dc() {
     printf '%s\\n' "$*" >> calls
@@ -45,12 +63,8 @@ dc() {
                 echo "No ${runner === "playwright" ? "Playwright" : "Cypress"} tests available"; return 3
             fi
             if [[ "$1" == run ]]; then shift 5; else shift 3; fi
-            if [[ "$4" == --write-selection && ! -f src/app/code/MageOS/Blog/.magelens-demo ]]; then
-                if [[ "$TEST_FAILURE" == invalid-selection ]]; then
-                    printf '{"runner":"%s","specs":[]}' "$3" > "$5"
-                else
-                    printf '{"runner":"%s","specs":["custom-spec.js"]}' "$3" > "$5"
-                fi
+            if [[ "$4" == --write-selection && "$TEST_FAILURE" == invalid-selection ]]; then
+                printf '{"schema":1,"runner":"%s","specs":[]}' "$3" > "$5"
                 return
             fi
             if [[ "$4" == --read-selection && "$TEST_FAILURE" == unexpected-output ]]; then
@@ -64,7 +78,7 @@ dc() {
         *refresh-assets.sh) [[ "$TEST_FAILURE" != refresh-assets ]] || return 1 ;;
         *bin/prepare.cjs*) rm -rf coverage; mkdir coverage; test ! -L src/pub/media/coverage
             printf '{"runner":"${runner}","sources":{},"id":"%s"}' "$RUN_ID" > coverage/run.json ;;
-        exec\\ -T\\ runner\\ node\\ -p\\ *) [[ "$TEST_FAILURE" != run-id ]] || return 1; shift 3; "$@" ;;
+        exec\\ -T\\ runner\\ node\\ -p\\ *) [[ "$TEST_FAILURE" != run-id ]] || return 1; shift 3; NODE_PATH="$DISCOVERY_NODE_PATH" "$@" ;;
         # Like docker exec, cat forwards the FIFO through a pipe: on macOS Node misses the end of a FIFO read directly.
         *measure.cjs) [[ "$TEST_FAILURE" != writer ]] || return 1; cat | node "$MEASURE_SCRIPT" ;;
         *report-browser.cjs*) [[ "$TEST_FAILURE" != browser-report && "$TEST_FAILURE" != xml-report && "$TEST_FAILURE" != finalize && "$TEST_FAILURE" != tests+finalize ]] || return 1
@@ -90,22 +104,22 @@ dc() {
             [[ "$TEST_FAILURE" != xml-drift && "$TEST_FAILURE" != xml-drift+browser-report ]] || return 65 ;;
         *app\\ test*) [[ "$TEST_FAILURE" != publish && "$TEST_FAILURE" != tests+publish ]] || return 1 ;;
         *app\\ sh*) [[ "$TEST_FAILURE" != mount ]] || return 1 ;;
-        *run-browser.cjs\\ --warmup|*run-playwright.cjs\\ --warmup) [[ "$TEST_FAILURE" != warmup ]] || return 124 ;;
-        *run-browser.cjs\\ --selection\\ *|*run-playwright.cjs\\ --selection\\ *)
-            # docker exec returns on an interrupt while the suite and its record stay in the runner;
-            # an early interrupt can return before the record exists.
-            case "$TEST_FAILURE" in interrupt|terminate|signal|slow-cleanup|term-signal|stop|second-interrupt) echo '7 1' > .runtime/runner-suite ;; esac
-            case "$TEST_FAILURE" in
-            tests|both|tests+finalize|tests+publish) return 23 ;;
-            interrupt|stop|early-interrupt|second-interrupt) return 130 ;;
-            terminate) return 143 ;;
-            signal|slow-cleanup) kill -INT $$; return 1 ;;
-            term-signal) sh -c 'echo $$ > term-child; sleep 0.2; kill -TERM $PPID; exec sleep 30' </dev/null >/dev/null 2>&1; return 1 ;;
-        esac ;;
+        *) core_test_browser "$*" || return $? ;;
     esac
 }
 `);
     setup(directory);
+    if (!fs.existsSync(path.join(directory, 'src/app/code/MageOS/Blog/.magelens-demo'))) {
+        fs.writeFileSync(path.join(directory, 'custom-spec.js'), 'throw Error("discovery evaluated the spec")');
+        fs.writeFileSync(path.join(directory, runner + '.config.cjs'), runner === 'playwright'
+            ? 'module.exports = {testMatch: "**/custom-spec.js"}' : 'module.exports = {e2e: {specPattern: "custom-spec.js"}}');
+    }
+    if (workflow.env?.MAGELENS_STORE_ADAPTER && ['cypress', 'playwright'].includes(workflow.env.MAGELENS_STORE_RUNNER)) {
+        const probe = spawnSync(process.execPath, ['bin/project.cjs', runner, '--write-selection', '.runtime/browser-spec-selection.json'], {
+            cwd: directory, encoding: 'utf8', env: {...process.env, NODE_PATH: path.dirname(path.dirname(require.resolve('playwright/package.json')))}
+        });
+        assert.equal(probe.status, 0, probe.stderr);
+    }
     const started = Date.now();
     const result = spawnSync('bash', ['bin/run-coverage', ...args], {
         cwd: directory, encoding: 'utf8', env: {...process.env, ...workflow.env, TEST_FAILURE: failure, RUN_ID: runId,
@@ -131,6 +145,8 @@ dc() {
 }
 
 function demoInstallation(directory, runner, sample = true) {
+    const profile = path.join(directory, '.runtime/coverage-profile');
+    fs.writeFileSync(profile, fs.readFileSync(profile, 'utf8').replace('1 application ', '1 demo '));
     const module = path.join(directory, 'src/app/code/MageOS/Blog');
     const variant = runner === 'playwright' ? 'Playwright' : 'Cypress';
     const sampleSpec = runner === 'playwright' ? 'blog.spec.js' : 'blog.cy.js';
@@ -168,7 +184,7 @@ test('Playwright keeps project fixtures and ignores obsolete sample data despite
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /Late Playwright config log/);
     assert.match(result.stdout, /Demo revisions.*"repository":"MageLens\/MageLens"/);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, 'coverage/project-fixtures.json'))), {
+    assert.deepEqual(readJson(path.join(result.directory, 'coverage/project-fixtures.json')), {
         Other_Module: {id: 12}
     });
     assert.match(result.calls, /demo Playwright bin\/run-playwright\.cjs/);
@@ -190,9 +206,10 @@ test('Playwright discovers project and installed module specs without their main
         }
     });
     assert.equal(result.status, 0, result.stderr);
-    const selection = JSON.parse(fs.readFileSync(path.join(result.directory, '.runtime/browser-spec-selection.json')));
+    const selection = readJson(path.join(result.directory, '.runtime/browser-spec-selection.json'));
     assert.equal(selection.runner, 'playwright');
-    assert.deepEqual(selection.specs.sort(), specs.map(spec => path.join(result.directory, spec)).sort());
+    assert.equal(selection.schema, 1);
+    assert.deepEqual(selection.specs, specs);
 });
 
 function excludeCypressSample(directory) {
@@ -211,8 +228,11 @@ test('Cypress runs the configured custom spec while excluding the installed samp
             "module.exports.e2e.specPattern.push('custom-tests/*.cypress.js');\n");
     });
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, '.runtime/browser-spec-selection.json'))), {
-        runner: 'cypress', specs: ['custom-tests/shop.cypress.js']
+    const {digest, id, ...selection} = readJson(path.join(result.directory, '.runtime/browser-spec-selection.json'));
+    assert.match(digest, /^[0-9a-f]{64}$/);
+    assert.ok(id);
+    assert.deepEqual(selection, {
+        schema: 1, runner: 'cypress', specs: ['custom-tests/shop.cypress.js']
     });
     assert.match(result.calls, /run-browser\.cjs --selection \.runtime\/browser-spec-selection\.json/);
     assert.doesNotMatch(result.calls, /docker\/demo|demo (Cypress|Playwright)|demo-fixtures/);
@@ -227,11 +247,77 @@ test('Cypress negated specPattern skips the installed sample and needs no demo f
             "module.exports.e2e.specPattern = ['**/*.cy.js', '!**/MageOS/Blog/Test/Cypress/blog.cy.js'];\n");
     });
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, '.runtime/browser-spec-selection.json'))), {
-        runner: 'cypress', specs: ['cypress/e2e/custom.cy.js']
+    const {digest, id, ...selection} = readJson(path.join(result.directory, '.runtime/browser-spec-selection.json'));
+    assert.match(digest, /^[0-9a-f]{64}$/);
+    assert.ok(id);
+    assert.deepEqual(selection, {
+        schema: 1, runner: 'cypress', specs: ['cypress/e2e/custom.cy.js']
     });
     assert.match(result.calls, /run-browser\.cjs --selection \.runtime\/browser-spec-selection\.json/);
     assert.doesNotMatch(result.calls, /docker\/demo|demo (Cypress|Playwright)|demo-fixtures/);
+});
+
+test('Cypress directory exclusions stop discovery before service or report changes', t => {
+    const result = workflow(t, ['--start', '--refresh-cache'], '', false, 'cypress', currentRuntime, directory => {
+        demoInstallation(directory, 'cypress');
+        fs.mkdirSync(path.join(directory, 'specs/omit'), {recursive: true});
+        fs.writeFileSync(path.join(directory, 'specs/omit/cart.cy.js'), '');
+        fs.writeFileSync(path.join(directory, 'cypress.config.cjs'),
+            "module.exports = {e2e: {specPattern: ['specs/omit/*.cy.js'], excludeSpecPattern: ['specs/omit']}};");
+        fs.writeFileSync(path.join(directory, 'coverage/index.html'), 'previous report');
+    });
+    assert.equal(result.status, 3, result.stderr);
+    assert.match(result.stdout, /No Cypress tests available.*specs\/omit/);
+    assert.equal(fs.readFileSync(path.join(result.directory, 'coverage/index.html'), 'utf8'), 'previous report');
+    assert.equal(result.calls.trim().split('\n').length, 1, result.calls);
+});
+
+test('a sample marker in an application cannot trigger demo setup', t => {
+    const result = workflow(t, ['--start'], '', false, 'cypress', currentRuntime, directory => {
+        demoInstallation(directory, 'cypress');
+        fs.writeFileSync(path.join(directory, '.runtime/coverage-profile'), '1 application cypress managed\n' + directory + '\n');
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Demo specs require a demo installation/);
+    assert.doesNotMatch(result.calls, /--configure-store|up --wait|prepare\.cjs|collection\.php/);
+});
+
+test('coverage will not infer missing platform and mode settings from the runner', t => {
+    const result = workflow(t, ['--start'], '', false, 'cypress', currentRuntime, directory => {
+        fs.unlinkSync(path.join(directory, '.runtime/install-profile'));
+        fs.writeFileSync(path.join(directory, 'coverage/index.html'), 'previous report');
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /install-profile/);
+    assert.equal(result.calls, '');
+    assert.equal(fs.readFileSync(path.join(result.directory, 'coverage/index.html'), 'utf8'), 'previous report');
+});
+
+test('a missing coverage profile distinguishes a current installation from a fresh checkout', t => {
+    for (const installed of [true, false]) {
+        const result = workflow(t, ['--start'], '', false, 'cypress', currentRuntime, directory => {
+            fs.unlinkSync(path.join(directory, '.runtime/coverage-profile'));
+            if (!installed) {
+                fs.unlinkSync(path.join(directory, '.runtime/installed'));
+                fs.unlinkSync(path.join(directory, '.runtime/install-profile'));
+            }
+        });
+        assert.equal(result.status, 1, result.stderr);
+        assert.equal(result.stderr.includes('Run ./install.sh first.'), !installed, result.stderr);
+        if (installed) assert.match(result.stderr, /coverage-profile/);
+        assert.equal(result.calls, '');
+    }
+});
+
+test('coverage refuses inconsistent profiles before accessing the runner', t => {
+    for (const profile of ['1 application playwright managed', '1 application cypress external', '2 application cypress managed']) {
+        const result = workflow(t, ['--start'], '', false, 'cypress', currentRuntime, directory => {
+            fs.writeFileSync(path.join(directory, '.runtime/coverage-profile'), profile + '\n' + directory + '\n');
+        });
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, /profile/i);
+        assert.equal(result.calls, '');
+    }
 });
 
 test('Cypress keeps the previous report when its config excludes every spec', t => {
@@ -282,11 +368,11 @@ test(`${runner}: demo install with only a custom spec runs without sample data`,
     assert.equal(result.status, 0, result.stderr);
     // DDEV reports any non-zero command status as a failure, even when the caller accepts it.
     const read = spawnSync(process.execPath, ['bin/project.cjs', runner, '--read-selection', '.runtime/browser-spec-selection.json'],
-        {cwd: result.directory, encoding: 'utf8'});
+        {cwd: result.directory, encoding: 'utf8', env: {...process.env, NODE_PATH: path.dirname(path.dirname(require.resolve('playwright/package.json')))}});
     assert.equal(read.status, 0, read.stderr);
     assert.match(result.calls, /collection\.php start/);
     assert.doesNotMatch(result.calls, /docker\/demo|demo (Cypress|Playwright)|demo-fixtures/);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, 'coverage/project-fixtures.json'))), {});
+    assert.deepEqual(readJson(path.join(result.directory, 'coverage/project-fixtures.json')), {});
 });
 
 for (const failure of ['xml-drift', 'finalize', 'interrupt', 'terminate', 'restore']) {
@@ -337,15 +423,22 @@ for (const spec of ['blog', 'blog-admin', 'shopping/wishlist', 'shopping/compare
     });
 }
 
-test(`${runner}: an empty selected suite preserves the previous report and leaves services alone`, t => {
-    const result = workflow(t, ['--start', '--refresh-assets'], 'empty-suite', false, runner, currentRuntime, directory => {
-        fs.writeFileSync(path.join(directory, 'coverage/index.html'), 'previous report');
+for (const options of [[], ['--start', '--refresh-assets', '--refresh-cache', '--restart-php', '--update-readme']]) {
+    test(`${runner}: an empty selected suite preserves publication and services with ${options.join(' ') || 'default options'}`, t => {
+        const result = workflow(t, options, 'empty-suite', false, runner, currentRuntime, directory => {
+            fs.writeFileSync(path.join(directory, 'coverage/index.html'), 'previous report');
+            fs.mkdirSync(path.join(directory, 'src/pub/media'), {recursive: true});
+            fs.symlinkSync('../../../coverage', path.join(directory, 'src/pub/media/coverage'));
+        });
+        assert.equal(result.status, 3, result.stderr);
+        assert.match(result.stdout, new RegExp(`No ${runner === 'playwright' ? 'Playwright' : 'Cypress'} tests available`));
+        assert.equal(fs.readFileSync(path.join(result.directory, 'coverage/index.html'), 'utf8'), 'previous report');
+        assert.equal(fs.readlinkSync(path.join(result.directory, 'src/pub/media/coverage')), '../../../coverage');
+        const calls = result.calls.trim().split('\n');
+        assert.equal(calls.length, 1, result.calls);
+        assert.match(calls[0], new RegExp(`node bin/project\\.cjs ${runner} --write-selection `));
     });
-    assert.equal(result.status, 3, result.stderr);
-    assert.match(result.stdout, new RegExp(`No ${runner === 'playwright' ? 'Playwright' : 'Cypress'} tests available`));
-    assert.equal(fs.readFileSync(path.join(result.directory, 'coverage/index.html'), 'utf8'), 'previous report');
-    assert.doesNotMatch(result.calls, /up --wait|prepare\.cjs|collection\.php/);
-});
+}
 
 test(`${runner}: README flag reaches preparation and finalization only when requested`, t => {
     const defaultRun = workflow(t, [], '', false, runner);
@@ -353,7 +446,8 @@ test(`${runner}: README flag reaches preparation and finalization only when requ
     assert.doesNotMatch(defaultRun.calls, /--update-readme/);
     const optedIn = workflow(t, ['--update-readme', '--start'], '', false, runner);
     assert.equal(optedIn.status, 0, optedIn.stderr);
-    assert.match(optedIn.calls, /prepare\.cjs --theme-roots \.runtime\/active-themes\.json --update-readme/);
+    assert.match(optedIn.calls, /prepare\.cjs --theme-roots \.runtime\/active-themes\.json --selection \.runtime\/browser-spec-selection\.json\n/);
+    assert.doesNotMatch(optedIn.calls, /prepare\.cjs[^\n]*--update-readme/);
     assert.match(optedIn.calls, /finalize\.cjs "\$@".* sh --update-readme/);
 });
 
@@ -421,7 +515,7 @@ test(`${runner}: --measure keeps the stages of a failed run and marks the failed
 });
 
 // interrupt: the suite exits 130; signal: INT reaches the script; term-signal: an untrapped TERM ends it at once.
-for (const [failure, status] of [['interrupt', 130], ['signal', 130], ['term-signal', 143]]) {
+for (const [failure, status] of [['interrupt', 130], ['killed', 137], ['signal', 130], ['term-signal', 143]]) {
     test(`${runner}: --measure marks a run ended by ${failure} as interrupted and still cleans up`, t => {
         const result = workflow(t, ['--include-machine-report', '--measure'], failure, false, runner);
         assert.ok(result.status === status || (failure === 'term-signal' && result.signal === 'SIGTERM'), `${result.status} ${result.signal} ${result.stderr}`);
@@ -518,10 +612,10 @@ test(`${runner}: publishes complete reports after cleanup`, t => {
     assert.match(result.stdout, /Open the combined coverage report: http:\/\/custom.test:8080\/shop\/media\/coverage\/index.html/);
     assert.doesNotMatch(result.stdout, /Local report:/);
     assert.ok(result.calls.lastIndexOf('project-hooks.php cleanup') < result.calls.indexOf('report-url.php'));
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, 'coverage/suite-status.json'))), {run: runId, [runner]: 0, cli: 0});
+    assert.deepEqual(readJson(path.join(result.directory, 'coverage/suite-status.json')), {run: runId, [runner]: 0, cli: 0});
 });
 
-for (const failure of ['mount', 'warmup', 'interrupt', 'terminate', 'signal', 'term-signal', 'run-id', 'php-report', 'xml-provenance', 'browser-report', 'xml-report', 'finalize', 'cleanup', 'url', 'staging', 'publish']) {
+for (const failure of ['mount', 'warmup', 'interrupt', 'terminate', 'killed', 'signal', 'term-signal', 'run-id', 'php-report', 'xml-provenance', 'browser-report', 'xml-report', 'finalize', 'cleanup', 'url', 'staging', 'publish']) {
     test(`${runner}: ${failure} failure leaves no public report or success URL`, t => {
         const result = workflow(t, [], failure, false, runner, currentRuntime, directory => {
             fs.mkdirSync(path.join(directory, 'src/pub/media'), {recursive: true});
@@ -535,10 +629,10 @@ for (const failure of ['mount', 'warmup', 'interrupt', 'terminate', 'signal', 't
             assert.ok(fs.existsSync(path.join(result.directory, '.runtime/hooks-active')), 'Failed cleanup must retain the recovery marker');
             assert.doesNotMatch(result.calls, /report-url.php/, 'Failed cleanup must prevent publication');
         }
-        if (['interrupt', 'terminate', 'signal', 'term-signal'].includes(failure)) {
+        if (['interrupt', 'terminate', 'killed', 'signal', 'term-signal'].includes(failure)) {
             // TERM is not trapped: it ends the run through the EXIT cleanup without waiting for the running suite.
             if (failure === 'term-signal') assert.ok(result.duration < 15000 && (result.status === 143 || result.signal === 'SIGTERM'), `${result.status} ${result.signal} ${result.duration}ms`);
-            else assert.equal(result.status, failure === 'terminate' ? 143 : 130, result.stderr);
+            else assert.equal(result.status, failure === 'terminate' ? 143 : failure === 'killed' ? 137 : 130, result.stderr);
             assert.doesNotMatch(result.calls, /cli-relay|report.php|finalize.cjs/, 'An interrupted run must not continue');
             // The suite keeps running in the runner after docker exec returned; cleanup stops it before collection stops.
             assert.ok(result.calls.includes('exec -T runner bash bin/runner-suite stop\n'), 'An interrupted run must stop its suite');
@@ -625,18 +719,21 @@ if (runner === 'playwright') {
     for (const [adapter, magento] of [['warden', 'developer'], ['ddev', 'default'], ['ddev', 'production'], ['ddev', 'developer']]) {
         test(`${adapter} coverage records Magento ${magento} mode without a MageLens mode`, t => {
             // Existing-store runs have no install profile, so bin/common leaves MAGELENS_MODE unset.
-            workflow.env = {TEST_MODE: '', TEST_MAGENTO_MODE: magento, MAGELENS_STORE_ADAPTER: adapter};
+            workflow.env = {TEST_MODE: '', TEST_MAGENTO_MODE: magento, MAGELENS_STORE_ADAPTER: adapter, MAGELENS_STORE_RUNNER: runner};
             t.after(() => { delete workflow.env; });
             const result = workflow(t, [], '', false, runner, currentRuntime, directory => {
                 fs.appendFileSync(path.join(directory, 'bin/common'), `
 source_core() {
+    if [[ "$1" == coverage-command/v1/command.sh ]]; then
+        source ${JSON.stringify(require.resolve('@magelens/core/coverage-command/v1/command.sh'))}
+        return
+    fi
     [[ "$1" == environment-adapter/v1/${adapter}.sh ]] || return 1
     source ${JSON.stringify(require.resolve('@magelens/core/environment-adapter/v1/markshust.sh'))}
 }
 `);
-                fs.mkdirSync(path.join(directory, '.runtime/workflow.lock'));
-                fs.mkdirSync(path.join(directory, `.runtime/${adapter}-session`));
-                fs.symlinkSync('../workflow.lock', path.join(directory, `.runtime/${adapter}-session/workflow.lock`));
+                fs.mkdirSync(path.join(directory, `.runtime/${adapter}-session/workflow.lock`), {recursive: true});
+                fs.symlinkSync(`${adapter}-session/workflow.lock`, path.join(directory, '.runtime/workflow.lock'));
             });
             assert.equal(result.status, 0, result.stderr);
             assert.match(result.calls, new RegExp(`-e MAGELENS_MODE= -e MAGENTO_MODE=${magento} -e MAGELENS_RECORDS=raw runner node bin/prepare\\.cjs`));
@@ -677,6 +774,20 @@ test(`${runner}: refreshes run only when requested`, t => {
     assert.doesNotMatch(cache.calls, /refresh-assets.sh/);
 });
 
+for (const source of ['browser', 'cli']) {
+    test(`${runner}: ${source} infrastructure exits stop publication and preserve cleanup`, t => {
+        for (const code of require('@magelens/core/coverage-command/v1/completion-contract').unexpectedExits) {
+            const result = workflow(t, ['--include-machine-report', '--update-readme'], `${source}-exit-${code}`, false, runner);
+            assert.equal(result.status, code, result.stderr);
+            assert.doesNotMatch(result.calls, /report.php|finalize.cjs|public-report.cjs/);
+            assert.match(result.calls, /collection.php stop/);
+            assert.match(result.calls, /project-hooks.php cleanup/);
+            assert.doesNotMatch(result.stdout, /Open the combined/);
+            assert.ok(!fs.existsSync(path.join(result.directory, '.runtime/workflow.lock')));
+        }
+    });
+}
+
 for (const [failure, suites] of [['tests', `the ${runner} suite`], ['cli', 'the CLI suite'], ['both', `the ${runner} suite and the CLI suite`]]) {
     test(`${runner}: failed tests in ${suites} still run every suite and publish reports, then fail the run`, t => {
         const result = workflow(t, ['--update-readme'], failure, true, runner);
@@ -691,8 +802,8 @@ for (const [failure, suites] of [['tests', `the ${runner} suite`], ['cli', 'the 
         assert.equal(fs.readlinkSync(path.join(result.directory, 'src/pub/media/coverage')), '../../../coverage/.site');
         assert.match(result.stdout, /Open the combined coverage report: http:\/\/custom.test:8080/);
         assert.match(result.stderr, new RegExp(`Tests failed in ${suites}\\. The reports include their results\\.`));
-        assert.deepEqual(JSON.parse(fs.readFileSync(path.join(result.directory, 'coverage/suite-status.json'))),
-            {run: runId, [runner]: failure === 'cli' ? 0 : 23, cli: failure === 'tests' ? 0 : 1});
+        assert.deepEqual(readJson(path.join(result.directory, 'coverage/suite-status.json')),
+            {run: runId, [runner]: failure === 'cli' ? 0 : 1, cli: failure === 'tests' ? 0 : 1});
         assert.equal(fs.existsSync(path.join(result.directory, '.runtime/hooks-active')), false);
     });
 }
@@ -767,11 +878,12 @@ test(`${runner}: warm-up timeout cleans hooks before collection and does not run
     assert.equal(fs.existsSync(path.join(result.directory, '.runtime/hooks-active')), false);
 });
 
-for (const version of ['7', '8']) test(`${runner}: runtime ${version} keeps the previous report and gives mode-specific reinstall guidance`, t => {
+for (const version of ['7', '8', '9']) test(`${runner}: runtime ${version} keeps the previous report and gives mode-specific reinstall guidance`, t => {
     t.after(() => { delete workflow.env; });
     for (const mode of ['debug', 'fast']) {
         workflow.env = {TEST_MODE: mode};
         const result = workflow(t, ['--start'], '', false, runner, version, directory => {
+            fs.unlinkSync(path.join(directory, '.runtime/coverage-profile'));
             fs.mkdirSync(path.join(directory, 'src/pub/media'), {recursive: true});
             fs.mkdirSync(path.join(directory, 'coverage/.site'));
             fs.writeFileSync(path.join(directory, 'coverage/.site/index.html'), 'previous report');
@@ -779,6 +891,7 @@ for (const version of ['7', '8']) test(`${runner}: runtime ${version} keeps the 
         });
         assert.equal(result.status, 1, result.stderr);
         assert.match(result.stderr, /Rerun \.\/install\.sh.*saved platform, theme and runner flags.*PHP image/);
+        assert.doesNotMatch(result.stderr, /Run \.\/install\.sh first/);
         assert.equal(result.stderr.includes('--debug'), mode === 'debug', result.stderr);
         assert.equal(result.calls, '');
         const link = path.join(result.directory, 'src/pub/media/coverage');
@@ -788,7 +901,7 @@ for (const version of ['7', '8']) test(`${runner}: runtime ${version} keeps the 
 });
 
 test(`${runner}: old installations require an update before launching a headed browser`, t => {
-    for (const version of ['2', '3', '4', '5', '6', '7', '8']) {
+    for (const version of ['2', '3', '4', '5', '6', '7', '8', '9']) {
         const result = workflow(t, [], '', false, runner, version);
         assert.equal(result.status, 1);
         assert.match(result.stderr, /saved platform, theme and runner flags/);
@@ -798,10 +911,60 @@ test(`${runner}: old installations require an update before launching a headed b
 });
 }
 
+test('a v0.13 installation must rebuild before using the shared collector and runner APIs', t => {
+    const result = workflow(t, ['--start'], '', false, 'cypress', '10');
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Rerun/);
+    assert.equal(result.calls, '');
+});
+
 test('the XML hook extension requires rebuilding an older Playwright installation', t => {
     const result = workflow(t, [], '', false, 'playwright', '4');
     assert.equal(result.status, 1);
     assert.match(result.stderr, /Rerun/);
+});
+
+test('offline help needs no archive and the verified cache rejects invalid requests without Docker or network', t => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-offline-'));
+    t.after(() => fs.rmSync(cwd, {recursive: true, force: true}));
+    fs.mkdirSync(path.join(cwd, 'bin'));
+    for (const file of ['dependencies.yaml', 'bin/common', 'bin/dependencies', 'bin/run-coverage', 'bin/coverage-cleanup']) {
+        fs.copyFileSync(projectFile(file), path.join(cwd, file));
+    }
+    for (const name of ['docker', 'wget', 'curl']) {
+        fs.writeFileSync(path.join(cwd, 'bin', name), '#!/bin/sh\necho "$0" >> calls\nexit 1\n', {mode: 0o755});
+    }
+    const bootstrap = spawnSync('bash', ['-c', 'source bin/dependencies; load_dependencies dependencies.yaml; verified_core_archive'], {cwd, encoding: 'utf8'});
+    assert.equal(bootstrap.status, 0, bootstrap.stderr);
+    let cache = cwd;
+    const run = (...args) => spawnSync('bash', ['bin/run-coverage', ...args], {
+        cwd, encoding: 'utf8', env: {HOME: cwd, XDG_CACHE_HOME: cache, PATH: path.join(cwd, 'bin') + path.delimiter + process.env.PATH}
+    });
+    for (const flag of ['--help', '-h']) {
+        const result = run(flag);
+        assert.equal(result.status, 0, result.stderr);
+        assert.match(result.stdout, /--runner=cypress\|playwright/);
+    }
+    cache = process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache');
+    for (const flag of ['--unknown', '--playwright', '--runner=other']) {
+        const result = run('--start', flag);
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, /Unknown option/);
+    }
+    assert.equal(fs.existsSync(path.join(cwd, '.runtime')), false);
+    fs.mkdirSync(path.join(cwd, '.runtime'));
+    const profile = path.join(cwd, '.runtime/install-profile');
+    for (const [installed, requested] of [['cypress', 'playwright'], ['playwright', 'cypress']]) {
+        const saved = `luma ${installed} mageos 8.4 debug\n`;
+        fs.writeFileSync(profile, saved);
+        const result = run('--start', '--runner=' + requested);
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, /not installed/);
+        assert.equal(fs.readFileSync(profile, 'utf8'), saved);
+    }
+    assert.deepEqual(fs.readdirSync(path.join(cwd, '.runtime')), ['install-profile']);
+    assert.equal(fs.existsSync(path.join(cwd, 'calls')), false);
+    assert.equal(fs.existsSync(path.join(cwd, '.cache')), false);
 });
 
 test('help and invalid options do not touch the environment', t => {
@@ -857,7 +1020,7 @@ test('Cypress keeps raw counters and leaves all JavaScript exports to the verifi
     `, require.resolve('istanbul-lib-instrument'), require.resolve('@cypress/code-coverage/task'), source],
     {cwd: root, encoding: 'utf8'});
     assert.equal(result.status, 0, result.stderr);
-    const counters = JSON.parse(fs.readFileSync(path.join(root, '.nyc_output/out.json'), 'utf8'));
+    const counters = readJson(path.join(root, '.nyc_output/out.json'));
     assert.equal(counters[source].s[0], 1);
     const exports = path.join(root, 'coverage/js');
     assert.deepEqual(fs.existsSync(exports) ? fs.readdirSync(exports) : [], []);
@@ -887,4 +1050,8 @@ test('local web report stages only presentation files and never follows input sy
     for (const file of [...privateFiles, 'js/leak.html', 'php/linked']) {
         assert.equal(fs.existsSync(path.join(coverage, '.site', file)), false, file);
     }
+});
+
+test('the standalone installer and coverage entry points follow the shared command contract', () => {
+    require('@magelens/core/coverage-command/v1/contract').checkAdapter(projectFile());
 });

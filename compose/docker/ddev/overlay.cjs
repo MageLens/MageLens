@@ -13,8 +13,8 @@ const mount = (source, target) => ({type: 'bind', source, target, read_only: tru
 
 // DDEV runs PHP-FPM and nginx in one web container and resolves the project hostname to
 // its router, so the Warden services merge into `web` and the runner needs no host entry.
-function overlay({workspace, source, runner, url, uid, gid, name, phpVersion, browser}, roots) {
-    const {services} = warden.overlay({workspace, source, runner, php: '', url, address: '', uid, gid, browser}, roots);
+function overlay({workspace, source, runner, url, uid, gid, name, phpVersion, browser, inputs}, roots) {
+    const {services} = warden.overlay({inputs, workspace, source, runner, php: '', url, address: '', uid, gid, browser}, roots);
     const scope = path.join(workspace, '.runtime/coverage.ini');
     const session = path.join(workspace, '.runtime/warden-session');
     const web = {volumes: [
@@ -36,7 +36,8 @@ if (require.main === module) {
     const prepared = stage === 'prepared';
     const roots = prepared ? JSON.parse(fs.readFileSync('.runtime/compose.sources.json')).services.app.volumes
         .map(volume => path.relative('/var/www/html', volume.target)) : [];
-    const result = overlay({workspace, source, runner, url, uid, gid, name, phpVersion, browser}, roots);
+    const inputs = fs.readFileSync('.runtime/ddev-session/runner-inputs', 'utf8').split('\0').filter(Boolean);
+    const result = overlay({inputs, workspace, source, runner, url, uid, gid, name, phpVersion, browser}, roots);
     if (!prepared) result.services = {runner: result.services.runner};
     process.stdout.write(JSON.stringify(result));
 }

@@ -5,6 +5,7 @@
 // Two Playwright tests run in two workers at the same time and each keeps its own
 // PHP requests (#72). `run` executes them during an active collection run;
 // `verify` checks the attempt records and PHP records after collection stopped.
+const {jsonReader} = require('@magelens/core/shared-coverage/v1/data');
 const {projectFile} = require('./project-path.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -54,7 +55,7 @@ for (const name of ${JSON.stringify(names)}) {
 }
 
 function verify() {
-    const read = file => JSON.parse(fs.readFileSync(path.join('coverage', file), 'utf8'));
+    const read = jsonReader('coverage');
     const {id: runId} = read('run.json');
     const attempts = fs.readdirSync('coverage/raw/attempts').map(file => read(`raw/attempts/${file}`))
         .filter(attempt => attempt.spec.endsWith('parallel.spec.cjs'));

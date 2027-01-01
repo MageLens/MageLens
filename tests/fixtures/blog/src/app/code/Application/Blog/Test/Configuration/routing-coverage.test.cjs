@@ -2,14 +2,15 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson, jsonReader} = require('@magelens/core/shared-coverage/v1/data');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const {createHash} = require('node:crypto');
+const {digest} = require('@magelens/core/istanbul-coverage/v1/artifacts');
 const {test} = require('node:test');
 const {readXmlJson} = require('../../../../../../../bin/xml-report/json.cjs');
 const coverage = process.env.MAGELENS_XML_ACCEPTANCE_DIR || 'coverage';
-const read = name => JSON.parse(fs.readFileSync(path.join(coverage, name)));
+const read = jsonReader(coverage);
 const result = readXmlJson(path.join(coverage, 'xml/coverage.json'));
 assert.equal(result.run, read('run.json').id);
 const blog = 'app/code/Application/Blog/etc';
@@ -19,7 +20,7 @@ function source(file, identity, expectedLine, snippet) {
     const entry = result.files.find(entry => entry.path === file);
     assert.ok(entry, file);
     const bytes = fs.readFileSync(path.join('src', file));
-    assert.equal(entry.sourceHash, createHash('sha256').update(bytes).digest('hex'));
+    assert.equal(entry.sourceHash, digest(bytes));
     const declaration = entry.declarations.find(item => item.path === identity);
     assert.ok(declaration, identity);
     assert.equal(declaration.startLine, expectedLine);
@@ -29,7 +30,7 @@ function source(file, identity, expectedLine, snippet) {
 
 const raw = path.join(coverage, 'raw/php', result.run);
 const traces = fs.readdirSync(raw).filter(file => /^[a-f0-9]+\.json$/.test(file)).map(file => {
-    const data = JSON.parse(fs.readFileSync(path.join(raw, file)));
+    const data = readJson(path.join(raw, file));
     return {id: file.slice(0, -5), method: data.method, uri: data.uri};
 }).filter(trace => trace.uri);
 function events(uri, method, search) {

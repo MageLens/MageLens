@@ -251,9 +251,7 @@ fi
         ./bin/application-compose exec -T phpfpm test ! -f /var/www/.composer/auth.json
     fi
     # The installer fixtures run offline inside the runner's /workspace mount.
-    archive=$(verified_core_archive)
-    mkdir -p .runtime/test-cache/magelens/core
-    cp "$archive" .runtime/test-cache/magelens/core/
+    core_stage_cache .runtime/test-cache
     ./bin/runner env XDG_CACHE_HOME=/workspace/.runtime/test-cache node tests/dependencies.test.cjs
     ./bin/application-compose exec -T phpfpm \
         php -d pcov.directory=/tmp -d pcov.exclude= /application/docker/php/e2e/php-report.test.php
@@ -276,7 +274,7 @@ fi
     # Prepare the pinned cache through the interactive entry point before coverage.
     ./bin/n98-magerun2 --skip-core-commands --version | grep -F "$MAGERUN_VERSION"
     # Run from the same host as Compose (WSL on Windows), before collection starts.
-    node tests/verify-cron-native.cjs
+    bash tests/host-node tests/verify-cron-native.cjs
     ./bin/application-compose exec -T phpfpm php /var/www/html/app/code/MageLens/UiProbe/Test/MageLens/hooks.php before
     ./bin/runner node tests/verify-ui-browser-native.cjs "$runner"
     if [[ "$mode" == production ]]; then

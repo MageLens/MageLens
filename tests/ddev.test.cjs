@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {spawn, spawnSync} = require('node:child_process');
+const {execFileSync, spawn, spawnSync} = require('node:child_process');
 const {once} = require('node:events');
 const {setTimeout: delay} = require('node:timers/promises');
 const {overlay} = require('../compose/docker/ddev/overlay.cjs');
@@ -14,7 +14,7 @@ const {overlay} = require('../compose/docker/ddev/overlay.cjs');
 test('DDEV web serves disposable source and static files and loads the coverage scope for FPM and CLI', () => {
     const workspace = '/work/magelens';
     const source = '/shop';
-    const {services} = overlay({workspace, source, runner: 'runner:1', url: 'https://shop.ddev.site:30001/',
+    const {services} = overlay({workspace, source, runner: 'runner:1', browser: 'playwright', inputs: [], url: 'https://shop.ddev.site:30001/',
         uid: 501, gid: 20, name: 'shop', phpVersion: '8.4'}, ['app/code/Example/Module']);
     assert.deepEqual(Object.keys(services), ['web', 'runner']);
     const byTarget = Object.fromEntries(services.web.volumes.map(v => [v.target, v]));
@@ -32,7 +32,7 @@ test('DDEV web serves disposable source and static files and loads the coverage 
 });
 
 test('the DDEV runner belongs to the project and reaches the store through the DDEV router', () => {
-    const {services: {runner}} = overlay({workspace: '/work/magelens', source: '/shop', runner: 'runner:1',
+    const {services: {runner}} = overlay({workspace: '/work/magelens', source: '/shop', runner: 'runner:1', browser: 'playwright', inputs: [],
         url: 'https://shop.ddev.site:30001/', uid: 501, gid: 20, name: 'shop', phpVersion: '8.4'}, []);
     assert.equal(runner.container_name, 'ddev-shop-runner');
     assert.deepEqual(runner.labels, {'com.ddev.site-name': 'shop', 'com.ddev.approot': '/shop', 'org.magelens.workspace': '/work/magelens'});
@@ -43,13 +43,21 @@ test('the DDEV runner belongs to the project and reaches the store through the D
 });
 
 test('the DDEV runner service runs the selected browser runner, Playwright by default', () => {
-    const options = {workspace: '/work/magelens', source: '/shop', runner: 'runner:1',
+    const selected = (...args) => execFileSync('bash', ['-ec', `
+        source bin/common
+        source bin/adapter-arguments
+        parse_adapter_arguments usage /shop "$@"
+        printf '%s' "$MAGELENS_STORE_RUNNER"
+    `, 'bash', ...args], {cwd: path.resolve(__dirname, '../compose'), encoding: 'utf8'});
+    const options = {workspace: '/work/magelens', source: '/shop', runner: 'runner:1', browser: selected(),
+        inputs: ['cypress', 'cypress.config.cjs', 'qa [apps]'],
         url: 'https://shop.ddev.site:30001/', uid: 501, gid: 20, name: 'shop', phpVersion: '8.4'};
     assert.equal(overlay(options, []).services.runner.environment.MAGELENS_RUNNER, 'playwright');
-    const {environment} = overlay({...options, browser: 'cypress'}, []).services.runner;
+    const {environment} = overlay({...options, browser: selected('--cypress')}, []).services.runner;
     assert.equal(environment.MAGELENS_RUNNER, 'cypress');
     assert.equal(environment.CYPRESS_BASE_URL, 'https://shop.ddev.site:30001/');
     const {volumes} = overlay({...options, browser: 'cypress'}, []).services.runner;
+    assert.equal(volumes.find(volume => volume.target === '/workspace/qa [apps]').read_only, true);
     assert.deepEqual(volumes.find(volume => volume.target === '/workspace/cypress.config.cjs'), {type: 'bind',
         source: '/work/magelens/cypress.config.cjs', target: '/workspace/cypress.config.cjs', read_only: true, bind: {create_host_path: false}});
     // Cypress writes failure screenshots and downloads under the read-only cypress/ mount. Every runner can write
@@ -133,6 +141,10 @@ case "$1 $2" in
     'run --rm')
         if [[ $3 == -i ]]; then shift 6; exec "$NODE_BIN" "$@"; fi
         case "$*" in
+            *'--write-selection'*)
+                [[ "$*" == *' APPLICATION_DOMAIN=shop.ddev.site '* ]] || { echo 'Missing probe domain' >&2; exit 2; }
+                if [[ \${EMPTY_PROBE:-} == 1 ]]; then exit 3; fi
+                echo '{}' > "$WORKSPACE/.runtime/ddev-session/probe/browser-spec-selection.json" ;;
             *'bin/image-inputs.cjs inputs'*) echo fingerprint ;;
             *'MAGELENS_IMAGE_PLATFORM'*) echo "ghcr.io/magelens/runner-\${@: -1}@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ;;
             *'docker/ddev/overlay.cjs '*" ghcr.io/magelens/runner-"*@*) echo "docker \${*: -3}" >> "$TRACE"; echo '{}' ;;
@@ -147,7 +159,12 @@ case "\${1:-}" in
     '') cat >/dev/null; echo 'https://shop.ddev.site/' ;;
     /opt/php-coverage/verify.php) test "$2" = /opt/report/vendor/autoload.php ;;
     /opt/application/collection.php) test "$2" = stop && rm "$WORKSPACE/coverage/.active-run" ;;
-    */project-hooks.php) ;;
+    */project-hooks.php)
+        [[ $2 == cleanup && $3 == /pcov-state/* ]] || exit 2
+        for file in index.php fixture-hooks.php data.php; do
+            test -r "$WORKSPACE/.runtime/pcov/\${3##*/}/$file" || exit 2
+        done
+        [[ \${FAIL_CLEANUP:-} != 1 ]] ;;
     *) exit 2 ;;
 esac
 `);
@@ -228,6 +245,20 @@ fi
     return {workspace, project, runtime, session, workflow, lease, overlay, projectOverride, overrideContents, original, env, run,
         calls: () => fs.readFileSync(trace, 'utf8')};
 }
+
+test('DDEV empty probes leave the original application, services and publication in place', t => {
+    const {workspace, run, calls, overlay, workflow} = launcherFixture(t);
+    const report = path.join(workspace, 'coverage/index.html');
+    fs.mkdirSync(path.dirname(report), {recursive: true});
+    fs.writeFileSync(report, 'previous');
+    for (const options of [[], ['--cypress', '--include-machine-report']]) {
+        const result = run(options, {EMPTY_PROBE: '1'});
+        assert.equal(result.status, 3, result.stderr);
+        assert.doesNotMatch(calls(), /restart|stop|start|overlay.cjs|prepare.cjs/);
+        assert.ok(!fs.existsSync(overlay) && !fs.existsSync(workflow));
+        assert.equal(fs.readFileSync(report, 'utf8'), 'previous');
+    }
+});
 
 test('DDEV runs the Cypress suite with --cypress and Playwright without it', t => {
     const {workspace, run, calls} = launcherFixture(t);
@@ -504,9 +535,27 @@ test('DDEV restores the instrumented services for pending collection and fixture
     fs.writeFileSync(path.join(session, 'application'), '');
     fs.writeFileSync(path.join(workspace, 'coverage/.active-run'), 'interrupted\n');
     fs.writeFileSync(path.join(runtime, 'hooks-active'), '');
+    const state = path.join(runtime, 'pcov');
+    fs.mkdirSync(state, {recursive: true});
     const result = run(['--restore']);
+    assert.deepEqual(fs.readdirSync(state), []);
     assert.equal(result.status, 0, result.stderr);
     assert.match(calls(), /start instrumented web[\s\S]*runner-suite[\s\S]*collection\.php[\s\S]*project-hooks\.php[\s\S]*start stock web/);
     assert.equal(fs.existsSync(path.join(workspace, 'coverage/.active-run')), false);
+    assert.equal(fs.existsSync(path.join(runtime, 'hooks-active')), false);
+});
+
+test('DDEV retains pending fixture cleanup and removes staged Core on failure', t => {
+    const {workspace, runtime, session, run} = launcherFixture(t);
+    assert.equal(run([], {KILL_BUILD: '1'}).signal, 'SIGKILL');
+    fs.writeFileSync(path.join(session, 'application'), '');
+    fs.writeFileSync(path.join(runtime, 'hooks-active'), '');
+    const state = path.join(runtime, 'pcov');
+    fs.mkdirSync(state, {recursive: true});
+    assert.equal(run(['--restore'], {FAIL_CLEANUP: '1'}).status, 1);
+    assert.equal(fs.existsSync(path.join(runtime, 'hooks-active')), true);
+    assert.deepEqual(fs.readdirSync(state), []);
+    const restored = run(['--restore']);
+    assert.equal(restored.status, 0, restored.stderr);
     assert.equal(fs.existsSync(path.join(runtime, 'hooks-active')), false);
 });

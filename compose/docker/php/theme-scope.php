@@ -41,7 +41,8 @@ foreach ($stores->getStores() as $store) {
     }
 }
 $roots = [];
-$project = is_file('/application/project.json') ? json_decode(file_get_contents('/application/project.json'), true, flags: JSON_THROW_ON_ERROR) : [];
+require_once __DIR__ . '/project.php';
+$project = is_file('/application/project.json') ? project() : [];
 $configuredRoots = $project['mountRoots'] ?? $project['roots'] ?? [];
 foreach ($themes as $theme) {
     while ($theme) {

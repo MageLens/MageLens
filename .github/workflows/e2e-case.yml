@@ -40,7 +40,7 @@ jobs:
   case:
     name: ${{ inputs.os }} / ${{ inputs.platform }} / ${{ inputs.theme }} / ${{ inputs.runner }} / PHP ${{ inputs.php }} / ${{ inputs.mode }}
     runs-on: ${{ inputs.os }}
-    timeout-minutes: ${{ inputs.os == 'windows-latest' && 180 || 150 }}
+    timeout-minutes: ${{ inputs.os == 'windows-latest' && 210 || 150 }}
     defaults:
       run:
         shell: bash
@@ -119,7 +119,9 @@ jobs:
       - id: e2e
         if: inputs.feasibility-only != true
         name: Install and run the complete acceptance harness
-        timeout-minutes: 130
+        # WSL2 builds and the final recovery run share this budget. Leave
+        # 50 minutes outside it for Windows setup, host checks and cleanup.
+        timeout-minutes: ${{ inputs.os == 'windows-latest' && 160 || 130 }}
         env:
           MAGELENS_E2E_RESULT_FILE: ${{ runner.temp }}/magelens-result
           MAGELENS_E2E_RESOURCE_FILE: ${{ runner.temp }}/magelens-resource
@@ -138,9 +140,9 @@ jobs:
           CI_STEPS: ${{ toJSON(steps) }}
         run: |
           if [[ "$RUNNER_OS" == Windows && "${{ steps.windows.outcome }}" != success ]]; then
-            node tests/ci/evidence.cjs
+            bash tests/host-node tests/ci/evidence.cjs
           else
-            bash tests/ci/on-host.sh node tests/ci/evidence.cjs
+            bash tests/ci/on-host.sh bash tests/host-node tests/ci/evidence.cjs
           fi
       - name: Bound case artifact storage
         id: artifact-size

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const {projectFile} = require('./project-path.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
@@ -11,7 +12,7 @@ const path = require('node:path');
 const {newAttemptId, isAttemptId, projectPath, startAttempt, finishAttempt, recordJavascript} = require(projectFile('bin/test-attempts.cjs'));
 const {sparseCounters, mergeCounters} = require(projectFile('bin/javascript-attempts.cjs'));
 
-const read = id => JSON.parse(fs.readFileSync(`coverage/raw/attempts/${id}.json`, 'utf8'));
+const read = id => readJson(`coverage/raw/attempts/${id}.json`);
 
 function workspace(t) {
     const cwd = process.cwd();
@@ -85,7 +86,7 @@ test('JavaScript counters are stored per attempt while it runs', t => {
     recordJavascript({id, counters: {'/src/cart.js': {s: {0: 1}}}});
     recordJavascript({id, counters: {'/src/cart.js': {s: {0: 2, 4: 1}}}});
     recordJavascript({id: other, counters: {}});
-    assert.deepEqual(JSON.parse(fs.readFileSync(`coverage/raw/javascript-attempts/${id}.json`, 'utf8')), {'/src/cart.js': {s: {0: 3, 4: 1}}});
+    assert.deepEqual(readJson(`coverage/raw/javascript-attempts/${id}.json`), {'/src/cart.js': {s: {0: 3, 4: 1}}});
     assert.deepEqual(fs.readdirSync('coverage/raw/javascript-attempts'), [`${id}.json`]);
     finishAttempt({id, outcome: 'passed'});
     assert.throws(() => recordJavascript({id, counters: {'/src/cart.js': {s: {0: 1}}}}), /already finished/);

@@ -11,10 +11,8 @@ require "$root/docker/php/markshust-source.php";
 require "$root/docker/php/markshust-env.php";
 require "$root/docker/php/theme-scope.php";
 
-function check(bool $result, string $message): void
-{
-    if (!$result) throw new RuntimeException($message);
-}
+use function MageLens\Core\PhpCoverage\V1\assertContract as check;
+require_once dirname(__DIR__) . '/node_modules/@magelens/core/php-coverage/v1/assert-contract.php';
 
 $enterprise = ['magento/product-enterprise-edition' => '2.4.8-p5'];
 $community = ['magento/product-community-edition' => '2.4.8'];

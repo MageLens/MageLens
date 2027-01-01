@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const fs = require('node:fs');
 const path = require('node:path');
-const {createHash} = require('node:crypto');
+const {digest} = require('@magelens/core/istanbul-coverage/v1');
 const {isCoverageExcluded} = require('./project.cjs');
 
 function isCoverageSourcePath(file) {
@@ -26,7 +27,7 @@ function createSourceReader(projectRoot, coverageDir) {
     if (fs.realpathSync(inventoryPath) !== inventoryPath || !fs.statSync(inventoryPath).isFile()) {
         throw new Error('Invalid coverage source inventory.');
     }
-    const {roots, sources} = JSON.parse(fs.readFileSync(inventoryPath, 'utf8'));
+    const {roots, sources} = readJson(inventoryPath);
     if (!Array.isArray(roots) || !sources || typeof sources !== 'object' || Array.isArray(sources)) {
         throw new Error('Missing coverage source inventory. Rerun coverage before including source.');
     }
@@ -45,7 +46,7 @@ function createSourceReader(projectRoot, coverageDir) {
         try {
             if (!fs.fstatSync(fd).isFile()) throw new Error('Expected a regular coverage source file.');
             const bytes = fs.readFileSync(fd);
-            if (createHash('sha256').update(bytes).digest('hex') !== sources[key]) {
+            if (digest(bytes) !== sources[key]) {
                 throw new Error('Original source has changed. Rerun coverage before including source.');
             }
             return bytes.toString('utf8');

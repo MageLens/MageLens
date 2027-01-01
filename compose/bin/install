@@ -3,11 +3,24 @@
 # SPDX-License-Identifier: Elastic-2.0
 # License: see LICENSE in the repository root.
 
+usage='Usage: ./install.sh [--from-markshust PATH [--dry-run]] [--build-from-source] [--project-name NAME] [--php 8.4|8.5] [--magento|--mageos] [--hyva] [--playwright | --runner=cypress|playwright] [--debug] [--demo] [--container-only] [domain]'
+adapter_usage() {
+    printf '%s\n' "$usage"
+    printf 'Migration: --from-markshust PATH copies a running Docker Magento project into an unused workspace. The platform is detected; --magento or --mageos only confirms it. Add --dry-run to preview without copying.\n'
+    printf 'Default: Mage-OS, Luma and Cypress. --magento selects Magento Open Source, which requires Magento Marketplace keys; --hyva selects Hyva CSP; --playwright selects Playwright. Legacy non-CSP Hyva is no longer supported.\n'
+    printf 'Platform: without --magento or --mageos, reinstallation keeps the saved platform and a project copied into src/ selects its own.\n'
+    printf 'PHP: new installations default to 8.5. Use --php 8.4 or --php 8.5 to select a version. Reinstallation keeps the saved PHP version unless you specify one.\n'
+    printf 'Mode: Fast by default, with Magento in production mode. --debug selects Debug mode, with Magento in developer mode, for changing code.\n'
+    printf 'Demo: --demo installs Mage-OS Blog, runs the sample tests and generates coverage.\n'
+    printf 'Images: pull compatible, digest-pinned release images by default; --build-from-source builds locally. Missing compatible release images fall back to source builds.\n'
+    printf 'Project name: --project-name NAME > COMPOSE_PROJECT_NAME environment > saved .env > magelens. Saved for all commands; an existing installation cannot change projects. Domain and ports are independent.\n'
+}
+case ${1:-} in --help|-h) adapter_usage; exit 0 ;; esac
+CORE_CHECK_STATE=install
 invocation=$PWD
 MAGELENS_DEFER_LEGACY_PHP=1 source "$(dirname "$0")/common"
 container_only=0
 build_from_source=0
-demo=0
 requested_domain=''
 requested_project=''
 requested_platform=''
@@ -15,64 +28,45 @@ php_requested=0
 markshust=''
 migrated=0
 dry_run=0
-usage='Usage: ./install.sh [--from-markshust PATH [--dry-run]] [--build-from-source] [--project-name NAME] [--php 8.4|8.5] [--magento|--mageos] [--hyva] [--playwright] [--debug] [--demo] [--container-only] [domain]'
 # A failed first import may have saved a profile before validating the project.
 # Once copying starts, the profile belongs to that installation.
 installed_platform=''
 if [[ -f .runtime/install-profile && ( -f src/.application-source-copying || -f src/.application-source-ready || -f .runtime/installed ) ]]; then
     installed_platform=$MAGELENS_PLATFORM
 fi
-export MAGELENS_THEME=luma MAGELENS_RUNNER=cypress MAGELENS_MODE=fast
-while (( $# )); do
-    argument=$1
+export MAGELENS_THEME=luma MAGELENS_MODE=fast
+adapter_option() {
+    local argument=$1
     case "$argument" in
         --from-markshust)
             [[ $# -gt 1 && -n "$2" && "$2" != -* && -z "$markshust" ]] || fail '--from-markshust requires one Docker Magento project root.'
             markshust=$2
             [[ "$markshust" == /* ]] || markshust="$invocation/$markshust"
-            shift ;;
+            CORE_CONSUMED=1 ;;
         --dry-run) dry_run=1 ;;
-        --project-name)
-            [[ $# -gt 1 && -n "$2" && "$2" != -* ]] || fail '--project-name requires a name, for example: --project-name client-shop.'
-            requested_project=$2
-            shift ;;
-        --project-name=*)
-            requested_project=${argument#*=}
-            [[ -n "$requested_project" ]] || fail '--project-name requires a name, for example: --project-name client-shop.' ;;
         --php)
             [[ $# -gt 1 && -n "$2" && "$2" != -* ]] || fail '--php requires 8.4 or 8.5.'
-            select_php "$2"
+            select_php "$2" || return 1
             php_requested=1
-            shift ;;
-        --php=*) select_php "${argument#*=}"; php_requested=1 ;;
-        --container-only) container_only=1 ;;
+            CORE_CONSUMED=1 ;;
+        --php=*) select_php "${argument#*=}" || return 1; php_requested=1 ;;
         --build-from-source) build_from_source=1 ;;
-        --demo) demo=1 ;;
         --magento|--mageos)
             [[ -z "$requested_platform" || "$requested_platform" == "${argument#--}" ]] || fail 'Choose either --magento or --mageos.'
             requested_platform=${argument#--} ;;
         --hyva) MAGELENS_THEME=hyva ;;
         --nocsp|-nocsp) unsupported_legacy_hyva ;;
-        --playwright) MAGELENS_RUNNER=playwright ;;
         --debug) MAGELENS_MODE=debug ;;
-        --help|-h)
-            printf '%s\n' "$usage"
-            printf 'Migration: --from-markshust PATH copies a running Docker Magento project into an unused workspace. The platform is detected; --magento or --mageos only confirms it. Add --dry-run to preview without copying.\n'
-            printf 'Default: Mage-OS, Luma and Cypress. --magento selects Magento Open Source, which requires Magento Marketplace keys; --hyva selects Hyva CSP; --playwright selects Playwright. Legacy non-CSP Hyva is no longer supported.\n'
-            printf 'Platform: without --magento or --mageos, reinstallation keeps the saved platform and a project copied into src/ selects its own.\n'
-            printf 'PHP: new installations default to 8.5. Use --php 8.4 or --php 8.5 to select a version. Reinstallation keeps the saved PHP version unless you specify one.\n'
-            printf 'Mode: Fast by default, with Magento in production mode. --debug selects Debug mode, with Magento in developer mode, for changing code.\n'
-            printf 'Demo: --demo installs Mage-OS Blog, runs the sample tests and generates coverage.\n'
-            printf 'Images: pull compatible, digest-pinned release images by default; --build-from-source builds locally. Missing compatible release images fall back to source builds.\n'
-            printf 'Project name: --project-name NAME > COMPOSE_PROJECT_NAME environment > saved .env > magelens. Saved for all commands; an existing installation cannot change projects. Domain and ports are independent.\n'
-            exit 0 ;;
-        -*) fail "$usage" ;;
-        *)
-            [[ -z "$requested_domain" ]] || fail "$usage"
-            requested_domain=$argument ;;
+        *) fail "$usage" ;;
     esac
-    shift
-done
+}
+CORE_INSTALL_FLAGS='demo playwright runner container-only project-name domain'
+CORE_DEFAULT_RUNNER=cypress
+core_installation_command "$@"
+core_select_installation .runtime/coverage-profile "$legacy_runner"
+requested_project=$CORE_PROJECT requested_domain=$CORE_DOMAIN container_only=$CORE_CONTAINER_ONLY
+export MAGELENS_RUNNER=$CORE_RUNNER
+demo=$CORE_DEMO
 # A copy can outlive its profile and stop before composer.json arrives.
 # Only resume origins accepted by docker/php/expose-source.sh.
 copy_marker=src/.application-source-copying
@@ -120,11 +114,9 @@ if [[ "$MAGELENS_RUNNER" == playwright ]]; then
 fi
 source_core environment-adapter/v1/markshust.sh
 source "$ROOT/bin/compose-project"
-resolve_compose_project "$requested_project"
-if [[ -z "$markshust" ]]; then preflight; fi
-verify_compose_project_checkout
+core_begin_install "$ROOT" "$requested_project" resolve_compose_project preflight verify_compose_project_checkout "${markshust:+locked}"
 command -v git >/dev/null || fail 'Install Git, then rerun ./install.sh.'
-if [[ -z "$markshust" ]]; then lock_workflow; else copy_store; fi
+if [[ -n "$markshust" ]]; then copy_store; fi
 # Older migrations kept the active settings in src/. Initialize the private PHP
 # mount under the workflow lock and populate it only after database validation.
 if (( migrated )) && [[ ! -e "$migration/env.php" ]]; then
@@ -161,7 +153,7 @@ fi
 save_compose_project
 rm -f .runtime/installed
 save_install_profile() {
-    printf '%s %s %s %s %s\n' "$MAGELENS_THEME" "$MAGELENS_RUNNER" "$MAGELENS_PLATFORM" "$MAGELENS_PHP_SERIES" "$MAGELENS_MODE" > .runtime/install-profile
+    core_project_runner .runtime/install-profile "$MAGELENS_THEME" "$MAGELENS_PLATFORM $MAGELENS_PHP_SERIES $MAGELENS_MODE"
 }
 save_install_profile
 # Retire the old Playwright overlay that disabled the live viewer.
@@ -278,15 +270,14 @@ if (( migrated )); then
     php_exec bash /application/docker/php/storefront-ready.sh "$(php_exec bash /application/docker/php/base-url.sh --print)" migrated
     say "Edit the independent copy in $ROOT/src/."
 fi
+core_save_profile .runtime/coverage-profile "$CORE_KIND" "$CORE_RUNNER" managed "$MAGELENS_CHECKOUT"
 printf '%s\n' "$MAGELENS_RUNTIME_VERSION" > .runtime/installed
 say "MageLens is ready. Open $(php_exec bash /application/docker/php/base-url.sh --print)"
 say "Watch tests at $(php_exec bash /application/docker/php/base-url.sh --print-viewer)"
 printf 'Installed %s, %s with %s in %s mode.\n' "$store_label" "${store_theme:-$MAGELENS_THEME}" "$MAGELENS_RUNNER" "$MAGELENS_MODE"
 if (( demo )); then
     # Installation has finished. Hand off to the normal locked coverage command.
-    rmdir "$ROOT/.runtime/workflow.lock"
-    trap - EXIT
-    exec "$ROOT/bin/run-coverage"
+    core_handoff_coverage "$ROOT"
 fi
 spec_status=0
 runner_exec node bin/project.cjs "$MAGELENS_RUNNER" || spec_status=$?

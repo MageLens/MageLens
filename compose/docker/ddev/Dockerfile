@@ -28,24 +28,9 @@ RUN php="php${DDEV_PHP_VERSION}" \
             && phpenmod -v "${DDEV_PHP_VERSION}" "magelens-$module"; }; \
     done \
     && "$php" -r 'exit(function_exists("pcov\\export") && phpversion("opentelemetry") === $argv[1] && function_exists("OpenTelemetry\\Instrumentation\\hook_post_for_receiver") ? 0 : 1);' "$OPENTELEMETRY_VERSION"
-RUN probe=$(mktemp -d) \
-    && printf '<?php return 1;\n' > "$probe/source.php" \
-    && "php${DDEV_PHP_VERSION}" -d pcov.enabled=1 -d "pcov.directory=$probe" -r ' \
-        require "/opt/pcov-tools/pcov_record_loader.php"; \
-        $source = "$argv[1]/source.php"; \
-        $record = "$argv[1]/probe.pcov"; \
-        pcov\start(); \
-        require $source; \
-        pcov\stop(); \
-        if (pcov\export($record, null, str_repeat("0", 64)) === false \
-            || (pcov_record_load($record)["records"][$source][1] ?? 0) !== 1) { \
-            throw new RuntimeException("PCOV could not round-trip an executed line on DDEV PHP " . PHP_VERSION); \
-        }' "$probe" \
-    && rm -r "$probe"
-RUN install -d -m 0755 /opt/application /opt/report
-RUN cp /opt/php-coverage/composer.json /opt/php-coverage/composer.lock /opt/report/ \
-    && COMPOSER_ALLOW_SUPERUSER=1 "php${DDEV_PHP_VERSION}" /usr/local/bin/composer --working-dir=/opt/report install --no-dev --no-plugins --no-scripts --no-interaction --prefer-dist \
-    && "php${DDEV_PHP_VERSION}" /opt/php-coverage/verify.php /opt/report/vendor/autoload.php
+RUN install -d -m 0755 /opt/application
+RUN PHP_BIN="php${DDEV_PHP_VERSION}" PCOV_TOOLS=/opt/pcov-tools \
+    sh /opt/php-coverage/install-report.sh /opt/report "php${DDEV_PHP_VERSION}" /usr/local/bin/composer
 COPY --chmod=0644 magelens/coverage.ini /etc/php/${DDEV_PHP_VERSION}/fpm/conf.d/98-magelens.ini
 COPY --chmod=0644 magelens/coverage.ini /etc/php/${DDEV_PHP_VERSION}/cli/conf.d/98-magelens.ini
 COPY --chmod=0644 magelens/collect.php magelens/php-layout-compatibility.php magelens/collection.php /opt/application/

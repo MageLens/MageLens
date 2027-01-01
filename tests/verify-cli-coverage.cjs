@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {jsonReader} = require('@magelens/core/shared-coverage/v1/data');
 const {projectFile} = require('./project-path.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const {readXmlJson} = require(projectFile('bin/xml-report/json.cjs'));
 
-const read = file => JSON.parse(fs.readFileSync(`coverage/${file}`, 'utf8'));
+const read = jsonReader('coverage');
 const moduleRoot = 'app/code/MageLens/Compatibility';
 const {id: run} = read('run.json');
 const results = read('cli-results.json');

@@ -8,10 +8,8 @@
 declare(strict_types=1);
 require (require __DIR__ . '/project-root.php') . '/docker/php/configure-env.php';
 
-function check(bool $condition, string $message): void
-{
-    if (!$condition) throw new RuntimeException($message);
-}
+use function MageLens\Core\PhpCoverage\V1\assertContract as check;
+require_once dirname(__DIR__) . '/node_modules/@magelens/core/php-coverage/v1/assert-contract.php';
 putenv('APPLICATION_DOMAIN=shop.test');
 putenv('APPLICATION_HTTPS_PORT=8443');
 $fragment = require (require __DIR__ . '/project-root.php') . '/docker/php/env.php.sample';

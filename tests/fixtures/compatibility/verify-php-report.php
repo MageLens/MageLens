@@ -9,7 +9,7 @@ declare(strict_types=1);
 use MageLens\Core\PhpCoverage\V1 as Php;
 
 require_once '/opt/php-coverage/index.php';
-$read = static fn(string $file): array => json_decode(file_get_contents('/coverage/' . $file), true, flags: JSON_THROW_ON_ERROR);
+$read = static fn(string $file): array => Php\readJson('/coverage/' . $file);
 $summary = $read('php/coverage-summary.json');
 $files = $read('php/line-coverage.json');
 if ($summary['lineScope'] !== 'php-only' || $summary['sourceRoot'] !== '/source') throw new RuntimeException('PHP report must use original PHP source');

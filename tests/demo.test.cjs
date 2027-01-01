@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {directoryData, readJson} = require('@magelens/core/shared-coverage/v1/data');
 const assert = require('node:assert/strict');
 const {execFileSync, spawnSync} = require('node:child_process');
 const fs = require('node:fs');
@@ -108,7 +109,7 @@ test('the 40% template line target applies to each feature with its entire inven
     writeTemplates(directory, data);
     const file = path.join(directory, 'combined/language-template.html');
     const original = fs.readFileSync(file, 'utf8');
-    const tree = JSON.parse(original.match(/id="coverage-data">([^<]+)/)[1]);
+    const tree = directoryData(original);
     const write = files => fs.writeFileSync(file, original.replace(JSON.stringify(tree), JSON.stringify({...tree, files})));
     for (const entry of tree.files) {
         const other = tree.files.find(item => item !== entry);
@@ -244,7 +245,7 @@ test('successful demo publication requires all four reports from the current att
     report(directory, 'hyva-cypress', 2);
     const complete = assemble(directory);
     assert.equal(complete.status, 0, complete.stderr);
-    const published = JSON.parse(fs.readFileSync(path.join(directory, 'site/publication.json'), 'utf8'));
+    const published = readJson(path.join(directory, 'site/publication.json'));
     assert.deepEqual(published, {commit, cases, matrixResult: 'success'});
     assert.deepEqual(landingPage(directory), [
         ['Luma', links('luma', 'cypress', 'playwright')],
@@ -325,7 +326,7 @@ test('a qualification retry records the same pinned release using only the new a
     report(directory, 'hyva-playwright', 2);
     const retry = qualify(2);
     assert.equal(retry.status, 0, retry.stderr);
-    assert.deepEqual(JSON.parse(fs.readFileSync(retry.output, 'utf8')),
+    assert.deepEqual(readJson(retry.output),
         {...manifest, qualification: {...manifest.qualification, attempt: 2}});
     assert.equal(fs.readFileSync(initial.output, 'utf8'), original);
 });
@@ -425,10 +426,10 @@ test('a failed journey with zero coverage can be staged and published for the cu
 
     const publication = assemble(directory, 'failure');
     assert.equal(publication.status, 0, publication.stderr);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(directory, 'site/publication.json'), 'utf8')), {
+    assert.deepEqual(readJson(path.join(directory, 'site/publication.json')), {
         commit, cases: ['luma-cypress', 'luma-playwright'], matrixResult: 'failure'
     });
-    const published = JSON.parse(fs.readFileSync(path.join(directory, 'site/luma-playwright/demo-result.json'), 'utf8'));
+    const published = readJson(path.join(directory, 'site/luma-playwright/demo-result.json'));
     assert.equal(published.tests[1].status, 'failed');
     assert.equal(published.coverage.covered, 0);
     assert.equal(published.coverage.percent, '0.00');
@@ -552,7 +553,7 @@ test('demo report trigger writes its decision for the report jobs', t => {
 test('Pages assembly rejects a receipt with invalid coverage counts', t => {
     const directory = workspace(t);
     const receipt = path.join(report(directory, 'luma-playwright', 2), 'demo-result.json');
-    const resultData = JSON.parse(fs.readFileSync(receipt, 'utf8'));
+    const resultData = readJson(receipt);
     resultData.coverage.controllers[0].covered = 5;
     fs.writeFileSync(receipt, JSON.stringify(resultData));
     const result = assemble(directory, 'failure');
@@ -826,6 +827,7 @@ test('the demo runner relays each journey on demand, keeping returned data off t
     const bin = path.join(directory, 'bin');
     fs.mkdirSync(demo, {recursive: true});
     fs.mkdirSync(bin);
+    fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(directory, 'node_modules'), 'dir');
     for (const file of ['run.sh', 'runner.cjs']) fs.copyFileSync(projectFile('docker/demo', file), path.join(demo, file));
     fs.writeFileSync(path.join(bin, 'common'), `
 set -euo pipefail
@@ -874,6 +876,9 @@ const assert = require('node:assert/strict');
     assert.equal(setup.status, 0, setup.stderr);
     const result = run('suite.cjs');
     assert.equal(result.status, 23, result.stderr);
+    fs.writeFileSync(path.join(directory, 'terminate.cjs'), "process.kill(process.pid, 'SIGTERM');");
+    const interrupted = run('terminate.cjs');
+    assert.equal(interrupted.status, 143, interrupted.stderr);
     const cleanup = run('--restore-show-author');
     assert.equal(cleanup.status, 0, cleanup.stderr);
     assert.doesNotMatch(result.stdout + result.stderr, /private-result/);

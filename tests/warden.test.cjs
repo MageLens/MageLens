@@ -31,7 +31,7 @@ test('PHP and nginx share disposable source and static files, and the runner rea
     const source = '/shop/web';
     const nginx = 'sha256:' + 'a'.repeat(64);
     const {services} = overlay({workspace, source, runner: 'runner', php: 'php', nginx, url: 'https://app.shop.test',
-        address: '172.20.0.5', uid: 1000, gid: 1000}, ['app/code/Example/Module']);
+        address: '172.20.0.5', uid: 1000, gid: 1000, browser: 'playwright', inputs: ['assets', 'custom tests']}, ['app/code/Example/Module']);
     assert.equal(services.nginx.image, nginx);
     assert.equal(services.nginx.pull_policy, 'never');
     for (const service of [services.nginx, services['php-fpm']]) {
@@ -49,6 +49,7 @@ test('PHP and nginx share disposable source and static files, and the runner rea
         type: 'bind', source: workspace + '/.nyc_output', target: '/workspace/.nyc_output',
         read_only: false, bind: {create_host_path: false}
     });
+    assert.equal(services.runner.volumes.find(v => v.target === '/workspace/custom tests').read_only, true);
     assert.deepEqual(services.runner.extra_hosts, {'app.shop.test': '172.20.0.5'});
 });
 
@@ -86,6 +87,7 @@ function recoveryFixture(t) {
     fs.mkdirSync(session, {recursive: true});
     fs.mkdirSync(lease, {recursive: true});
     fs.mkdirSync(path.join(workspace, 'coverage'));
+    fs.mkdirSync(path.join(runtime, 'pcov'));
     fs.writeFileSync(path.join(project, '.env'), 'WARDEN_ENV_NAME=shop\nWARDEN_ENV_TYPE=magento2\n');
     for (const file of ['dependencies.yaml', 'bin/common', 'bin/dependencies', 'bin/coverage-cleanup', 'bin/host-process', 'bin/adapter-arguments',
         'bin/warden-coverage', 'bin/run-coverage',
@@ -170,6 +172,9 @@ if (command === 'compose') {
             fs.unlinkSync(__dirname + '/workspace/coverage/.active-run');
         } else if (options.includes('/application/docker/php/project-hooks.php')) {
             if (databaseProbes() <= unavailable) process.exit(1);
+            if (options.at(-2) !== 'cleanup' || !options.at(-1).startsWith('/pcov-state/')) process.exit(2);
+            const tools = options.at(-1).replace('/pcov-state/', __dirname + '/workspace/.runtime/pcov/');
+            for (const file of ['index.php', 'fixture-hooks.php', 'data.php']) fs.accessSync(tools + '/' + file);
         } else process.exit(2);
     } else if (!['up', 'start'].includes(action)) process.exit(2);
 } else if (command === 'inspect') {
@@ -180,7 +185,10 @@ if (command === 'compose') {
     else console.log('sha256:' + (args.at(-1) === '1'.repeat(12) ? 'a' : 'b').repeat(64));
 } else if (command === 'version' && attach) console.log('linux/arm64');
 else if (command === 'run' && attach) {
-    if (args.includes('inputs')) console.log('fingerprint');
+    if (args.includes('--write-selection')) {
+        if (process.env.EMPTY_PROBE) process.exit(3);
+        fs.writeFileSync(workspace + '/.runtime/warden-session/probe/browser-spec-selection.json', '{}');
+    } else if (args.includes('inputs')) console.log('fingerprint');
     else if (args.includes('-e')) console.log(published);
     else if (args.includes('docker/warden/overlay.cjs') && args.includes(published)) console.log('{}');
     else process.exit(2);
@@ -221,6 +229,25 @@ test('Warden rejects invalid record storage before attachment but still allows r
     assert.match(result.stderr, /MAGELENS_RECORDS must be raw or compressed/);
     assert.equal(fs.readFileSync(env.TRACE, 'utf8'), '');
     for (const entry of [session, lease]) assert.equal(fs.existsSync(entry), false, entry);
+});
+
+test('Warden empty probes mount custom paths read-only before touching services', t => {
+    const {workspace, project, session, lease, command, env, calls} = recoveryFixture(t);
+    fs.rmdirSync(session);
+    fs.rmdirSync(lease);
+    fs.mkdirSync(path.join(project, 'app/etc'), {recursive: true});
+    fs.writeFileSync(path.join(project, 'app/etc/env.php'), '<?php return [];');
+    fs.mkdirSync(path.join(workspace, 'custom [tests]'));
+    for (const options of [[], ['--cypress']]) {
+        const result = spawnSync(command, [project, ...options], {encoding: 'utf8',
+            env: {...env, EMPTY_PROBE: '1', WARDEN_TEST_ATTACH: '1', HTTP_RESPONSES: '["200"]'}});
+        assert.equal(result.status, 3, result.stderr);
+        assert.ok(calls().some(call => call.includes('--write-selection') && call.includes('--read-only') &&
+            call.includes('APPLICATION_DOMAIN=app.shop.test') &&
+            call.includes(workspace + '/custom [tests]:/workspace/custom [tests]:ro')));
+        assert.ok(!calls().some(call => ['up', 'start', 'stop', 'tag', 'build'].some(action => call.includes(action))));
+        assert.ok(!fs.existsSync(session) && !fs.existsSync(lease));
+    }
 });
 
 test('Warden can retry after host process lookup fails and enter coverage discovery through ps', t => {
@@ -423,6 +450,7 @@ test('Warden recovery waits for the restarted database before cleaning fixtures'
     const recovered = run(['200'], 2);
     assert.equal(recovered.status, 0, recovered.stderr);
     assert.match(recovered.stdout, /Waiting for the Magento database before fixture cleanup/);
+    assert.deepEqual(fs.readdirSync(path.join(runtime, 'pcov')), []);
     const commands = calls();
     const probes = commands.flatMap((call, index) => call.includes('timeout') ? [index] : []);
     assert.equal(probes.length, 3);

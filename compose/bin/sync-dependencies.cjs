@@ -11,20 +11,19 @@ const {createHash} = require('node:crypto');
 // Run in the selected base image before building the browser runner image.
 // Resolve in a temporary directory: a registry failure must not corrupt the
 // project's current manifests or replace its installed node_modules.
-function syncDependencies(root, env = process.env, execute = execFileSync, {contributor = false, runnerPeers} = {}) {
+function syncDependencies(root, env = process.env, execute = execFileSync, {contributor = false, runnerPeers, npmPins = require('@magelens/core/dependency-config/v1/npm').npmPins, checkRunner = require('@magelens/core/coverage-command/v1/config').checkRunner} = {}) {
     const runner = env.MAGELENS_RUNNER || 'cypress';
-    if (!['cypress', 'playwright'].includes(runner)) throw new Error(`Unknown browser runner: ${runner}`);
+    checkRunner(runner);
     const lockPath = path.join(root, 'package-lock.json');
     const lock = fs.existsSync(lockPath) ? JSON.parse(fs.readFileSync(lockPath, 'utf8')) : null;
     const core = '@magelens/core';
     const peers = runnerPeers ?? lock?.packages?.['node_modules/@magelens/core']?.peerDependencies;
-    const matcher = '@magelens/cypress-globby';
-    const excluded = contributor ? [] : runner === 'cypress' ? ['@playwright/test', 'playwright', 'playwright-core'] : ['cypress', '@cypress/code-coverage', matcher];
+    const excluded = ['@magelens/cypress-globby'];
+    if (!contributor) excluded.push(...(runner === 'cypress' ? ['@playwright/test', 'playwright', 'playwright-core'] : ['cypress', '@cypress/code-coverage']));
     const requested = {
         ...(contributor || runner === 'cypress' ? {
             cypress: peers?.cypress,
-            '@cypress/code-coverage': peers?.['@cypress/code-coverage'],
-            [matcher]: env.CYPRESS_GLOBBY_VERSION
+            '@cypress/code-coverage': peers?.['@cypress/code-coverage']
         } : {}),
         ...(contributor || runner === 'playwright' ? {'@playwright/test': peers?.['@playwright/test']} : {}),
         '@magelens/magento-template-coverage': env.TEMPLATE_COVERAGE_VERSION,
@@ -36,19 +35,8 @@ function syncDependencies(root, env = process.env, execute = execFileSync, {cont
         'html-validate': env.HTML_VALIDATE_VERSION,
         mustache: env.MUSTACHE_VERSION
     };
-    for (const [name, version] of Object.entries(requested)) {
-        if (!/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.]+)?$/.test(version || '')) {
-            throw new Error(`Missing or invalid configured version for ${name}`);
-        }
-    }
-    if (contributor || runner === 'cypress') requested[matcher] = 'npm:globby@' + requested[matcher];
-    const coreVersion = env.CORE_VERSION;
-    if (!/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(coreVersion || '')) {
-        throw new Error('Missing or invalid configured Core version');
-    }
-    if (!/^[a-f0-9]{128}$/.test(env.CORE_SHA512 || '')) throw new Error('Missing or invalid Core archive checksum');
-    const coreIntegrity = 'sha512-' + Buffer.from(env.CORE_SHA512, 'hex').toString('base64');
-    requested[core] = 'https://codeload.github.com/MageLens/Core/tar.gz/refs/tags/v' + coreVersion;
+    const {url, version: coreVersion, integrity: coreIntegrity} = npmPins(env, requested);
+    requested[core] = url;
     const localPackage = env.TEMPLATE_COVERAGE_PACKAGE;
     if (localPackage && localPackage !== '.runtime/template-coverage.tgz') throw new Error('Unexpected local template package path');
     const library = '@magelens/magento-template-coverage';
@@ -59,7 +47,6 @@ function syncDependencies(root, env = process.env, execute = execFileSync, {cont
     for (const name of runners) requested[name] = '*';
     const matchesPackage = (lock, name, version) => {
         const resolved = lock?.packages?.[`node_modules/${name}`];
-        if (name === matcher) return resolved?.name === 'globby' && 'npm:globby@' + resolved.version === version;
         if (name === core) return resolved?.resolved === version && resolved.version === coreVersion && resolved.integrity === coreIntegrity &&
             runners.every(runner => resolved.peerDependencies?.[runner] === peers[runner]);
         if (runners.includes(name)) return resolved?.version === peers[name];
@@ -125,7 +112,10 @@ function stageCore(root, env, archive) {
 
 if (require.main === module) {
     const runnerPeers = stageCore(process.cwd(), process.env, fs.readFileSync(0));
-    console.log(syncDependencies(process.cwd(), process.env, execFileSync, {runnerPeers})
+    const staged = require('node:module').createRequire(path.resolve('.runtime/core/package.json'));
+    const {checkRunner} = staged('@magelens/core/coverage-command/v1/config');
+    const {npmPins} = staged('@magelens/core/dependency-config/v1/npm');
+    console.log(syncDependencies(process.cwd(), process.env, execFileSync, {runnerPeers, checkRunner, npmPins})
         ? 'Updated package.json and package-lock.json from dependencies.yaml.'
         : 'Browser dependency locks already match dependencies.yaml.');
 }

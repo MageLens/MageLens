@@ -6,7 +6,7 @@ const {projectFile} = require('./project-path.cjs');
 const assert = require('node:assert/strict');
 const {constants: {MAX_STRING_LENGTH}} = require('node:buffer');
 const {execFileSync} = require('node:child_process');
-const {createHash} = require('node:crypto');
+const {digest} = require('@magelens/core/istanbul-coverage/v1/artifacts');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -28,7 +28,7 @@ test('Admin navigation verifier checks original source and evidence in an oversi
             ? path.join(__dirname, 'fixtures/admin-navigation/module/etc', file.slice(fixture.length))
             : path.join(__dirname, 'fixtures/blog/src', file));
         write('src/' + file, source);
-        return {path: file, sourceHash: createHash('sha256').update(source).digest('hex'), declarations};
+        return {path: file, sourceHash: digest(source), declarations};
     };
     const acl = (request, outcome) => ({type: 'acl-check', area: 'adminhtml', request, outcome});
     const emitted = {request: 'menu', type: 'menu-emitted', outcome: 'observed'};

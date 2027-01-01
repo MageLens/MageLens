@@ -3,10 +3,10 @@
 // License: see LICENSE in the repository root.
 
 const path = require('node:path').posix;
-const {hierarchy, render, renderDirectory, writePage, writeStyles, writeTreeScript} = require('@magelens/core/shared-coverage/v1');
+const {hierarchy, render, renderDirectory, renderTotals, sourcePage, writePage, writeStyles, writeTreeScript} = require('@magelens/core/shared-coverage/v1');
 const {inventoryNote} = require('../template-report.cjs');
 const {createSourceReader} = require('../share-report-source.cjs');
-const {coverageHeadings, metricCell, sourceBody, counterDetails} = require('../report-views/collectors.cjs');
+const {counterDetails} = require('../report-views/collectors.cjs');
 const {types, scopedFile} = require('./data.cjs');
 
 const homeIcon = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" style="display: block; transform: translateY(-1px)"
@@ -14,15 +14,7 @@ const homeIcon = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" st
     <path d="m3 10 9-7 9 7 M5 9v11h14V9 M9 20v-7h6v7"/>
 </svg>`;
 
-function totalsTable(metrics) {
-    return render('table', {headings: coverageHeadings(Object.keys(metrics)),
-        rows: [{heading: {label: 'Total'}, cells: Object.values(metrics).map(metricCell)}]});
-}
-
 function sourceView(file, source, {listing, overview, style}) {
-    const parts = file.path.split('/');
-    const breadcrumbs = [{href: overview, label: 'Coverage report'}, {href: listing, label: 'Project root'},
-        ...parts.slice(0, -1).map((label, index) => ({href: `${listing}#${encodeURIComponent(parts.slice(0, index + 1).join('/'))}`, label}))];
     const dimensions = Object.entries(file.dimensions);
     const notes = [...file.warnings];
     if (dimensions.length > 1) notes.push('Hit counts combine collector observations. PHP contributes one hit when a line executed.');
@@ -32,19 +24,17 @@ function sourceView(file, source, {listing, overview, style}) {
     const details = dimensions.map(([type, dimension]) => {
         const counters = counterDetails(dimension.counters || []);
         if (dimensions.length === 1 || !dimension.metrics) return counters;
-        return render('details', {title: types[type].replace(/ lines$/, '') + ' metrics', content: totalsTable(dimension.metrics) + counters});
+        return render('details', {title: types[type].replace(/ lines$/, '') + ' metrics', content: renderTotals(dimension.metrics, {useReported: true}) + counters});
     }).join('');
-    return {title: file.path, heading: parts.at(-1), breadcrumbs, style,
-        body: totalsTable(metrics) + sourceBody(source, file.lines, notes) + details};
+    return sourcePage({file: file.path, source, lines: file.lines, metrics, useReported: true,
+        notes, details, listing, overview, style});
 }
 
 function directoryView(directories, files, {embedded = false, overviewHref = '../index.html#by-directory'} = {}) {
     return renderDirectory({embedded, overviewHref, directories: [...directories.values()],
-        files: embedded ? files.map(file => ({...file, href: 'combined/' + file.href})) : files,
+        files, embeddedPrefix: 'combined/', homeIcon,
         guide: ['PHP uses executable lines. JavaScript uses the starting lines of mapped statements, including inline scripts. Templates use the starting lines of mapped bindings and expressions. XML uses measured configuration lines.',
-            'Each original line counts once. A hit from any included collector covers it. Directory totals sum distinct descendant files. N/A means no measured lines. Limited results have missing or partial measurements.']})
-        // Core v0.2.0 renders a text glyph inside this navigation span.
-        .replace('<span id="back-home" aria-hidden="true">⌂</span>', `<span id="back-home" aria-hidden="true">${homeIcon}</span>`);
+            'Each original line counts once. A hit from any included collector covers it. Directory totals sum distinct descendant files. N/A means no measured lines. Limited results have missing or partial measurements.']});
 }
 
 function writeTree(files, readSource, {directory, target, title, mode, intro, notes, links, label}) {

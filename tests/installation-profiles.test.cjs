@@ -11,7 +11,7 @@ const path = require('node:path');
 const {spawnSync} = require('node:child_process');
 const {syncDependencies} = require(projectFile('bin/sync-dependencies.cjs'));
 const {runnerVersions} = require('@magelens/core/browser-runner/v1');
-const versions = {CYPRESS_GLOBBY_VERSION: '11.1.0',
+const versions = {
     ISTANBUL_LIB_REPORT_VERSION: '3.0.1', ISTANBUL_REPORTS_VERSION: '3.2.0',
     TEMPLATE_COVERAGE_VERSION: '1.1.2',
     ISTANBUL_LIB_COVERAGE_VERSION: '3.2.2', ISTANBUL_LIB_INSTRUMENT_VERSION: '6.0.3', NYC_VERSION: '18.0.0',
@@ -20,7 +20,7 @@ const versions = {CYPRESS_GLOBBY_VERSION: '11.1.0',
 test('switching runners prunes only runner dependencies and preserves Globby brought in by del', t => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-profile-'));
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
-    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({name: 'profile-fixture', devDependencies: {unrelated: '1.0.0', del: '6.1.1'}}));
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({name: 'profile-fixture', devDependencies: {unrelated: '1.0.0', del: '6.1.1', '@magelens/cypress-globby': 'npm:globby@11.1.0'}}));
     let resolutions = 0;
     const resolve = (_command, _args, {cwd}) => {
         resolutions++;
@@ -31,7 +31,6 @@ test('switching runners prunes only runner dependencies and preserves Globby bro
             ...Object.fromEntries(Object.entries(manifest.devDependencies).map(([name, version]) => [
                 `node_modules/${name}`, name === '@magelens/core'
                     ? {peerDependencies: runnerVersions, version: versions.CORE_VERSION, resolved: version, integrity: 'sha512-' + Buffer.from(versions.CORE_SHA512, 'hex').toString('base64')}
-                    : name === '@magelens/cypress-globby' ? {name: 'globby', version: versions.CYPRESS_GLOBBY_VERSION}
                     : {version: runnerVersions[name] ?? version}
             ]))
         }}));
@@ -40,7 +39,7 @@ test('switching runners prunes only runner dependencies and preserves Globby bro
         syncDependencies(root, {...versions, MAGELENS_RUNNER: runner}, resolve, {runnerPeers: runnerVersions});
         const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json')));
         const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json')));
-        for (const name of ['cypress', '@cypress/code-coverage', '@playwright/test', '@magelens/cypress-globby']) {
+        for (const name of ['cypress', '@cypress/code-coverage', '@playwright/test']) {
             const expected = runner === 'playwright' ? name === '@playwright/test' : name !== '@playwright/test';
             assert.equal(name in manifest.devDependencies, expected, `${runner}: ${name}`);
             assert.equal(`node_modules/${name}` in lock.packages, expected, `${runner} lock: ${name}`);
@@ -56,7 +55,7 @@ test('switching runners prunes only runner dependencies and preserves Globby bro
         if (runner === 'cypress') {
             assert.equal(manifest.devDependencies['@cypress/code-coverage'], '*');
             assert.equal(lock.packages['node_modules/@cypress/code-coverage'].version, runnerVersions['@cypress/code-coverage']);
-            assert.equal(manifest.devDependencies['@magelens/cypress-globby'], 'npm:globby@11.1.0');
+            assert.ok(!('@magelens/cypress-globby' in manifest.devDependencies));
         }
         const core = 'https://codeload.github.com/MageLens/Core/tar.gz/refs/tags/v' + versions.CORE_VERSION;
         assert.equal(manifest.devDependencies['@magelens/core'], core);
@@ -292,3 +291,46 @@ esac
         });
     }
 }
+
+test('runner recovery verifies the saved target before setup and retains the profile on setup failure', t => {
+    const directory = profileWorkspace(t, 'luma cypress mageos 8.5 debug');
+    const write = (file, value) => fs.writeFileSync(path.join(directory, file), value);
+    write('.runtime/installed', '11\n');
+    fs.mkdirSync(path.join(directory, 'commands'));
+    write('commands/docker', '#!/bin/sh\ntouch invoked\nexit 1\n');
+    fs.chmodSync(path.join(directory, 'commands/docker'), 0o755);
+    const run = (...args) => spawnSync('bash', args, {cwd: directory, encoding: 'utf8',
+        env: {...process.env, PATH: directory + '/commands:' + process.env.PATH}});
+    const file = '.runtime/coverage-profile';
+    for (const runner of ['playwright', 'broken']) {
+        const profile = `1 application ${runner} managed\n${fs.realpathSync(directory)}\n`;
+        write(file, profile);
+        assert.equal(run('bin/run-coverage', '--start').status, 1);
+        assert.equal(run('install.sh').status, 1);
+        assert.ok(!fs.existsSync(path.join(directory, 'invoked')));
+        const retry = run('install.sh', '--runner=cypress');
+        assert.equal(retry.status, 1);
+        assert.match(retry.stderr, /Docker is unavailable/);
+        assert.equal(fs.readFileSync(path.join(directory, file), 'utf8'), profile);
+        fs.unlinkSync(path.join(directory, 'invoked'));
+    }
+    write(file, `1 application cypress managed\n${fs.realpathSync(directory)}\n`);
+    fs.unlinkSync(path.join(directory, '.runtime/install-profile'));
+    assert.match(run('install.sh', '--runner=playwright').stderr, /Cannot determine the platform/);
+    assert.ok(!fs.existsSync(path.join(directory, 'invoked')));
+    fs.mkdirSync(path.join(directory, 'src'), {recursive: true});
+    write('src/composer.json', '{"name":"mage-os/project-community-edition"}');
+    const recover = run('install.sh', '--runner=playwright', '--mageos', '--debug');
+    assert.match(recover.stderr, /Docker is unavailable/);
+    fs.unlinkSync(path.join(directory, 'invoked'));
+    assert.equal(fs.readFileSync(path.join(directory, 'src/composer.json'), 'utf8'), '{"name":"mage-os/project-community-edition"}');
+    write('.runtime/install-profile', 'luma\n');
+    const incomplete = run('install.sh', '--runner=cypress');
+    assert.equal(incomplete.status, 1);
+    assert.match(incomplete.stderr, /Missing saved runner/);
+    assert.ok(!fs.existsSync(path.join(directory, 'invoked')));
+    write('.runtime/install-profile', 'luma cypress mageos 8.5 debug\n');
+    write(file, '1 application cypress managed\n/\n');
+    assert.equal(run('install.sh', '--playwright').status, 1);
+    assert.ok(!fs.existsSync(path.join(directory, 'invoked')));
+});

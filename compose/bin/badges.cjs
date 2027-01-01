@@ -15,9 +15,6 @@ const icons = {
     cypress: {file: 'cypress', color: '#69d3a7', label: 'Cypress'},
     playwright: {text: 'PW', color: '#69d3a7', label: 'Playwright'}
 };
-const escape = value => String(value).replace(/[&<>"']/g, character => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-})[character]);
 function replaceBadgeSection(readme, content) {
     if (readme.split(START).length !== 2 || readme.split(END).length !== 2 || readme.indexOf(START) > readme.indexOf(END)) {
         throw new Error('README must contain exactly one correctly ordered coverage badge marker pair');
@@ -29,38 +26,8 @@ function setBadgeSection(content) {
     fs.writeFileSync('README.md.tmp', result);
     fs.renameSync('README.md.tmp', 'README.md');
 }
-function renderBadge(type, value, color) {
-    const icon = icons[type];
-    if (!icon) throw new Error('Unknown badge icon');
-    const source = icon.file ? fs.readFileSync(path.join(__dirname, '../assets/badge-icons', `${icon.file}.svg`), 'utf8') : '';
-    const drawing = icon.file ? source.match(/<path\s+d="[^"]+"\s*\/>/g)?.join('') :
-        `<text x="0" y="19" font-family="sans-serif" font-size="14">${icon.text}</text>`;
-    if (!drawing) throw new Error(`Missing SVG icon: ${type}`);
-    const left = 40;
-    const right = Math.ceil(value.length * 8.5) + 20;
-    const width = left + right;
-    const label = escape(`${icon.label}: ${value}`);
-    // PhpStorm's SVG preview does not reliably resolve CSS font fallback lists.
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="28" viewBox="0 0 ${width} 28" role="img" aria-label="${label}"><title>${label}</title><defs><clipPath id="bounds"><rect width="${width}" height="28" rx="4"/></clipPath></defs><g clip-path="url(#bounds)"><rect width="${left}" height="28" fill="#555"/><rect x="${left}" width="${right}" height="28" fill="${color}"/></g><g transform="translate(10 4) scale(0.8333333333)" fill="${icon.color}" aria-hidden="true">${drawing}</g><text x="${left + right / 2}" y="19" fill="white" text-anchor="middle" font-family="sans-serif" font-size="14">${escape(value)}</text></svg>\n`;
-}
-function formatPercent(percent, status) {
-    if (percent === null) return status === 'inventory_only' ? 'N/A (inventory only)' : 'N/A';
-    if (!Number.isFinite(percent) || percent < 0 || percent > 100) throw new Error('Invalid coverage percentage');
-    return `${percent.toFixed(2)}%`;
-}
-function badge(type, percent, status) {
-    const value = formatPercent(percent, status);
-    if (percent === null) return renderBadge(type, value, '#555');
-    const color = percent >= 80 ? '#4c1' : percent >= 50 ? '#a4a61d' : '#e05d44';
-    return renderBadge(type, value, color);
-}
-function cypressBadge(results, runner = 'cypress') {
-    const outcome = testOutcome(results);
-    const executed = outcome.passed + outcome.failed;
-    if (!executed) throw new Error('Invalid Cypress result counts');
-    const percent = Number((100 * outcome.passed / executed).toFixed(2));
-    const passed = outcome.status === 'passed';
-    return renderBadge(runner, `${percent}% (${outcome.passed}/${executed}) - ${passed ? 'Passed' : 'Failed'}`,
-        passed ? '#4c1' : '#e05d44');
-}
-module.exports = {replaceBadgeSection, setBadgeSection, badge, cypressBadge, testOutcome, formatPercent};
+
+const {createBadges, formatPercent} = require('@magelens/core/shared-coverage/v1');
+const badges = createBadges({icons, directory: path.join(__dirname, '../assets/badge-icons'),
+    denominator: 'executed', allowUnavailable: true});
+module.exports = {...badges, cypressBadge: badges.suiteBadge, replaceBadgeSection, setBadgeSection, testOutcome, formatPercent};

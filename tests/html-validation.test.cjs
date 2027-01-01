@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const {projectFile} = require('./project-path.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
@@ -13,7 +14,7 @@ const {captureHtml, auditedUrl, writeReport} = require(projectFile('bin/html-val
 const valid = '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><title>Valid</title></head><body><p>Fine</p></body></html>';
 const invalid = '<!DOCTYPE html>\n<html lang="en"><head><title>Invalid</title></head><body>\n<p id="twice">One</p>\n<div id="twice"><button>Open</div>\n</body></html>';
 const page = {runner: 'cypress', spec: 'cypress/e2e/pages.cy.js', test: 'storefront › audits pages', status: 200, contentType: 'text/html; charset=UTF-8'};
-const results = () => JSON.parse(fs.readFileSync('coverage/html-validation/results.json'));
+const results = () => readJson('coverage/html-validation/results.json');
 
 function workspace(t) {
     const cwd = process.cwd();

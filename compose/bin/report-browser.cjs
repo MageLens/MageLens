@@ -2,23 +2,25 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson, jsonReader} = require('@magelens/core/shared-coverage/v1/data');
 const fs = require('node:fs');
 const {inventoryNote} = require('./template-report.cjs');
 const {merge, readRecords} = require('@magelens/magento-template-coverage');
 const {writeJavascript, writeTemplates} = require('./report-views/collectors.cjs');
 const {createSourceReader} = require('./share-report-source.cjs');
-const {browserInputs, mergeCoverage} = require('@magelens/core/istanbul-coverage/v1');
+const {reportBrowser, preparedJson} = require('@magelens/core/istanbul-coverage/v1');
 const {createContext} = require('istanbul-lib-report');
 const reports = require('istanbul-reports');
 const {isCoverageExcluded} = require('./project.cjs');
 const {checkSources, suiteOutcome, recordBrowserValidation} = require('./check-coverage-inputs.cjs');
 const {browserEvidence} = require('./test-attempts.cjs');
-const {checkBrowserRuntime, preparedJson, javascriptBaseline} = require('./prepare.cjs');
-const read = file => JSON.parse(fs.readFileSync('coverage/' + file));
+const {checkBrowserRuntime} = require('./prepare.cjs');
+const read = jsonReader('coverage');
 const run = read('run.json');
 const machine = process.argv.includes('--include-machine-report');
 const workflow = machine || Boolean(run.incomplete) || fs.existsSync('coverage/suite-status.json');
-const runner = run.runner || 'cypress';
+const command = require('@magelens/core/coverage-command/v1');
+const runner = command.reportRunner(run);
 
 // Cypress combines every page before the attempt's outcome is known. Remove
 // only skipped pages, keeping shared setup and overlapping hits from other tests.
@@ -31,7 +33,7 @@ function excludeSkippedPages(actual, skipped) {
     for (const id of skipped) {
         const file = `coverage/raw/javascript-attempts/${id}.json`;
         if (!fs.existsSync(file)) continue; // An attempt without hits has no sparse counters.
-        for (const [script, hit] of Object.entries(JSON.parse(fs.readFileSync(file)))) {
+        for (const [script, hit] of Object.entries(readJson(file))) {
             if (isCoverageExcluded(script)) continue;
             const data = actual.fileCoverageFor(script);
             for (const type of ['s', 'f']) {
@@ -52,32 +54,15 @@ function reportJavascript(evidence) {
     // Standalone instrumentation probes can render raw maps without running a suite.
     // Workflow reports and private database imports require current execution.
     if (workflow) {
-        if (!['cypress', 'playwright'].includes(runner)) throw new Error('Unknown browser runner');
-        suiteOutcome(run, runner, read(`${runner}-results.json`), read('suite-status.json'), evidence);
+        suiteOutcome(run, runner, command.browserReport(run).tests, read('suite-status.json'), evidence);
     }
-    const scope = preparedJson('coverage/javascript-scope.json', run.javascriptScopeHash, 'JavaScript scope');
-    const maps = mergeCoverage({
-        runId: run.id, scope, sourceRoot: 'src', baseline: javascriptBaseline(run),
-        inputs: browserInputs(runner, {snapshots: evidence?.snapshots}),
-        isExcluded: isCoverageExcluded,
-        adjust: runner === 'cypress' && evidence ? actual => excludeSkippedPages(actual, evidence.skipped) : undefined
-    });
-    // Keep the original Cypress input intact for diagnostics and repeat reports.
-    if (!workflow || runner === 'playwright') {
-        fs.mkdirSync('.nyc_output', {recursive: true});
-        fs.writeFileSync('.nyc_output/out.json', JSON.stringify(maps.all));
-    }
-    const groups = {};
     const readSource = createSourceReader(process.cwd(), 'coverage');
-    for (const [group, coverageMap] of Object.entries(maps)) {
-        const dir = group === 'all' ? 'coverage/js' : `coverage/js-${group}`;
-        const context = createContext({dir, coverageMap, sourceFinder: file => fs.readFileSync(file, 'utf8')});
-        for (const reporter of ['json', 'json-summary', ...(group === 'all' ? ['text-summary'] : [])]) reports.create(reporter).execute(context);
-        groups[group] = coverageMap.getCoverageSummary().toJSON();
-        writeJavascript(dir, coverageMap, groups[group], group, readSource);
-    }
-    fs.writeFileSync('coverage/javascript-summary.json', JSON.stringify({run: run.id, metric: 'statements', groups,
-        excluded: scope.excluded}, null, 2));
+    const groups = reportBrowser(run, {
+        createContext, reports, snapshots: evidence?.snapshots, exclusions: () => isCoverageExcluded,
+        adjust: runner === 'cypress' && evidence ? actual => excludeSkippedPages(actual, evidence.skipped) : undefined,
+        aggregate: !workflow || runner === 'playwright',
+        render: (...args) => writeJavascript(...args, readSource)
+    });
     return {total: groups.all};
 }
 
@@ -117,6 +102,8 @@ function attempt(label, report) {
     }
 }
 
+// Private, partial collector exports must never import a broken command stream.
+if (workflow && (run.selectionId || fs.existsSync('coverage/cli-results.json'))) command.cliOutcome(run);
 if (workflow) attempt('original sources', () => checkSources(run));
 const phpSourcesValid = !failures.length || failures[0].browserAssetsOnly;
 attempt('browser instrumentation', () => checkBrowserRuntime(run));

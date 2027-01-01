@@ -17,8 +17,7 @@ $tool = $request['tool'] ?? '';
 $args = $request['args'] ?? [];
 $timeout = $request['timeout'] ?? 0;
 $attempt = $request['attempt'] ?? null;
-if (!is_string($run) || !preg_match('/^[a-f0-9]{32}$/D', $run)
-    || ($attempt !== null && (!is_string($attempt) || !preg_match('/^[a-f0-9]{32}$/D', $attempt)))
+if (!Php\validId($run) || ($attempt !== null && !Php\validId($attempt))
     || !in_array($tool, ['magento', 'magerun'], true)
     || $tool !== ($argv[1] ?? '')
     || !is_array($args) || !array_is_list($args) || !$args
@@ -60,12 +59,10 @@ $errors = stream_get_contents($stderr, 1024 * 1024 + 1);
 if (strlen($output) > 1024 * 1024 || strlen($errors) > 1024 * 1024) {
     throw new RuntimeException('CLI output exceeded 1 MiB');
 }
-if ($code === 124 || $code === 137) {
-    throw new RuntimeException('CLI command timed out');
-}
 $record = '/coverage/raw/php/' . $run . '/' . $id;
 if (!(is_file($record . '.pcov') || is_file($record . '.pcov.gz')) || !is_file($record . '.json') || is_file($record . '.error')) {
-    throw new RuntimeException('Missing CLI PHP coverage record. Inspect coverage/raw/php.');
+    fwrite(STDERR, "Missing CLI PHP coverage record. Inspect coverage/raw/php.\n");
+    exit($code ?: 1);
 }
 echo json_encode(['code' => $code, 'stdout' => $output, 'stderr' => $errors],
     JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR), "\n";

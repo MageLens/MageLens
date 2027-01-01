@@ -2,18 +2,19 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const {projectFile} = require('./project-path.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const {createHash} = require('node:crypto');
+const {digest} = require('@magelens/core/istanbul-coverage/v1/artifacts');
 const {readXmlJson} = require(projectFile('bin/xml-report/json.cjs'));
 
 const report = readXmlJson('coverage/xml/coverage.json');
-assert.equal(report.run, JSON.parse(fs.readFileSync('coverage/run.json')).id);
+assert.equal(report.run, readJson('coverage/run.json').id);
 const original = 'app/code/MageLens/Compatibility/etc/crontab.xml';
 const file = report.files.find(item => item.path === original);
 assert.ok(file, 'Missing original cron XML inventory');
-assert.equal(file.sourceHash, createHash('sha256').update(fs.readFileSync('src/' + original)).digest('hex'));
+assert.equal(file.sourceHash, digest(fs.readFileSync('src/' + original)));
 
 function item(identity, line) {
     const declaration = file.declarations.find(entry => entry.path === identity);

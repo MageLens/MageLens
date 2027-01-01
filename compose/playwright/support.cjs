@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const fs = require('node:fs');
-const {playwrightBrowser} = require('@magelens/core/browser-suite/v1');
+const {browserIdentityFixture, isCoverageId, observeApplicationErrors, withPlaywrightCoverage} = require('@magelens/core/browser-suite/v1');
 const path = require('node:path');
 const {randomUUID} = require('node:crypto');
-const {createCoverageMap} = require('istanbul-lib-coverage');
 const {withTemplateCoverage} = require('@magelens/magento-template-coverage/playwright');
 const playwright = require('@playwright/test');
-const {disablePageTransitions, installPlaywrightAdminDependencies, observeAdminMenuNavigation} = require('../bin/browser-navigation.cjs');
+const {installPlaywrightAdminDependencies, observeAdminMenuNavigation} = require('../bin/browser-navigation.cjs');
 const {captureHtml} = require('../bin/html-validation.cjs');
 const {recordXmlBrowserEvidence} = require('../bin/xml-browser-evidence.cjs');
 const {installUiBrowserObserver} = require('../bin/xml-ui-browser.cjs');
@@ -18,7 +18,7 @@ const {newAttemptId, projectPath, startAttempt, finishAttempt, recordJavascript,
 const {sparseCounters} = require('../bin/javascript-attempts.cjs');
 const {failureHtmlFilename, failureSnapshotDocument, failureSnapshotUnavailable} = require('../cypress/support/failure-html.cjs');
 const {observeTestFailures} = require('./failure-snapshot-hooks.cjs');
-const {installCoveragePublisher, recordCoverageSnapshot} = require('./coverage-snapshots.cjs');
+const {publisherOptions, recordUiSnapshot} = require('./coverage-snapshots.cjs');
 
 const snapshotTimeoutMs = 1200;
 
@@ -28,7 +28,7 @@ function playwrightSpecPath(testInfo) {
 
 function snapshotMetadata(testInfo, pageIndex, phase, reason) {
     let runId = 'run-unknown';
-    try { runId = JSON.parse(fs.readFileSync(path.resolve(testInfo.config.rootDir, 'coverage/run.json'))).id || runId; }
+    try { runId = readJson(path.resolve(testInfo.config.rootDir, 'coverage/run.json')).id || runId; }
     catch { /* Keep the diagnostic useful when collection metadata is unavailable. */ }
     const titlePath = testInfo.titlePath;
     const spec = playwrightSpecPath(testInfo);
@@ -138,26 +138,11 @@ function withCoverage(base = playwright.test) {
             }
         }, {auto: 'all-hooks-included', timeout: snapshotTimeoutMs + 800}],
         recordXmlBrowserEvidence: async ({}, use) => { await use(recordXmlBrowserEvidence); },
-        browserIdentity: [async ({browser}, use, testInfo) => {
-            testInfo.annotations.push({type: 'magelens-browser', description: JSON.stringify(await playwrightBrowser(browser))});
-            await use();
-        }, {auto: true}],
+        browserIdentity: browserIdentityFixture('magelens-browser'),
         applicationErrors: [async ({context, failureSnapshots}, use) => {
             failureSnapshots.setContext(context);
-            const errors = [];
-            const record = error => {
-                errors.push(error.message);
-                if (errors.length === 1) failureSnapshots.capture('application-errors', error.message);
-            };
-            const track = page => page.on('pageerror', record);
-            context.on('page', track);
-            for (const page of context.pages()) track(page);
-            try { await use(); }
-            finally {
-                context.off('page', track);
-                for (const page of context.pages()) page.off('pageerror', record);
-                playwright.expect(errors, 'Uncaught application errors').toEqual([]);
-            }
+            await observeApplicationErrors(context, use, playwright.expect,
+                error => failureSnapshots.capture('application-errors', error.message));
         }, {auto: true}],
         // Captures the HTML source of the page's current URL for the validation report; see docs/coverage.md#html-validation.
         mageLensValidateHtml: async ({}, use, testInfo) => {
@@ -191,60 +176,33 @@ function withCoverage(base = playwright.test) {
         context: async ({context, baseURL, coverageAttempt, failureSnapshots}, use) => {
             failureSnapshots.setContext(context);
             const checkAdminDependencies = await installPlaywrightAdminDependencies(context);
-            const run = JSON.parse(fs.readFileSync('coverage/run.json'));
-            await context.addInitScript(disablePageTransitions);
-            await context.addInitScript(installUiBrowserObserver, loadUiBrowserScope(run.id));
-            const menuBinding = '__magelensMenu' + randomUUID().replaceAll('-', '');
-            await context.exposeBinding(menuBinding, (_source, evidence) => { recordXmlBrowserEvidence(evidence); });
-            await context.addInitScript({content:
-                    `if (window === window.top && location.origin === ${JSON.stringify(new URL(baseURL).origin)}) {
-                    (${observeAdminMenuNavigation})(window, () => '${menuBinding}', window.${menuBinding});
-                }`});
-            const cookie = {domain: new URL(baseURL).hostname, path: '/', sameSite: 'Lax', httpOnly: true, secure: true};
-            await context.addCookies([{name: 'application_coverage', value: run.id, ...cookie},
-                {name: 'application_coverage_attempt', value: coverageAttempt, ...cookie}]);
-            const snapshots = new Map();
             const uiCandidates = new Map();
-            const binding = '__magelensJS' + randomUUID().replaceAll('-', '');
-            await context.exposeBinding(binding, (_source, payload) => recordCoverageSnapshot(snapshots, uiCandidates, payload));
-            await context.addInitScript(installCoveragePublisher, binding);
-            const flush = async page => {
-                for (const frame of page.frames()) {
-                    try { await frame.evaluate(key => window[key]?.(), binding + '_flush'); }
-                    catch (error) { if (!/closed|detached|destroyed|navigation/i.test(error.message)) throw error; }
-                }
-            };
-            const closeMethods = new Map();
-            const track = page => {
-                const close = page.close;
-                closeMethods.set(page, close);
-                page.close = async function (...args) { await flush(page); return close.apply(this, args); };
-            };
-            context.on('page', track);
-            for (const page of context.pages()) track(page);
-            try { await use(context); }
-            finally {
-                try {
-                    for (const page of context.pages()) await flush(page);
-                } catch (error) {
-                    failureSnapshots.capture('fixture-teardown', error?.message || 'A browser fixture failed during cleanup.');
-                    throw error;
-                }
-                context.off('page', track);
-                for (const [page, close] of closeMethods) page.close = close;
-                try {
+            await withPlaywrightCoverage(context, baseURL, use, {
+                attempt: coverageAttempt,
+                output: playwrightSnapshot(coverageAttempt),
+                async initialize(run) {
+                    const scope = JSON.stringify(loadUiBrowserScope(run.id));
+                    const menuBinding = '__magelensMenu' + randomUUID().replaceAll('-', '');
+                    await context.exposeBinding(menuBinding, (_source, evidence) => { recordXmlBrowserEvidence(evidence); });
+                    await context.addInitScript({content: `(() => {
+                        const validId = ${isCoverageId};
+                        (${installUiBrowserObserver})(JSON.parse(${JSON.stringify(scope)}), window, validId);
+                        if (window === window.top && location.origin === ${JSON.stringify(new URL(baseURL).origin)}) {
+                            (${observeAdminMenuNavigation})(window, () => '${menuBinding}', window.${menuBinding}, validId);
+                        }
+                    })();`});
+                },
+                publisherOptions,
+                receive: (snapshots, payload) => recordUiSnapshot(snapshots, uiCandidates, payload),
+                beforeMerge() {
                     for (const entry of uiCandidates.values()) recordXmlBrowserEvidence({...entry, candidate: true});
-                    const coverage = createCoverageMap({});
-                    for (const snapshot of snapshots.values()) coverage.merge(snapshot.coverage);
-                    fs.mkdirSync('.nyc_output', {recursive: true});
-                    fs.writeFileSync(playwrightSnapshot(coverageAttempt), JSON.stringify(coverage));
+                },
+                onCollected(coverage) {
                     checkAdminDependencies();
                     recordJavascript({id: coverageAttempt, counters: sparseCounters(coverage.toJSON())});
-                } catch (error) {
-                    failureSnapshots.capture('fixture-teardown', error?.message || 'A browser fixture failed during cleanup.');
-                    throw error;
-                }
-            }
+                },
+                onError: error => failureSnapshots.capture('fixture-teardown', error?.message || 'A browser fixture failed during cleanup.')
+            });
         }
     });
 }

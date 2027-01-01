@@ -6,23 +6,14 @@ const {templateReport, inventoryNote} = require('../template-report.cjs');
 const nativePath = require('node:path');
 const {posix: path} = nativePath;
 const parent = file => path.dirname(file) === '.' ? '' : path.dirname(file);
-const {createHash} = require('node:crypto');
-const {adapters, link, metric, render, renderSource: sourceBody, writePage, writeStyles} = require('@magelens/core/shared-coverage/v1');
+const {digest} = require('@magelens/core/istanbul-coverage/v1');
+const {adapters, link, metricCell: cell, coverageHeadings, render, renderCounters,
+    renderSource: sourceBody, writePage, writeStyles} = require('@magelens/core/shared-coverage/v1');
 
 const headings = labels => labels.map((label, index) => ({label, className: index === 0 ? 'name' : ''}));
-const metricCell = ({covered, total, percent, pct}) => ({metric: metric(covered, total, total ? (percent ?? pct ?? covered / total * 100) : null)});
+const metricCell = counts => cell(counts, {useReported: true});
 const countCells = metrics => Object.values(metrics).map(metricCell);
-const coverageHeadings = labels => [{label: 'Name', className: 'name'}, ...labels.map(label => ({label, span: 3}))];
-
-function counterDetails(counters) {
-    if (!counters.length) return '';
-    const rows = counters.map(({kind, label, line, column, hits}) => ({
-        heading: {label: kind, note: label},
-        cells: [{text: line ? [line, column ?? null].filter(value => value !== null).join(':') : 'Unmapped',
-            href: line ? '#L' + line : null}, {text: hits}]
-    }));
-    return render('details', {title: 'Executable units', content: render('table', {headings: headings(['Unit', 'Original location', 'Hits']), rows})});
-}
+const counterDetails = counters => renderCounters(counters, {nameAsNote: true});
 
 function directoryTree(files) {
     const directories = new Map([['', {children: new Set(), files: []}]]);
@@ -121,7 +112,7 @@ function writeTemplates(output, input) {
     const collected = report.status === 'collected';
     const labels = ['Lines', 'Statements', 'Functions', 'Branches', 'DOM presence'];
     const directoryFile = directory => directory
-        ? `directories/${createHash('sha256').update(directory).digest('hex').slice(0, 32)}.html` : 'index.html';
+        ? `directories/${digest(directory).slice(0, 32)}.html` : 'index.html';
     const fileMetric = entry => ({
         Lines: entry.lineSummary, Statements: entry.statementSummary, Functions: entry.functionSummary,
         Branches: entry.branchSummary,

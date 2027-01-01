@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const {projectFile} = require('./project-path.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const {createHash} = require('node:crypto');
+const {digest} = require('@magelens/core/istanbul-coverage/v1/artifacts');
 const {readXmlJson} = require(projectFile('bin/xml-report/json.cjs'));
 
 const report = readXmlJson('coverage/xml/coverage.json', {omit: ['requests']});
@@ -16,7 +17,7 @@ function originalDeclaration(path, identity, startLine, endLine, command) {
     const file = report.files.find(entry => entry.path === path);
     assert.ok(file, 'Missing Admin XML source inventory');
     const source = fs.readFileSync('src/' + path);
-    assert.equal(file.sourceHash, createHash('sha256').update(source).digest('hex'), 'Admin XML original fingerprint differs');
+    assert.equal(file.sourceHash, digest(source), 'Admin XML original fingerprint differs');
     const item = file.declarations.find(entry => entry.path === identity && (!command || entry.binding.command === command));
     assert.ok(item, 'Missing Admin XML declaration');
     assert.equal(item.startLine, startLine);
@@ -39,7 +40,7 @@ assert.ok(resource.evidence.some(event => event.outcome === 'denied'));
 const denied = new Set(resource.evidence.filter(event => event.outcome === 'denied').map(event => event.request));
 const raw = 'coverage/raw/php/' + report.run;
 assert.ok([...denied].some(request => {
-    const record = JSON.parse(fs.readFileSync(raw + '/' + request + '.json'));
+    const record = readJson(raw + '/' + request + '.json');
     return record.method === 'POST' && record.status === 403 && /\/application_blog\/manage\/save\//.test(record.uri);
 }), 'Denial must be observed on the direct Blog controller attempt');
 
@@ -69,7 +70,7 @@ assert.equal(productFollow.length, 1);
 assert.equal(productFollow[0].origin, 'browser');
 assert.ok(products.evidence.some(event => event.request === productFollow[0].request && event.type === 'menu-emitted' && event.outcome === 'observed'));
 assert.notEqual(productFollow[0].destination, productFollow[0].request);
-const catalog = JSON.parse(fs.readFileSync(raw + '/' + productFollow[0].destination + '.json'));
+const catalog = readJson(raw + '/' + productFollow[0].destination + '.json');
 assert.equal(catalog.status, 200);
 assert.ok(/\/catalog\/product\/index\/key\/[^/]+\//.test(catalog.uri), 'Destination used the native default action and an Admin secret key');
 

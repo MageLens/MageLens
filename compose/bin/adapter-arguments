@@ -6,18 +6,58 @@
 # Sourced by the Warden and DDEV launchers. Exports MAGELENS_STORE_RUNNER and sets adapter_arguments
 # to the project path, followed by --include-machine-report or --restore when one was given.
 parse_adapter_arguments() {
-    local usage=$1 option
-    shift
-    [[ ${1:-} != --help ]] || { echo "$usage"; exit 0; }
-    [[ $# -ge 1 && $1 == /* ]] || fail "$usage"
-    export MAGELENS_STORE_RUNNER=playwright
-    adapter_arguments=("$1")
-    for option in "${@:2}"; do
-        case $option in
-            --cypress) [[ $MAGELENS_STORE_RUNNER == playwright ]] || fail "$usage"; MAGELENS_STORE_RUNNER=cypress ;;
-            --include-machine-report|--restore) (( ${#adapter_arguments[@]} == 1 )) || fail "$usage"; adapter_arguments+=("$option") ;;
-            *) fail "$usage" ;;
-        esac
+    case ${2:-} in --help|-h) echo "$1"; exit 0 ;; esac
+    source "$(dirname "${BASH_SOURCE[0]}")/common"
+    load_coverage_command
+    core_store_options "$@"
+    export MAGELENS_STORE_RUNNER=$CORE_RUNNER
+    adapter_arguments=("${CORE_STORE_ARGS[@]}")
+}
+
+# Probe exactly the original inputs, with only the result directory writable.
+# Record checkout entries for the later Compose overlay, including custom tests.
+store_probe() (
+    local input mounts=() domain=${url#https://}
+    # Native configs see the same origin and hostname as the service overlay.
+    domain=$(printf '%s' "${domain%%[:/]*}" | tr '[:upper:]' '[:lower:]')
+    shopt -s dotglob nullglob
+    : > "$session/runner-inputs"
+    for input in *; do
+        case $input in .git|node_modules|src|.runtime|coverage|.nyc_output|.env) continue ;; esac
+        [[ ! -L "$input" ]] || fail "Symlinked runner input: $input"
+        [[ -d "$input" || -f "$input" ]] || continue
+        mounts+=(-v "$ROOT/$input:/workspace/$input:ro")
+        printf '%s\0' "$input" >> "$session/runner-inputs"
     done
-    [[ ${adapter_arguments[1]:-} != --restore || $MAGELENS_STORE_RUNNER == playwright ]] || fail "$usage"
+    docker run --rm --network none --read-only --tmpfs /tmp --user "$LOCAL_UID:$LOCAL_GID" \
+        -e HOME=/tmp -e "MAGELENS_RUNNER=$browser" -e MAGELENS_THEME=luma \
+        -e "APPLICATION_DOMAIN=$domain" -e "CYPRESS_BASE_URL=$url" -e "PLAYWRIGHT_BASE_URL=$url" \
+        "${mounts[@]}" -v "$source_dir:/workspace/src:ro" -v "$source_dir:/source:ro" \
+        -v "$session/probe:/workspace/.runtime" -w /workspace --entrypoint node "$runner_image" "$@"
+)
+discover_store_suite() {
+    check_output_directories
+    source "$ROOT/docker/warden/runner-image"
+    mkdir "$session/probe"
+    CORE_START=1
+    core_discover_managed store_probe bin/project.cjs "$browser" --write-selection
+    mv "$session/probe/browser-spec-selection.json" "$CORE_SELECTION"
+}
+
+# Only after discovery succeeds may these disposable Magento asset roots
+# replace the store's static and preprocessed files in the coverage overlay.
+prepare_store_assets() {
+    local directory control
+    prepare_output_directories
+    mkdir -p .runtime/pcov
+    for directory in pub/static var/view_preprocessed; do
+        if [[ -n ${1:-} && ! -d "$source_dir/$directory" ]]; then printf '%s\n' "$directory" >> "$1"; fi
+        mkdir -p "$session/assets/$directory"
+    done
+    # Retain Magento's static deployment version and web server controls.
+    for control in deployed_version.txt .htaccess; do
+        if [[ -f "$source_dir/pub/static/$control" ]]; then
+            cp "$source_dir/pub/static/$control" "$session/assets/pub/static/$control"
+        fi
+    done
 }

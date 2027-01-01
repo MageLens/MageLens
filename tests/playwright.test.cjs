@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const {projectFile} = require('./project-path.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
@@ -10,7 +11,8 @@ const os = require('node:os');
 const path = require('node:path');
 const {createInstrumenter} = require('istanbul-lib-instrument');
 const {createCoverageMap} = require('istanbul-lib-coverage');
-const {installCoveragePublisher, recordCoverageSnapshot} = require(projectFile('playwright/coverage-snapshots.cjs'));
+const {installCoveragePublisher} = require('@magelens/core/browser-suite/v1');
+const {publisherOptions, recordUiSnapshot} = require(projectFile('playwright/coverage-snapshots.cjs'));
 const Reporter = require(projectFile('playwright/reporter.cjs'));
 const {isCoverageExcluded} = require(projectFile('bin/project.cjs'));
 const {observeStorefrontReadiness} = require('./fixtures/blog/src/app/code/Application/Blog/Test/storefront-readiness.cjs');
@@ -21,7 +23,7 @@ function documentWithCoverage(send) {
         setInterval(tick) { this.tick = tick; },
         addEventListener(name, listener) { this[name] = listener; }
     };
-    installCoveragePublisher('send', win);
+    installCoveragePublisher({...publisherOptions, binding: 'send'}, win);
     return win;
 }
 
@@ -36,7 +38,7 @@ test('Playwright transfers Istanbul maps once per document and reconstructs exac
     const send = payload => {
         assert.equal(typeof payload, 'string');
         messages.push(JSON.parse(payload));
-        recordCoverageSnapshot(snapshots, ui, payload);
+        recordUiSnapshot(snapshots, ui, payload);
     };
     const page = documentWithCoverage(send);
     const first = page.__coverage__['first.js'] = instrument('first.js');
@@ -74,7 +76,7 @@ test('Playwright bounds periodic transfers while pagehide and explicit flush cap
     const page = documentWithCoverage(async payload => {
         messages.push(JSON.parse(payload));
         if (messages.length === 1) await slow.promise;
-        recordCoverageSnapshot(snapshots, ui, payload);
+        recordUiSnapshot(snapshots, ui, payload);
     });
     const file = page.__coverage__['test.js'] = instrument('test.js');
     const pending = page.tick();
@@ -127,19 +129,19 @@ test('Playwright report counts outcomes, including expected failures, and distin
     t.after(() => {process.chdir(cwd); fs.rmSync(root, {recursive: true, force: true});});
     process.chdir(root);
     fs.mkdirSync('coverage');
-    fs.writeFileSync('coverage/run.json', JSON.stringify({id: 'current-run'}));
+    fs.writeFileSync('coverage/run.json', JSON.stringify({id: 'a'.repeat(32)}));
     // [last result status, Playwright outcome, reported state]; test.fail() makes a failure expected.
     const states = [['passed', 'expected', 'passed'], ['failed', 'unexpected', 'failed'], ['timedOut', 'unexpected', 'failed'],
         ['interrupted', 'skipped', 'failed'], ['skipped', 'skipped', 'skipped'], [null, 'skipped', 'pending'],
         ['failed', 'expected', 'passed'], ['passed', 'unexpected', 'failed'], ['passed', 'flaky', 'passed']];
     const reporter = new Reporter();
-    reporter.onBegin({}, {allTests: () => states.map(([status, outcome], index) => ({
+    reporter.onBegin({projects: [], filteredProjects: []}, {suites: [], allTests: () => states.map(([status, outcome], index) => ({
         title: `scenario ${index}`, results: status ? [{status}] : [], outcome: () => outcome, location: {file: `spec-${index}.js`},
         annotations: [{type: 'magelens-browser', description: JSON.stringify({name: 'chrome', version: '156.0.8078.80'})}]
     }))});
     reporter.onEnd({status: 'failed'});
-    const result = JSON.parse(fs.readFileSync('coverage/playwright-results.json'));
-    assert.equal(result.run, 'current-run');
+    const result = readJson('coverage/playwright-results.json');
+    assert.equal(result.run, 'a'.repeat(32));
     assert.equal(result.runner, 'playwright');
     assert.deepEqual(result.browser, {name: 'chrome', version: '156.0.8078.80'});
     assert.equal(result.totalTests, 9);

@@ -13,6 +13,7 @@ require_once __DIR__ . '/xml-layout-manifest.php';
 require_once __DIR__ . '/xml-observer-manifest.php';
 require_once __DIR__ . '/xml-plugin-manifest.php';
 require_once __DIR__ . '/xml-preference-manifest.php';
+use MageLens\Core\PhpCoverage\V1 as Php;
 use MageLens\XmlCoverage\{Xml, ConfigCache, FamilyEvidence, LayoutManifest, ObserverManifest, PluginManifest, PreferenceManifest};
 
 // A row is an override even when its value is null or equals the XML default.
@@ -466,12 +467,13 @@ function xmlManifestPayloads(array $shared, array $report): array
 }
 
 if (realpath($_SERVER['SCRIPT_FILENAME']) === __FILE__) {
+    require_once '/opt/php-coverage/index.php';
     require '/var/www/html/app/bootstrap.php';
     $om = \Magento\Framework\App\Bootstrap::create(BP, $_SERVER)->getObjectManager();
-    $run = json_decode(file_get_contents('/coverage/run.json'), true, flags: JSON_THROW_ON_ERROR);
+    $run = Php\readJson('/coverage/run.json');
     [$manifest, $collector] = prepareXmlManifests($om, $run);
     if (($argv[1] ?? '') === 'check') {
-        $previous = json_decode(file_get_contents('/coverage/xml-manifest.json'), true, flags: JSON_THROW_ON_ERROR);
+        $previous = Php\readJson('/coverage/xml-manifest.json');
         $difference = xmlManifestDifference($previous, $manifest);
         coverageValidation($run, 'xml', $difference === null ? null
             : "XML configuration, scope or provenance changed during collection: $difference.");

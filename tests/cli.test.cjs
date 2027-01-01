@@ -2,48 +2,44 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
-const {projectFile} = require('./project-path.cjs');
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
+const {suite} = require('./cli-fixture.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const {spawnSync} = require('node:child_process');
 
-function suite(t) {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-cli-tests-'));
-    t.after(() => fs.rmSync(root, {recursive: true, force: true}));
-    for (const file of ['bin/cli-relay', 'bin/run-cli.cjs', 'bin/project.cjs', 'bin/test-attempts.cjs', 'bin/javascript-attempts.cjs', 'cli/support.cjs']) {
-        fs.mkdirSync(path.join(root, path.dirname(file)), {recursive: true});
-        fs.copyFileSync(projectFile(file), path.join(root, file));
-    }
-    fs.mkdirSync(path.join(root, 'coverage'));
-    fs.writeFileSync(path.join(root, 'coverage/run.json'), JSON.stringify({id: 'a'.repeat(32)}));
-    fs.writeFileSync(path.join(root, 'bin/common'), `
-set -euo pipefail
-ROOT=$PWD
-source_core() { source ${JSON.stringify(require.resolve('@magelens/core/environment-adapter/v1/markshust.sh'))}; }
-fail() { printf '%s\\n' "$*" >&2; exit 1; }
-dc() {
-    case "$*" in
-        'exec -T runner bash bin/runner-suite run node bin/run-cli.cjs') node bin/run-cli.cjs ;;
-        *'/cli-command.php '*) node bin/fixture.cjs ;;
-        *) return 1 ;;
-    esac
-}
+test('native cron proof uses the verified Core archive outside the runner volume', t => {
+    const {root, write} = suite(t);
+    const {dependencyFixture, seedHostTools} = require('@magelens/core/coverage-command/v1/contract');
+    const {projectFile} = require('./project-path.cjs');
+    const {configured, select, yaml} = dependencyFixture(projectFile());
+    const {digest} = seedHostTools(root, configured('CORE_VERSION'));
+    write('dependencies.yaml', select(yaml, {CORE_SHA512: digest}));
+    write('bin/dependencies', fs.readFileSync(projectFile('bin/dependencies')));
+    write('bin/wget', '#!/bin/sh\nexit 1\n');
+    fs.chmodSync(path.join(root, 'bin/wget'), 0o755);
+    const options = {cwd: root, encoding: 'utf8', env: {...process.env, NODE_PATH: '', TMPDIR: root,
+        PATH: path.join(root, 'bin') + path.delimiter + process.env.PATH, XDG_CACHE_HOME: root}};
+    for (const file of ['project-path.cjs', 'verify-cron-native.cjs', 'host-node'])
+        write('tests/' + file, fs.readFileSync(path.join(__dirname, file)));
+    write('src/app/code/MageLens/Compatibility/Test/Cli/compatibility.test.cjs', `
+const {test, magento, magerun} = require('../../../../../../../cli/support.cjs');
+test('Magento cron job', () => magento(['cron:run']));
+test('MageRun cron job', () => magerun(['sys:cron:run', 'probe']));
 `);
-    fs.writeFileSync(path.join(root, 'bin/fixture.cjs'), `
-const request = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
-process.stdout.write(JSON.stringify({code: request.tool === 'magerun' ? 2 : 0, stderr: '', stdout: JSON.stringify(request)}));
-`);
-    const write = (file, contents) => {
-        fs.mkdirSync(path.join(root, path.dirname(file)), {recursive: true});
-        fs.writeFileSync(path.join(root, file), contents);
-    };
-    return {root, write, run: () => spawnSync('bash', ['bin/cli-relay'], {
-        cwd: root, env: process.env, encoding: 'utf8', timeout: 5000,
-    }), results: () => JSON.parse(fs.readFileSync(path.join(root, 'coverage/cli-results.json'), 'utf8'))};
-}
+    write('bin/application-compose', '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> commands\n');
+    fs.chmodSync(path.join(root, 'bin/application-compose'), 0o755);
+    const result = spawnSync('bash', ['tests/host-node', 'tests/verify-cron-native.cjs'], options);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /PASS native Magento cron job\nPASS native MageRun cron job/);
+    const commands = fs.readFileSync(path.join(root, 'commands'), 'utf8');
+    assert.match(commands, /php bin\/magento .* cron:run\n/);
+    assert.match(commands, /php bin\/n98-magerun2.phar .* sys:cron:run probe\n/);
+    assert.ok(!fs.existsSync(path.join(root, 'node_modules')));
+    assert.deepEqual(fs.readdirSync(root).filter(name => name.startsWith('core-node.')), []);
+});
 
 test('CLI relay preserves arguments and routes runner-independent specs through the same PHP executor', t => {
     const fixture = suite(t);
@@ -52,12 +48,13 @@ test('CLI relay preserves arguments and routes runner-independent specs through 
     fixture.write('src/app/code/Example/Module/etc/module.xml', '<module name="Example_Module"/>');
     fixture.write('src/app/code/Example/Module/Test/Cli/example.test.cjs', `
 const assert = require('node:assert/strict');
+const {isCoverageId} = require('@magelens/core/browser-suite/v1/browser');
 const {test, magento} = require('../../../../../../../cli/support.cjs');
 test('module command', async () => {
     const args = ['cron:run', '--group=example', 'literal spaces " and $'];
     const result = await magento(args, {timeout: 7500});
     const {attempt, ...request} = JSON.parse(result.stdout);
-    assert.match(attempt, /^[a-f0-9]{32}$/);
+    assert.ok(isCoverageId(attempt));
     assert.deepEqual(request, {run: 'a'.repeat(32), tool: 'magento', args, timeout: 7500});
     process.stdout.write('Test diagnostics go to stderr.\\n');
 });
@@ -104,11 +101,11 @@ test('fails after a command', async () => {
 `);
     const result = fixture.run();
     assert.equal(result.status, 1, result.stderr || result.error?.message);
-    const sent = JSON.parse(fs.readFileSync(path.join(fixture.root, 'coverage/sent.json'), 'utf8'));
+    const sent = readJson(path.join(fixture.root, 'coverage/sent.json'));
     assert.equal(sent[0], sent[1]);
     assert.notEqual(sent[1], sent[2]);
     const attempts = fs.readdirSync(path.join(fixture.root, 'coverage/raw/attempts'))
-        .map(file => JSON.parse(fs.readFileSync(path.join(fixture.root, 'coverage/raw/attempts', file), 'utf8')));
+        .map(file => readJson(path.join(fixture.root, 'coverage/raw/attempts', file)));
     assert.deepEqual(attempts.map(attempt => [attempt.id, attempt.runner, attempt.spec, attempt.test, attempt.retry, attempt.outcome]).sort(),
         [[sent[0], 'cli', 'cli/e2e/attempts.test.cjs', ['runs two commands'], 0, 'passed'],
             [sent[2], 'cli', 'cli/e2e/attempts.test.cjs', ['fails after a command'], 0, 'failed']].sort());
@@ -133,9 +130,9 @@ test('runs next', async () => {
 });
 `);
     assert.equal(fixture.run().status, 1);
-    const sent = JSON.parse(fs.readFileSync(path.join(fixture.root, 'coverage/sent.json'), 'utf8'));
+    const sent = readJson(path.join(fixture.root, 'coverage/sent.json'));
     const attempts = Object.fromEntries(fs.readdirSync(path.join(fixture.root, 'coverage/raw/attempts'))
-        .map(file => JSON.parse(fs.readFileSync(path.join(fixture.root, 'coverage/raw/attempts', file), 'utf8')))
+        .map(file => readJson(path.join(fixture.root, 'coverage/raw/attempts', file)))
         .map(attempt => [attempt.test[0], attempt]));
     assert.deepEqual(sent, [attempts['fails while a second command is queued'].id, attempts['runs next'].id]);
     assert.deepEqual([attempts['fails while a second command is queued'].outcome, attempts['runs next'].outcome], ['failed', 'passed']);
@@ -159,9 +156,9 @@ test('runs next', async () => {
 });
 `);
     assert.equal(fixture.run().status, 0);
-    const sent = JSON.parse(fs.readFileSync(path.join(fixture.root, 'coverage/sent.json'), 'utf8'));
+    const sent = readJson(path.join(fixture.root, 'coverage/sent.json'));
     const attempts = Object.fromEntries(fs.readdirSync(path.join(fixture.root, 'coverage/raw/attempts'))
-        .map(file => JSON.parse(fs.readFileSync(path.join(fixture.root, 'coverage/raw/attempts', file), 'utf8')))
+        .map(file => readJson(path.join(fixture.root, 'coverage/raw/attempts', file)))
         .map(attempt => [attempt.test[0], attempt.id]));
     assert.deepEqual(sent, {first: attempts['starts a chain'], chained: attempts['starts a chain'], next: attempts['runs next']});
 });
@@ -232,11 +229,79 @@ test('native command', () => magento(['list']));
 test('named command', () => magerun(['sys:cron:run', 'example_job'], {expectedExitCode: 2}));
 `);
     const outdated = fixture.run();
-    assert.equal(outdated.status, 1, outdated.stderr || outdated.error?.message);
+    assert.equal(outdated.status, 125, outdated.stderr || outdated.error?.message);
     assert.match(outdated.stderr, /Rerun .\/install\.sh/);
     fixture.write('bin/n98-magerun2', '#!/bin/bash\n[[ "$MAGELENS_MAGERUN_PREPARE" == 1 ]] && touch prepared\n');
     fs.chmodSync(path.join(fixture.root, 'bin/n98-magerun2'), 0o755);
     const result = fixture.run();
     assert.equal(result.status, 0, result.stderr);
     assert.ok(fs.existsSync(path.join(fixture.root, 'prepared')));
+});
+
+for (const [failure, execution, exit] of [
+    ['unavailable PHP executor', 'process.exit(17)', 17],
+    ['missing response', '', 2],
+    ['unterminated frame', "process.stdout.write(JSON.stringify({code:0,stdout:'',stderr:''}))", 2],
+    ...[0x00, 0x0d, 0xff].map(byte => [`frame ending in byte ${byte} instead of LF`,
+        `process.stdout.write(JSON.stringify({code:0,stdout:'',stderr:''})); process.stdout.write(Buffer.from([${byte}]))`, 2]),
+    ['malformed JSON', "console.log('not json')", 2],
+    ['NUL-prefixed frame', "process.stdout.write('\\0'); console.log(JSON.stringify({code:0,stdout:'',stderr:''}))", 2],
+    ['invalid UTF-8', `process.stdout.write('{"code":0,"stdout":"'); process.stdout.write(Buffer.from([255])); console.log('","stderr":""}')`, 2],
+    ['forged close frame', "console.log(JSON.stringify({code:0,stdout:'',stderr:''}) + '\\rcomplete')", 2],
+    ['incomplete response', "console.log(JSON.stringify({code:0}))", 2],
+    ['timed out command', "console.log(JSON.stringify({code:124,stdout:'',stderr:''}))", 124],
+    ['interrupted command', "console.log(JSON.stringify({code:143,stdout:'',stderr:''}))", 143],
+    ['extra response', "console.log(JSON.stringify({code:0,stdout:'',stderr:''})); console.log('extra')", 2]
+]) test('command relay cannot complete after ' + failure, t => {
+    const fixture = suite(t);
+    fixture.write('cli/e2e/command.test.cjs', `
+const {test, magento} = require('../support.cjs');
+test('real command', () => magento(['list']));
+`);
+    fixture.write('bin/fixture.cjs', execution);
+    const child = fixture.run();
+    assert.equal(child.status, exit, child.stderr || child.error?.message);
+    const report = fixture.results();
+    assert.equal(report.status, exit === 143 ? 'interrupted' : 'infrastructure');
+    assert.equal(report.nativeExitCode, undefined);
+    assert.ok(report.infrastructureError);
+});
+
+test('the PHP wire encoding preserves Unicode stdout and escaped delimiters', t => {
+    const fixture = suite(t);
+    fixture.write('cli/e2e/command.test.cjs', `
+const {test, magento} = require('../support.cjs');
+test('Unicode output', async () => {
+    const response = await magento(['list']);
+    require('node:assert/strict').equal(response.stdout, '✓\\r\\n\\0');
+});
+`);
+    fixture.write('bin/fixture.cjs', String.raw`console.log('{"code":0,"stderr":"","stdout":"\\u2713\\r\\n\\u0000"}')`);
+    const child = fixture.run();
+    assert.equal(child.status, 0, child.stderr || child.error?.message);
+    assert.equal(fixture.results().commands, 1);
+});
+
+test('a late PHP command cannot publish even when a test caught its rejection', t => {
+    const fixture = suite(t);
+    fixture.write('cli/e2e/commands.test.cjs', `
+const {test, magento} = require('../support.cjs');
+test('genuine failure', async () => { await magento(['list']); throw new Error('ordinary assertion'); });
+test('detached', () => {
+    magento(['list']).then(() => magento(['break'])).catch(() => {});
+});
+`);
+    fixture.write('bin/fixture.cjs', `
+const request = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+if (request.args[0] === 'break') process.exit(125);
+console.log(JSON.stringify({code:0,stdout:'',stderr:''}));
+`);
+    const child = fixture.run();
+    assert.equal(child.status, 125, child.stderr || child.error?.message);
+    const report = fixture.results();
+    assert.equal(report.status, 'infrastructure');
+    assert.equal(report.commands, 2);
+    assert.equal(report.totalFailed, 1);
+    assert.match(child.stderr, /ordinary assertion/);
+    assert.match(child.stderr, /125/);
 });

@@ -7,6 +7,7 @@
 declare(strict_types=1);
 namespace MageLens\XmlCoverage;
 
+use function MageLens\Core\PhpCoverage\V1\assertContract as verify;
 use Magento\Framework\Component\ComponentRegistrar;
 use Magento\Ui\Config\Reader;
 
@@ -64,9 +65,9 @@ final class UiProofReads
 function verifyUiEvidence(array $files, string $mode, string $run, bool $repeat): void
 {
     LayoutRuntimeHooks::assertHealthy();
-    \verify(!(new \ReflectionProperty(Recorder::class, 'errors'))->getValue(), 'Native UI collector reported an error');
+    verify(!(new \ReflectionProperty(Recorder::class, 'errors'))->getValue(), 'Native UI collector reported an error');
     $cold = $mode === '--collect' && !$repeat;
-    \verify(UiProofReads::$names === ($cold ? array_map(static fn(string $name): string => 'magelens_ui_probe_' . $name . '.xml',
+    verify(UiProofReads::$names === ($cold ? array_map(static fn(string $name): string => 'magelens_ui_probe_' . $name . '.xml',
         ['listing', 'form', 'provider_throws', 'provider_catches']) : []), 'Unexpected native configuration reads: ' . json_encode(UiProofReads::$names));
     UiProofReads::$names = [];
 
@@ -114,15 +115,15 @@ function verifyUiEvidence(array $files, string $mode, string $run, bool $repeat)
     $outcomes = [];
     foreach ($events as $event) {
         $item = $byId[$event['id']] ?? throw new \RuntimeException('Evidence refers to an unknown original declaration');
-        \verify($event['area'] === 'adminhtml' && !str_contains($item['path'], 'unopened'), 'Evidence from an unopened screen or wrong area');
-        \verify(!$cacheOnly || $event['outcome'] === 'cache-only', 'Cache-only proof received native credit');
+        verify($event['area'] === 'adminhtml' && !str_contains($item['path'], 'unopened'), 'Evidence from an unopened screen or wrong area');
+        verify(!$cacheOnly || $event['outcome'] === 'cache-only', 'Cache-only proof received native credit');
         $outcomes[$event['id']][$event['type']][] = $event['outcome'];
     }
     $expected = [];
     $failures = [];
     foreach ($cases as [$source, $identity, $line, $effects]) {
         $ids = array_keys(array_filter($byId, static fn(array $item): bool => $item['source'] === $source && $item['path'] === $identity));
-        \verify(count($ids) === 1 && $byId[$ids[0]]['startLine'] === $line, 'Wrong original declaration or line for ' . $source . ' ' . $identity);
+        verify(count($ids) === 1 && $byId[$ids[0]]['startLine'] === $line, 'Wrong original declaration or line for ' . $source . ' ' . $identity);
         foreach ($effects as $effect => $outcome) {
             if ($cacheOnly) $outcome = $effect === $delivered ? null : 'cache-only';
             $actual = $outcomes[$ids[0]][$effect] ?? [];
@@ -133,7 +134,7 @@ function verifyUiEvidence(array $files, string $mode, string $run, bool $repeat)
             $expected[$ids[0]][$effect] = $outcome === 'observed' ? 'covered' : 'uncovered';
         }
     }
-    \verify(!$failures, "Wrong native UI outcomes:\n" . implode("\n", $failures));
+    verify(!$failures, "Wrong native UI outcomes:\n" . implode("\n", $failures));
     if (!$repeat) {
         $directory = '/coverage/raw/xml-ui/' . $run;
         if (!is_dir($directory)) mkdir($directory, 0770, true);

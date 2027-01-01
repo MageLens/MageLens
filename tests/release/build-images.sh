@@ -39,7 +39,7 @@ for kind in $image_kinds; do
             --label "org.magelens.inputs=$fingerprint" --label "org.opencontainers.image.source=$release_source" \
             --build-arg "PHP_IMAGE=$APPLICATION_PHP_IMAGE" --build-arg "EXPECTED_PHP_VERSION=$PHP_VERSION" \
             --build-arg "OPENTELEMETRY_VERSION=$OPENTELEMETRY_VERSION" --build-arg "OPENTELEMETRY_SHA256=$OPENTELEMETRY_SHA256" \
-            --build-arg CORE_VERSION --build-arg CORE_SHA512 .
+            --build-arg CORE_VERSION --build-arg CORE_ARCHIVE_URL --build-arg CORE_SHA512 .
         docker run --rm --entrypoint php \
             --mount "type=bind,source=$TESTS_ROOT,target=/tests,readonly" \
             "$image" -d pcov.directory=/tmp -d pcov.exclude= /tests/php-report.test.php
@@ -54,7 +54,8 @@ for kind in $image_kinds; do
         [[ "$runner" != cypress ]] || checks=(--cypress-regressions)
         bash "$TESTS_ROOT/runner-container.sh" "$image" ${checks[@]+"${checks[@]}"}
         if [[ "$runner" == cypress ]]; then
-            node -e 'require("@magelens/core/browser-runner").verifyRegressions(require("./coverage/cypress-runner-results.json"))'
+            node -e 'const {readJson} = require("@magelens/core/shared-coverage/v1/data");
+                require("@magelens/core/browser-runner").verifyRegressions(readJson("./coverage/cypress-runner-results.json"))'
         fi
     fi
     [[ "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" == "$MAGELENS_IMAGE_PLATFORM" ]] || fail 'Image architecture does not match the builder.'

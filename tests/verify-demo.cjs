@@ -1,11 +1,11 @@
-// SPDX-FileCopyrightText: Private Entrepreneur Vitalii Boiko
+// Copyright (c)  MageLens
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
 // Optional regression checks for the bundled demonstration suite.
+const {readJson: read} = require('@magelens/core/shared-coverage/v1/data');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
-const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const php = read('coverage/php/coverage-summary.json');
 const js = read('coverage/js/coverage-summary.json');
 const templates = read('coverage/templates/coverage-summary.json');

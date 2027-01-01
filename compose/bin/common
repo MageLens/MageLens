@@ -7,10 +7,17 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
 source "$ROOT/bin/dependencies"
-load_dependencies "$ROOT/dependencies.yaml"
+load_dependencies "$ROOT/dependencies.yaml" || {
+    echo 'Unable to load dependencies.yaml. Verify the pins, network access and Core bootstrap cache.' >&2
+    exit 1
+}
+if [[ -n ${CORE_CHECK_STATE:-} ]]; then
+    source_core coverage-command/v1/command.sh
+    CORE_INITIAL_STATE=$(core_installation_state)
+fi
 export LOCAL_UID=$(id -u) LOCAL_GID=$(id -g)
 export MAGELENS_CHECKOUT=$(pwd -P)
-MAGELENS_RUNTIME_VERSION=9
+MAGELENS_RUNTIME_VERSION=11
 MAGELENS_THEME=luma MAGELENS_RUNNER=cypress MAGELENS_PLATFORM=magento
 unsupported_legacy_hyva() {
     printf '%s\n' 'Legacy non-CSP Hyva (--nocsp / hyva-legacy) is no longer supported.' \
@@ -64,14 +71,18 @@ legacy_php_series() {
 }
 
 unset MAGELENS_MODE
+legacy_runner=''
 if [[ -f .runtime/install-profile ]]; then
-    read -r MAGELENS_THEME MAGELENS_RUNNER MAGELENS_PLATFORM saved_php saved_mode extra < .runtime/install-profile
+    declare -F core_read_projection >/dev/null || source_core coverage-command/v1/command.sh
+    core_read_projection .runtime/install-profile MAGELENS_THEME MAGELENS_RUNNER MAGELENS_PLATFORM saved_php saved_mode extra
+    legacy_runner=$MAGELENS_RUNNER
     # Profiles created before the Fast/Debug selection were installed in developer mode.
     MAGELENS_MODE=${saved_mode:-debug}
     # Profiles created before Mage-OS support contain just the theme and runner.
     MAGELENS_PLATFORM=${MAGELENS_PLATFORM:-magento}
     [[ "$MAGELENS_THEME" != hyva-legacy ]] || unsupported_legacy_hyva
-    [[ "$MAGELENS_THEME" == luma || "$MAGELENS_THEME" == hyva ]] && [[ "$MAGELENS_RUNNER" == cypress || "$MAGELENS_RUNNER" == playwright ]] && [[ "$MAGELENS_PLATFORM" == magento || "$MAGELENS_PLATFORM" == mageos ]] && [[ "$MAGELENS_MODE" == fast || "$MAGELENS_MODE" == debug ]] && [[ -z "${extra:-}" ]] && { [[ -z "$saved_php" ]] || valid_php_series "$saved_php"; } \
+    CORE_REQUIRE_LEGACY_RUNNER=1 core_read_environment .runtime/coverage-profile "$legacy_runner" MAGELENS_RUNNER || { echo 'Invalid .runtime/install-profile.' >&2; exit 1; }
+    [[ "$MAGELENS_THEME" == luma || "$MAGELENS_THEME" == hyva ]] && [[ "$MAGELENS_PLATFORM" == magento || "$MAGELENS_PLATFORM" == mageos ]] && [[ "$MAGELENS_MODE" == fast || "$MAGELENS_MODE" == debug ]] && [[ -z "${extra:-}" ]] && { [[ -z "$saved_php" ]] || valid_php_series "$saved_php"; } \
         || { printf 'Invalid .runtime/install-profile.\n' >&2; exit 1; }
     if [[ -n "$saved_php" ]]; then
         select_php "$saved_php"
@@ -91,7 +102,14 @@ select_platform
 export MAGELENS_THEME MAGELENS_RUNNER
 dc() {
     source "$ROOT/bin/compose-project"
-    resolve_compose_command_project "$@" || return 1
+    core_dispatch_compose resolve_compose_project verify_compose_project_checkout run_dc "$@"
+}
+dc_probe() {
+    source "$ROOT/bin/compose-project"
+    MAGELENS_PHP_IMAGE="$APPLICATION_PHP_IMAGE" core_compose_runner_probe resolve_compose_project \
+        verify_compose_project_checkout "$ROOT" node_modules "$ROOT/.runtime/compose.images.yaml" "$@"
+}
+run_dc() {
     # PHP is rebuilt from the upstream recipe on the pinned official security
     # release. Other service images are inherited directly by Compose.
     local sources=() images=()
@@ -100,18 +118,11 @@ dc() {
     if [[ -f "$ROOT/src/.magelens-markshust" ]]; then sources+=(-f "$ROOT/docker/markshust.yaml"); fi
     MAGELENS_PHP_IMAGE="$APPLICATION_PHP_IMAGE" docker compose --project-directory "$ROOT" -f "$ROOT/compose.yaml" ${sources[@]+"${sources[@]}"} ${images[@]+"${images[@]}"} "$@"
 }
-say() { printf '\n==> %s\n' "$*"; }
-fail() { printf '\nError: %s\n' "$*" >&2; exit 1; }
+say() { core_say "$@"; }
+fail() { core_fail "$@"; }
 download_with_retry() {
-    local magelens_download_attempt magelens_download_status
-    for magelens_download_attempt in 1 2 3 4; do
-        if "$@"; then return 0; else magelens_download_status=$?; fi
-        # An interrupted command must not start another download.
-        [[ "$magelens_download_status" != 130 && "$magelens_download_status" != 143 ]] || return "$magelens_download_status"
-        (( magelens_download_attempt < 4 )) || return "$magelens_download_status"
-        printf 'Download failed (status %s); retrying in %s seconds (%s/4).\n' "$magelens_download_status" "$((magelens_download_attempt * 5))" "$((magelens_download_attempt + 1))" >&2
-        sleep "$((magelens_download_attempt * 5))"
-    done
+    declare -F core_download_with_retry >/dev/null || load_coverage_command || return 1
+    core_download_with_retry "$@"
 }
 start_dependencies() {
     if ! dc up -d --wait --wait-timeout 180 db redis opensearch runner; then
@@ -137,30 +148,27 @@ start_php_for_setup() {
         fail 'PHP-FPM could not start. See its health-check results and container logs above.'
     fi
 }
-validate_record_storage() {
-    case ${MAGELENS_RECORDS:-} in
-        ''|raw|compressed) ;;
-        *) fail 'MAGELENS_RECORDS must be raw or compressed.' ;;
-    esac
+load_coverage_command() {
+    source_core coverage-command/v1/command.sh
 }
-prepare_output_directories() {
+validate_record_storage() {
+    core_check_record_storage "${MAGELENS_RECORDS:-}" MAGELENS_RECORDS
+}
+check_output_directories() {
     local directory
     # The adapter runner writes through these mounts and deletes old results there.
     for directory in coverage .nyc_output cypress cypress/screenshots cypress/downloads; do
         [[ ! -L "$directory" ]] || fail "The output directory $directory must not be a symlink."
     done
+}
+prepare_output_directories() {
+    check_output_directories
     mkdir -p coverage .nyc_output cypress/screenshots cypress/downloads
 }
 preflight() {
-    command -v docker >/dev/null || fail 'Install Docker with Compose v2.24.4 or newer, then rerun ./install.sh.'
-    docker info >/dev/null 2>&1 || fail 'Docker is unavailable. Start Docker and ensure your user can run docker info.'
-    local version
-    version=$(docker compose version --short | sed 's/^v//')
-    [[ "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+) ]] || fail 'Cannot determine Docker Compose version.'
-    (( BASH_REMATCH[1] > 2 || (BASH_REMATCH[1] == 2 && (BASH_REMATCH[2] > 24 || (BASH_REMATCH[2] == 24 && BASH_REMATCH[3] >= 4))) )) || fail 'Docker Compose v2.24.4+ is required for upstream service overrides.'
+    declare -F core_docker_preflight >/dev/null || load_coverage_command || return 1
+    core_docker_preflight
 }
 lock_workflow() {
-    mkdir -p .runtime
-    mkdir .runtime/workflow.lock 2>/dev/null || fail 'Another install/coverage run is active. If interrupted, remove .runtime/workflow.lock after checking Docker.'
-    trap 'rmdir "$ROOT/.runtime/workflow.lock"' EXIT
+    core_lock_checkout "$ROOT"
 }

@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
-// Self-contained because Playwright serializes this function into each document.
-function installUiBrowserObserver(scope, win = window) {
+const {isCoverageId} = require('@magelens/core/browser-suite/v1/browser');
+
+// Playwright passes the Core predicate explicitly in the serialized document script.
+function installUiBrowserObserver(scope, win = window, validId = isCoverageId) {
     if (win.__mageLensUiEffects) return;
 
     const document = win.document;
-    const token = /^[a-f0-9]{32}$/;
     const componentName = /^[A-Za-z0-9_:#.\/-]{1,230}$/;
     const entries = new Map();
     const origins = new WeakMap();
@@ -22,11 +23,11 @@ function installUiBrowserObserver(scope, win = window) {
 
     function httpResponse(xhr) {
         const response = xhr?.status === 200 && xhr.getResponseHeader?.('X-MageLens-Response');
-        return token.test(response) ? response : null;
+        return validId(response) ? response : null;
     }
 
     function record(type, identity, response) {
-        if (!token.test(response) || !Object.hasOwn(scope, identity) || !scope[identity].includes(type)) return;
+        if (!validId(response) || !Object.hasOwn(scope, identity) || !scope[identity].includes(type)) return;
         entries.set([type, identity, response].join(' '), {type, identity, response, candidate: true});
     }
 
@@ -185,7 +186,7 @@ function installUiBrowserObserver(scope, win = window) {
         // Magento loads RequireJS as an external script. Its load event runs
         // before AMD consumers, alongside the template collector's loader hook.
         function attach() {
-            if (typeof win.requirejs !== 'function' || !token.test(documentResponse())) return;
+            if (typeof win.requirejs !== 'function' || !validId(documentResponse())) return;
             document.removeEventListener('load', attach, true);
             observeRequireJs(win.requirejs);
         }

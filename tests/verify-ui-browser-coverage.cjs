@@ -2,22 +2,22 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const {projectFile} = require('./project-path.cjs');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const {readXmlJson} = require(projectFile('bin/xml-report/json.cjs'));
-const {listingEffects, formEffects, fields, columns, provider, proofDirectory, responseId, initialDisabled} =
+const {listingEffects, formEffects, fields, columns, provider, proofDirectory, isCoverageId, initialDisabled} =
     require('./fixtures/ui-module/module/Test/Browser/journey.cjs');
 
 const result = readXmlJson('coverage/xml/coverage.json', {omit: ['requests']});
 assert.equal(result.complete, true);
 assert.equal(result.sourcesUnchanged, true);
 assert.deepEqual(result.collectorErrors, []);
-const readProof = name => JSON.parse(fs.readFileSync(`${proofDirectory}/${name}.json`));
+const readProof = name => readJson(`${proofDirectory}/${name}.json`);
 const grid = readProof('grid');
 const form = readProof('form');
 const responses = [grid.navigation, grid.initial, grid.asc, grid.desc, form.navigation, form.delivery];
-for (const response of responses) assert.match(response, responseId);
+for (const response of responses) assert.ok(isCoverageId(response));
 assert.equal(new Set(responses).size, responses.length);
 
 const declarations = result.files
@@ -37,7 +37,7 @@ function evidence(identity, type, overlay = false) {
     for (const event of matching) {
         assert.equal(event.area, 'adminhtml');
         assert.equal(event.run, result.run);
-        assert.match(event.request, responseId);
+        assert.ok(isCoverageId(event.request));
         const anchor = type === 'ui-reloaded' ? 'ui-provider-executed' : 'ui-delivered';
         assert.ok(item.evidence.some(entry => entry.type === anchor && entry.request === event.request),
             `${identity} ${type} has matching native response evidence`);

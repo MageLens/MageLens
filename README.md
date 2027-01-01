@@ -91,6 +91,8 @@ On macOS with Apple Silicon (Intel Macs are not supported), run the commands wit
 
 Each installation includes its selected runner and browser, with the same live viewer for Cypress and Playwright. Both run entirely in Docker. The installer saves the platform, theme, runner and mode. `./bin/run-coverage` uses those selections and stops if Magento’s mode differs. Repeat the theme, runner and mode flags when reinstalling; without a platform flag, the installer keeps the saved platform. The defaults for new installations are Mage-OS, Luma, Cypress and Fast mode.
 
+To switch runners or repair a runner mismatch, rerun `./install.sh` with `--runner=cypress` or `--runner=playwright` and the original installation options, including `--demo` for a demo. If the saved platform, installation kind or checkout is unclear, restore this checkout's verified profile backup first. Keep the existing Docker project and database.
+
 Automated browser scenarios disable page-change animations for consistent navigation on both platforms.
 
 Mage-OS is downloaded from its public Composer repository without Magento Marketplace keys. Use a separate directory and Docker project for each platform; `--mageos` and `--magento` do not convert an existing installation.
@@ -220,7 +222,7 @@ By default, the installer adds the domain to your hosts file and uses Mark Shust
 
 PHP coverage excludes emitted HTML and inline JavaScript. Template warnings identify unsupported directives, scripts or PHP-generated output. When a warning is present, the template percentage covers only the parts MageLens can measure.
 
-After a successful run, open the URL printed by `./bin/run-coverage` for the combined view. It uses your configured Magento storefront URL and serves the complete report through `pub/media/coverage`. You can also open `coverage/index.html` directly on your machine. A successful full run refreshes the test, PHP, JavaScript, template and XML SVG badges in `coverage/badges/`. Pass `--update-readme` to update the badge section in this README. The combined index and `coverage/summary.json` include the XML percentage. Failed tests do not stop the run: the report and badges are still published with the test results, and `./bin/run-coverage` then exits with an error naming the failed suites.
+After a successful run, open the URL printed by `./bin/run-coverage` for the combined view. It uses your configured Magento storefront URL and serves the complete report through `pub/media/coverage`. You can also open `coverage/index.html` directly on your machine. A successful full run refreshes the test, PHP, JavaScript, template and XML SVG badges in `coverage/badges/`. Pass `--update-readme` to update the badge section in this README. The combined index and `coverage/summary.json` include the XML percentage. Completed suites with failed tests still publish the report and badges. `./bin/run-coverage` then exits with an error naming the failed suites. Interruptions, a broken CLI relay or inconsistent execution results prevent publication and leave the README unchanged.
 
 To share coverage, run `./bin/export-coverage` and send only **`coverage/share.html`**. This standalone report contains coverage metrics and project-relative file paths. Keep the full `coverage/` directory private because it contains raw requests and test fixture data. [Export options](compose/docs/coverage.md#reports-and-artifacts)
 

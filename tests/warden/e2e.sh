@@ -257,8 +257,7 @@ if "${warden_coverage[@]}" > "$project/failing.log" 2>&1; then
     exit 1
 fi
 rm "$module/$specs/$failing"
-node -e 'const r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
-    if (r.totalFailed !== 1 || r.totalPassed !== 1) process.exit(1);' "$coverage/$runner-results.json"
+bash "$root/tests/host-node" "$root/tests/warden/verify.cjs" --failed "$coverage/$runner-results.json" 1
 [[ -s "$coverage/index.html" ]]
 if [[ $runner == cypress ]]; then
     [[ -n $(find "$root/compose/cypress/screenshots" -name '*.png' -print -quit) ]]
@@ -299,4 +298,4 @@ check_store
 run_php php "${module#web/}/Test/MageLens/hooks.php" check-clean
 echo 'Warden completed normal teardown after the project reservation was released.'
 cd "$root/compose"
-node "$root/tests/warden/verify.cjs" "$project/$module" "$runner"
+bash "$root/tests/host-node" "$root/tests/warden/verify.cjs" "$project/$module" "$runner"

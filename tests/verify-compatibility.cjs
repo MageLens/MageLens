@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson: read} = require('@magelens/core/shared-coverage/v1/data');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
-const read = file => JSON.parse(fs.readFileSync(file));
 const php = read('coverage/php/coverage-summary.json');
 const js = read('coverage/js/coverage-summary.json');
 const templates = read('coverage/templates/coverage-summary.json');
@@ -119,7 +119,7 @@ assert.ok(probe.covered > 0 && probe.covered < probe.total, 'The fixture module 
 // The markup probe rejects requests without the test session; that branch never runs.
 assert.ok(query("SELECT start_line FROM uncovered_records WHERE file_path = 'app/code/MageLens/Compatibility/Controller/Index/Markup.php' AND metric = 'lines'").length > 0);
 // Attribution in the database answers which test ran a file, here the late controller of the first compatibility test.
-assert.equal(query('SELECT COUNT(*) AS attempts FROM attempts')[0].attempts, JSON.parse(fs.readFileSync('coverage/attribution/index.json', 'utf8')).attempts.length);
+assert.equal(query('SELECT COUNT(*) AS attempts FROM attempts')[0].attempts, read('coverage/attribution/index.json').attempts.length);
 assert.deepEqual(query("SELECT DISTINCT test_name FROM record_attempts WHERE file_path = 'app/code/MageLens/Compatibility/Controller/Index/Late.php'")
     .map(row => row.test_name.split(' › ').at(-1)), ['collects real PHP, JavaScript and template execution']);
 database.close();

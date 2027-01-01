@@ -9,50 +9,10 @@
 declare(strict_types=1);
 use MageLens\Core\PhpCoverage\V1 as Php;
 
-require dirname(__DIR__) . '/node_modules/@magelens/core/php-coverage/v1/index.php';
+require dirname(__DIR__) . '/node_modules/@magelens/core/php-coverage/v1/collection-contract.php';
 require (require __DIR__ . '/project-root.php') . '/docker/php/coverage-validation.php';
-function check(bool $condition, string $message): void
-{
-    if (!$condition) throw new RuntimeException($message);
-}
-$collection = new Php\Collection();
-$run = str_repeat('a', 32);
-file_put_contents('/coverage/run.json', json_encode(['id' => $run]));
-file_put_contents('/coverage/collector.json', '{}');
-$collection->start();
-$held = $collection->acquire($run);
-$exec = proc_open([PHP_BINARY, '-r', 'echo "ready\n"; flush(); fgets(STDIN);'], [
-    0 => ['pipe', 'r'], 1 => ['pipe', 'w'],
-], $execPipes);
-check(trim(fgets($execPipes[1])) === 'ready', 'Background process did not exec');
-fclose($held);
-$probe = fopen('/pcov-state/collection.lock', 'c+');
-check(flock($probe, LOCK_EX | LOCK_NB), 'Background process inherited the collection lock');
-fclose($probe);
-fclose($execPipes[0]);
-fclose($execPipes[1]);
-check(proc_close($exec) === 0, 'Background process failed');
-check(file_get_contents('/coverage/.active-run') === $run, 'Collection did not start');
-$child = proc_open([PHP_BINARY, '-r', <<<'PHP'
-$lock=fopen('/pcov-state/collection.lock','c+');
-flock($lock, LOCK_SH);
-echo "locked\n"; flush();
-usleep(300000);
-file_put_contents('/coverage/export-finished', 'yes');
-fclose($lock);
-PHP], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-check(trim(fgets($pipes[1])) === 'locked', 'Request did not acquire collection lock');
-$collection->stop();
-check(is_file('/coverage/export-finished'), 'Reporting raced ahead of an active request');
-check(!is_file('/coverage/.active-run'), 'Collection remained active');
-foreach ($pipes as $pipe) fclose($pipe);
-check(proc_close($child) === 0, 'Request simulation failed');
-$collection->stop();
-$run = str_repeat('b', 32);
-file_put_contents('/coverage/run.json', json_encode(['id' => $run]));
-$collection->start();
-check(file_get_contents('/coverage/.active-run') === $run, 'Next run retained the old token');
-$collection->stop();
+use function MageLens\Core\PhpCoverage\V1\assertContract as check;
+$run = Php\assertCollectionLifecycle('/coverage', '/pcov-state');
 file_put_contents('/coverage/known.error', 'Cached Admin structure differs from current XML provenance; use --refresh-cache');
 file_put_contents('/coverage/private.error', 'Exception containing private-password and /private/shop/customer@example.test');
 $failure = coverageCollectionFailureSummary(['/coverage/known.error', '/coverage/private.error']);
@@ -75,9 +35,9 @@ recordCoverageValidation($descriptor, 'xmlCollection', $reason);
 recordCoverageValidation($descriptor, 'php', 'Deployment changed');
 recordCoverageValidation($descriptor, 'xml', 'Manifest changed');
 foreach (['php', 'xml'] as $gate) {
-    coverageValidation(json_decode(file_get_contents('/coverage/run.json'), true), $gate, null);
+    coverageValidation(Php\readJson('/coverage/run.json'), $gate, null);
 }
-$descriptor = json_decode(file_get_contents('/coverage/run.json'), true);
+$descriptor = Php\readJson('/coverage/run.json');
 check($descriptor === ['id' => $run, 'incomplete' => ['xmlCollection' => $reason]]
     && str_contains($reason, 'Configuration changed during collection') && !str_contains($reason, 'private'),
     'Only the sanitized XML collector diagnosis must survive successful revalidation');
@@ -90,8 +50,9 @@ file_put_contents("$raw/request.xml-error", 'Configuration changed during collec
 $child = proc_open([PHP_BINARY, '-r', <<<'PHP'
 require $argv[2];
 require $argv[1] . '/coverage-validation.php';
-$descriptor = json_decode(file_get_contents('/coverage/run.json'), true);
-coverageReportRecords($descriptor, 'raw');
+MageLens\Core\PhpCoverage\V1\reportCoverage(
+    static fn() => throw new RuntimeException('Deployment inspection ran before PHP collection checks'),
+    commands: true, beforeMerge: 'coverageXmlCollection', failed: 'coverageFailedRecords');
 PHP, (require __DIR__ . '/project-root.php') . '/docker/php',
     dirname(__DIR__) . '/node_modules/@magelens/core/php-coverage/v1/index.php'], [2 => ['pipe', 'w']], $pipes);
 $diagnostic = stream_get_contents($pipes[2]);
@@ -99,7 +60,7 @@ fclose($pipes[2]);
 check(proc_close($child) === 65, 'A PHP collection failure must allow private browser reporting');
 check(str_contains($diagnostic, 'Native PCOV export failed') && str_contains($diagnostic, 'Configuration changed during collection')
     && !str_contains($diagnostic, 'private-'), 'Both collector diagnostics must contain only safe collection reasons');
-$descriptor = json_decode(file_get_contents('/coverage/run.json'), true);
+$descriptor = Php\readJson('/coverage/run.json');
 check(str_contains($descriptor['incomplete']['phpCollection'], 'Native PCOV export failed')
     && str_contains($descriptor['incomplete']['xmlCollection'], 'Configuration changed during collection')
     && !str_contains(json_encode($descriptor), 'private-'), 'Both sanitized failures must reach the shard checker');
@@ -161,4 +122,4 @@ check($refused('compressed') === 'PHP records do not match the run storage: comp
 mkdir('/coverage/raw-records');
 touch('/coverage/raw-records/a.pcov');
 check(Php\recordPaths('/coverage/raw-records', null) === ['a' => '/coverage/raw-records/a.pcov'], 'Raw records must be listed by name');
-echo "PASS: reporting waits for active requests; closing is idempotent; new runs use fresh tokens.\n";
+echo "PASS: sanitized diagnostics and record storage.\n";

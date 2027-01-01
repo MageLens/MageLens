@@ -7,6 +7,7 @@
 declare(strict_types=1);
 namespace MageLens\XmlCoverage;
 
+use MageLens\Core\PhpCoverage\V1 as Php;
 use Magento\Framework\App\ObjectManager\ConfigLoader\Compiled;
 use Magento\Framework\Component\ComponentRegistrar;
 use Magento\Framework\ObjectManager\Config\Reader\Dom;
@@ -121,7 +122,8 @@ final class CompiledProvenance
     {
         $path = BP . '/' . self::STAMP;
         if (!is_file($path)) return null;
-        $stamp = json_decode(file_get_contents($path), true, flags: JSON_THROW_ON_ERROR);
+        require_once '/opt/php-coverage/index.php';
+        $stamp = Php\readJson($path);
         if ($stamp !== ['schema' => self::SCHEMA, 'inputs' => self::inputs($providers), 'metadata' => self::metadata($areas)]) {
             throw new \RuntimeException('Compiled DI provenance is stale. Rerun ./bin/deploy-production for fresh production coverage.');
         }

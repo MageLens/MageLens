@@ -49,7 +49,7 @@ for kind in php "runner-$MAGELENS_RUNNER"; do
         pull_error=$(cat "$pull_error_file")
         rm -f "$pull_error_file"
         printf '%s\n' "$pull_error" >&2
-        [[ "$pull_status" != 130 && "$pull_status" != 143 ]] || exit "$pull_status"
+        core_interrupted_exit "$pull_status" && exit "$pull_status"
         # A registry failure alone never permits a source fallback. Re-fetch the
         # canonical manifest and require intentional expiration of this release.
         pull_error_lower=$(printf '%s' "$pull_error" | tr '[:upper:]' '[:lower:]')

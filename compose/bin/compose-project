@@ -12,86 +12,13 @@ if ! declare -F core_resolve_compose_project >/dev/null; then
     source_core compose-project/v1/index.sh || return 1
 fi
 
-# Before runtime pins, the saved .env name identified the installed database.
-# Resolve without shell overrides, keeping the selection if no name was saved.
-check_legacy_compose_project() {
-    local selected=$1 pin=$2 COMPOSE_PROJECT_NAME=''
-    core_resolve_compose_project "$ROOT/.env" "$pin" "$selected" || return 1
-    if [[ "$selected" != "$COMPOSE_PROJECT_NAME" ]]; then
-        printf 'This installation uses Compose project "%s". Refusing to switch to "%s" and different database volumes. Keep COMPOSE_PROJECT_NAME=%s or install in a separate directory.\n' \
-            "$COMPOSE_PROJECT_NAME" "$selected" "$COMPOSE_PROJECT_NAME" >&2
-        return 1
-    fi
-}
-
 resolve_compose_project() {
-    local pin="$ROOT/.runtime/compose-project-name"
-    core_resolve_compose_project "$ROOT/.env" "$pin" magelens "${1:-}" || return 1
-    if [[ ! -e "$pin" && ( -f "$ROOT/.runtime/installed" || -f "$ROOT/.runtime/install-profile" ) ]]; then
-        check_legacy_compose_project "$COMPOSE_PROJECT_NAME" "$pin"
-    fi
+    core_resolve_compose_project "$ROOT/.env" "$ROOT/.runtime/compose-project-name" magelens "${1:-}" \
+        "$ROOT/.runtime/installed" "$ROOT/.runtime/install-profile"
 }
 
 verify_compose_project_checkout() {
     core_verify_compose_checkout "$ROOT" dbdata io.magelens.checkout "${1:-}"
-}
-
-# Only consume values for the active command. In particular, -w means
-# --watch for up but --workdir for run.
-compose_option_takes_value() {
-    case "$2" in
-        -p|--project-name|--ansi|--env-file|-f|--file|--parallel|--profile|--progress|--project-directory|--pull) return 0 ;;
-        --attach|--no-attach|--exit-code-from|--scale|-t|--timeout|--wait-timeout) [[ "$1" == up ]] ;;
-        --cap-add|--cap-drop|--entrypoint|-e|--env|--env-from-file|-l|--label|--name|--publish|-u|--user|-v|--volume|-w|--workdir)
-            [[ "$1" == run ]] ;;
-        *) return 1 ;;
-    esac
-}
-
-# Stop at the run service. Its own --help and --dry-run are ordinary arguments.
-compose_read_only_request() {
-    local command='' dry_run=false help=false option
-    local enabled='^(1|t|T|true|True|TRUE)$'
-    while (( $# )); do
-        option=$1
-        # Split bundled switches only until a value-taking option (run -wh sets workdir to h).
-        while [[ "$option" == -[a-zA-Z]?* && "${option:2:1}" != = ]]; do
-            case "$option" in
-                -h*) help=true ;;
-                -w*) [[ "$command" == up ]] || break ;;
-                -[dViTPqy]*) ;;
-                *) break ;;
-            esac
-            option="-${option:2}"
-        done
-        case "$option" in
-            --dry-run) dry_run=true ;;
-            --dry-run=*) dry_run=${option#*=} ;;
-            -h|--help) help=true ;;
-            -h=*|--help=*) help=${option#*=} ;;
-            --) break ;;
-            -*)
-                if compose_option_takes_value "$command" "$option"; then
-                    (( $# > 1 )) || break
-                    shift
-                fi ;;
-            *)
-                [[ "$command" != run ]] || break
-                command=${command:-$1} ;;
-        esac
-        shift
-    done
-    [[ "$dry_run" =~ $enabled || "$help" =~ $enabled ]]
-}
-
-verify_compose_read_only_request() {
-    verify_compose_project_checkout
-}
-
-resolve_compose_command_project() {
-    local verify=verify_compose_project_checkout
-    if compose_read_only_request "$@"; then verify=verify_compose_read_only_request; fi
-    core_check_compose_command resolve_compose_project "$verify" "$@"
 }
 
 save_compose_project() {

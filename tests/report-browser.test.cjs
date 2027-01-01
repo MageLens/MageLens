@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson, jsonReader} = require('@magelens/core/shared-coverage/v1/data');
 const {projectFile} = require('./project-path.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
@@ -9,12 +10,13 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
+const contract = require('@magelens/core/istanbul-coverage/v1/contract');
 const {execFileSync, spawnSync} = require('node:child_process');
-const {createHash} = require('node:crypto');
+const {digest} = require('@magelens/core/istanbul-coverage/v1/artifacts');
 const {DatabaseSync} = require('node:sqlite');
 const {createInstrumenter} = require('istanbul-lib-instrument');
 const {prepare} = require(projectFile('bin/prepare.cjs'));
-const {browserReport} = require('./browser-results.cjs');
+const {suiteReport: browserReport} = require('@magelens/core/coverage-command/v1/completion-contract');
 const {suiteOutcome} = require(projectFile('bin/check-coverage-inputs.cjs'));
 const {createMeasurer} = require(projectFile('bin/measure.cjs'));
 const {writeAttribution} = require(projectFile('bin/report-attribution.cjs'));
@@ -47,7 +49,7 @@ function coverage(file) {
     return instrumenter.lastFileCoverage();
 }
 
-function browserResults(run, statuses = ['passed'], status = 0) {
+function browserResults(run, statuses = ['passed'], status = 0, {historical = false} = {}) {
     if (statuses.includes('passed') && !status) {
         const id = newAttemptId();
         startAttempt({id, runner: run.runner, spec: 'shop.js', test: ['opens the cart']});
@@ -55,8 +57,28 @@ function browserResults(run, statuses = ['passed'], status = 0) {
         if (run.runner === 'playwright') fs.writeFileSync(playwrightSnapshot(id), '{}');
     }
     fs.writeFileSync('coverage/suite-status.json', JSON.stringify({run: run.id, [run.runner]: status, cli: 0}));
-    fs.writeFileSync('.runtime/browser-spec-selection.json', JSON.stringify({runner: run.runner, specs: ['shop.js']}));
-    fs.writeFileSync(`coverage/${run.runner}-results.json`, JSON.stringify(browserReport(run.id, run.runner, statuses)));
+    const file = '.runtime/browser-spec-selection.json';
+    const descriptor = readJson('coverage/run.json');
+    const results = browserReport(run.id, run.runner, statuses);
+    if (historical) {
+        // Archived inputs stored only file names. Exercise the older reader
+        // separately from the native, fingerprinted fixtures below.
+        delete descriptor.executionSchema;
+        delete run.executionSchema;
+        fs.writeFileSync(file, JSON.stringify({schema: 1, runner: run.runner, specs: ['shop.js']}));
+    } else {
+        fs.writeFileSync('shop.js', 'throw Error("discovery must not execute a test")');
+        fs.writeFileSync(run.runner + '.config.cjs', run.runner === 'cypress'
+            ? "module.exports = {e2e: {specPattern: 'shop.js'}}" : "module.exports = {testMatch: '**/shop.js'}");
+        fs.rmSync(file, {force: true});
+        execFileSync(process.execPath, [projectFile('bin/project.cjs'), run.runner, '--write-selection', file]);
+        const selection = readJson(file);
+        descriptor.selectionId = run.selectionId = selection.id;
+        results.projects = selection.projects;
+        fs.writeFileSync('coverage/cli-results.json', JSON.stringify(browserReport(run.id, 'cli', [])));
+    }
+    fs.writeFileSync('coverage/run.json', JSON.stringify(descriptor));
+    fs.writeFileSync(`coverage/${run.runner}-results.json`, JSON.stringify(results));
 }
 
 function phpReport(run, base, write) {
@@ -66,20 +88,20 @@ function phpReport(run, base, write) {
 
 test('XML drift keeps independent browser results only for the original sources', t => {
     const {base} = fixture(t);
-    const run = JSON.parse(fs.readFileSync('coverage/run.json'));
+    const run = readJson('coverage/run.json');
     run.incomplete = {xml: 'XML configuration, scope or provenance changed during collection: database override added default/0 blog/display/title.'};
     fs.writeFileSync('coverage/run.json', JSON.stringify(run));
     browserResults(run);
     const report = () => execFileSync(process.execPath, [projectFile('bin/report-browser.cjs')], {stdio: 'pipe'});
     report();
-    assert.equal(JSON.parse(fs.readFileSync('coverage/javascript-summary.json')).run, run.id);
-    assert.equal(JSON.parse(fs.readFileSync('coverage/templates/coverage-summary.json')).status, 'inventory_only');
+    assert.equal(readJson('coverage/javascript-summary.json').run, run.id);
+    assert.equal(readJson('coverage/templates/coverage-summary.json').status, 'inventory_only');
     assert.equal(fs.existsSync('coverage/report.sqlite'), false);
     assert.throws(writeAttribution, /Incomplete coverage: .*database override added default\/0 blog\/display\/title/);
     fs.appendFileSync(`src/${base}/view/frontend/web/js/loaded.js`, 'window.changed = true;');
     assert.throws(report, error => error.stderr.toString().includes('Original sources changed'));
     for (const file of ['summary.json', 'js', 'javascript-summary.json', 'templates']) assert.equal(fs.existsSync('coverage/' + file), false);
-    assert.match(JSON.parse(fs.readFileSync('coverage/run.json')).incomplete.browser, /Original sources changed/);
+    assert.match(readJson('coverage/run.json').incomplete.browser, /Original sources changed/);
 });
 
 function executeChangedScript(script) {
@@ -93,7 +115,7 @@ function executeChangedScript(script) {
 
 test('a successful PHP check cannot vouch for changed browser instrumentation', t => {
     const {base, write} = fixture(t);
-    const run = JSON.parse(fs.readFileSync('coverage/run.json'));
+    const run = readJson('coverage/run.json');
     assert.equal(run.incomplete, undefined);
     executeChangedScript(`.runtime/${base}/view/frontend/web/js/loaded.js`);
     browserResults(run);
@@ -119,7 +141,7 @@ test('a successful PHP check cannot vouch for changed browser instrumentation', 
 for (const change of ['script', 'template', 'removed', 'added', 'symlink']) {
     test(`incomplete runs refuse changed browser instrumentation before reporting: ${change}`, t => {
         const {base} = fixture(t);
-        const run = JSON.parse(fs.readFileSync('coverage/run.json'));
+        const run = readJson('coverage/run.json');
         run.incomplete = {php: 'Deployment changed during the suite: source tree.'};
         fs.writeFileSync('coverage/run.json', JSON.stringify(run));
         const web = `.runtime/${base}/view/frontend/web`;
@@ -142,7 +164,7 @@ for (const change of ['script', 'template', 'removed', 'added', 'symlink']) {
 for (const gate of ['php', 'phpCollection', 'xml', 'xmlCollection']) {
     test(`private database keeps only verified reports after ${gate} failure`, t => {
         const {base, write} = fixture(t);
-        const run = JSON.parse(fs.readFileSync('coverage/run.json'));
+        const run = readJson('coverage/run.json');
         const phpUnavailable = gate === 'php' || gate === 'phpCollection';
         const measured = gate !== 'xmlCollection';
         const writer = measured && createMeasurer();
@@ -184,10 +206,10 @@ for (const gate of ['php', 'phpCollection', 'xml', 'xmlCollection']) {
 test('only the prepared, zero-hit JavaScript baseline can contribute to a report', t => {
     const {base, write} = fixture(t);
     const asset = base + '/view/frontend/web/js/loaded.js';
-    write('src/' + asset, 'window.run = value => value ? 1 : 0;');
+    write('src/' + asset, contract.branchSources.browser);
     write('coverage.config.json', JSON.stringify({javascript: {requiredExecuted: [asset]}}));
     prepare({themeRoots: []});
-    const run = JSON.parse(fs.readFileSync('coverage/run.json'));
+    const run = readJson('coverage/run.json');
     browserResults(run);
     const original = fs.readFileSync('.runtime/js-baseline.json', 'utf8');
     const reject = (change, matchingHash, pattern) => {
@@ -195,7 +217,7 @@ test('only the prepared, zero-hit JavaScript baseline can contribute to a report
         change(baseline[path.resolve('src', asset)]);
         const bytes = JSON.stringify(baseline);
         write('.runtime/js-baseline.json', bytes);
-        const javascriptBaselineHash = matchingHash ? createHash('sha256').update(bytes).digest('hex') : run.javascriptBaselineHash;
+        const javascriptBaselineHash = matchingHash ? digest(bytes) : run.javascriptBaselineHash;
         write('coverage/run.json', JSON.stringify({...run, javascriptBaselineHash, incomplete: {xml: 'Configuration drift'}}));
         const result = spawnSync(process.execPath, [projectFile('bin/report-browser.cjs')], {encoding: 'utf8'});
         assert.notEqual(result.status, 0);
@@ -210,19 +232,19 @@ test('only the prepared, zero-hit JavaScript baseline can contribute to a report
     }
     prepare({themeRoots: []});
     assert.equal(fs.readFileSync('.runtime/js-baseline.json', 'utf8'), original);
-    const restored = JSON.parse(fs.readFileSync('coverage/run.json'));
+    const restored = readJson('coverage/run.json');
     browserResults(restored);
     const context = {window: {}};
     vm.runInNewContext(fs.readFileSync('.runtime/' + asset, 'utf8'), context);
     write('.nyc_output/out.json', JSON.stringify(context.window.__coverage__));
     execFileSync(process.execPath, [projectFile('bin/report-browser.cjs')]);
-    assert.equal(JSON.parse(fs.readFileSync('coverage/javascript-summary.json')).groups.all.statements.covered, 1);
+    assert.equal(readJson('coverage/javascript-summary.json').groups.all.statements.covered, 1);
 });
 
 for (const [filter, fails] of [['grep: /@cart/', false], ['projects: [{grepInvert: /@admin/}]', true]]) {
     test(`Playwright honors ${filter} during execution and report validation`, t => {
         const {write} = fixture(t);
-        const run = {...JSON.parse(fs.readFileSync('coverage/run.json')), runner: 'playwright'};
+        const run = {...readJson('coverage/run.json'), runner: 'playwright'};
         write('coverage/run.json', JSON.stringify(run));
         write('playwright.config.cjs', `module.exports = {
             testMatch: '**/*.spec.js', workers: 1, ${filter},
@@ -238,12 +260,14 @@ for (const [filter, fails] of [['grep: /@cart/', false], ['projects: [{grepInver
         execFileSync(process.execPath, [projectFile('bin/project.cjs'), 'playwright', '--write-selection', selection]);
         const original = fs.readFileSync(selection, 'utf8');
         assert.equal(JSON.parse(original).specs.length, 2);
+        run.selectionId = JSON.parse(original).id;
+        write('coverage/run.json', JSON.stringify(run));
         write('coverage/project-fixtures.json', '{}');
         const result = spawnSync(process.execPath, [projectFile('bin/run-playwright.cjs'), '--selection', selection],
             {encoding: 'utf8', timeout: 30000});
         assert.equal(result.status, Number(fails), result.stderr);
         assert.equal(fs.readFileSync(selection, 'utf8'), original);
-        const report = JSON.parse(fs.readFileSync('coverage/playwright-results.json'));
+        const report = readJson('coverage/playwright-results.json');
         assert.deepEqual(report.specs, [path.resolve('cart.spec.js')]);
         const validate = results => suiteOutcome(run, 'playwright', results, {run: run.id, playwright: result.status}, {snapshots: ['cart']});
         assert.deepEqual(validate(report).failedTests, fails ? ['opens the cart'] : []);
@@ -255,7 +279,7 @@ for (const [filter, fails] of [['grep: /@cart/', false], ['projects: [{grepInver
 
 for (const declaration of ['test', 'test.fail']) test(`Playwright ${declaration} cannot collect JavaScript when Chrome fails to launch`, t => {
     const {base, write} = fixture(t);
-    const run = {...JSON.parse(fs.readFileSync('coverage/run.json')), runner: 'playwright', incomplete: {xml: 'Configuration drift'}};
+    const run = {...readJson('coverage/run.json'), runner: 'playwright', incomplete: {xml: 'Configuration drift'}};
     write('coverage/run.json', JSON.stringify(run));
     phpReport(run, base, write);
     write('launch.spec.js', `
@@ -267,18 +291,22 @@ for (const declaration of ['test', 'test.fail']) test(`Playwright ${declaration}
         reporter: [['json', {outputFile: 'launch.json'}], [projectFile('playwright/reporter.cjs')]],
         use: {channel: 'chrome', baseURL: 'https://magelens.test', launchOptions: {executablePath: path.resolve('missing-chrome')}}
     }));
-    const launch = spawnSync(process.execPath, [projectFile('bin/run-playwright.cjs')], {encoding: 'utf8', timeout: 30000});
+    const file = '.runtime/browser-spec-selection.json';
+    execFileSync(process.execPath, [projectFile('bin/project.cjs'), 'playwright', '--write-selection', file]);
+    run.selectionId = readJson(file).id;
+    write('coverage/run.json', JSON.stringify(run));
+    const launch = spawnSync(process.execPath, [projectFile('bin/run-playwright.cjs'), '--selection', file], {encoding: 'utf8', timeout: 30000});
     const expectedFailure = declaration === 'test.fail';
     assert.equal(launch.status, expectedFailure ? 0 : 1, launch.stderr);
-    const actual = JSON.parse(fs.readFileSync('launch.json')).suites[0].specs[0].tests[0].results[0];
+    const actual = readJson('launch.json').suites[0].specs[0].tests[0].results[0];
     assert.match(actual.error.message, /executable doesn't exist.*missing-chrome/i);
     assert.equal(fs.existsSync('executed'), false);
-    const results = JSON.parse(fs.readFileSync('coverage/playwright-results.json'));
+    const results = readJson('coverage/playwright-results.json');
     assert.equal(results.totalFailed, expectedFailure ? 0 : 1);
     assert.equal(results.totalPassed, expectedFailure ? 1 : 0);
     assert.equal(results.browser, null);
-    write('.runtime/browser-spec-selection.json', JSON.stringify({runner: 'playwright', specs: ['launch.spec.js']}));
     write('coverage/suite-status.json', JSON.stringify({run: run.id, playwright: launch.status, cli: 0}));
+    write('coverage/cli-results.json', JSON.stringify(browserReport(run.id, 'cli', [])));
     const report = spawnSync(process.execPath, [projectFile('bin/report-browser.cjs'), '--include-machine-report'], {encoding: 'utf8'});
     assert.notEqual(report.status, 0);
     assert.match(report.stderr, /No Playwright test was executed/);
@@ -293,12 +321,12 @@ for (const declaration of ['test', 'test.fail']) test(`Playwright ${declaration}
 for (const runner of ['cypress', 'playwright']) {
     test(`${runner}: failed tests need a current browser attempt but can have zero JavaScript hits`, t => {
         const {base, write} = fixture(t);
-        const run = {...JSON.parse(fs.readFileSync('coverage/run.json')), runner, incomplete: {xml: 'Configuration drift'}};
+        const run = {...readJson('coverage/run.json'), runner, incomplete: {xml: 'Configuration drift'}};
         write('coverage/run.json', JSON.stringify(run));
         phpReport(run, base, write);
-        browserResults(run, ['failed'], 1);
-        const outcome = () => suiteOutcome(run, runner, JSON.parse(fs.readFileSync(`coverage/${runner}-results.json`)),
-            JSON.parse(fs.readFileSync('coverage/suite-status.json')));
+        browserResults(run, ['failed'], 1, {historical: true});
+        const outcome = () => suiteOutcome(run, runner, readJson(`coverage/${runner}-results.json`),
+            readJson('coverage/suite-status.json'));
         const attempt = (which, status) => {
             const id = newAttemptId();
             startAttempt({id, runner: which, spec: 'shop.js', test: ['opens the cart']});
@@ -306,9 +334,9 @@ for (const runner of ['cypress', 'playwright']) {
             return id;
         };
         const selection = '.runtime/browser-spec-selection.json';
-        write(selection, JSON.stringify({runner, specs: ['shop.js', 'missing.js']}));
+        write(selection, JSON.stringify({schema: 1, runner, specs: ['shop.js', 'missing.js']}));
         assert.throws(outcome, /The full .* suite did not run/);
-        write(selection, JSON.stringify({runner, specs: ['shop.js']}));
+        write(selection, JSON.stringify({schema: 1, runner, specs: ['shop.js']}));
         assert.throws(outcome, /No .* test was executed/);
         write('coverage/run.json', JSON.stringify({...run, id: 'previous'}));
         const stale = attempt(runner, 'failed');
@@ -326,15 +354,15 @@ for (const runner of ['cypress', 'playwright']) {
             write(`.nyc_output/playwright-${id}.json`, '{}');
         }
         const resultsFile = `coverage/${runner}-results.json`;
-        const results = JSON.parse(fs.readFileSync(resultsFile));
+        const results = readJson(resultsFile);
         const specs = runner === 'cypress' ? [{path: 'shop.js', tests: 2}] : ['shop.js', 'other.js'];
-        write(selection, JSON.stringify({runner, specs: runner === 'cypress' ? ['shop.js'] : specs}));
+        write(selection, JSON.stringify({schema: 1, runner, specs: runner === 'cypress' ? ['shop.js'] : specs}));
         write(resultsFile, JSON.stringify({...results, specs}));
         assert.throws(outcome, /spec counts/);
         write(resultsFile, JSON.stringify(results));
         fs.unlinkSync(selection);
         assert.throws(outcome, /browser-spec-selection/);
-        write(selection, JSON.stringify({runner, specs: ['shop.js']}));
+        write(selection, JSON.stringify({schema: 1, runner, specs: ['shop.js']}));
         assert.deepEqual(outcome().failedTests, ['test 0']);
         execFileSync(process.execPath, [projectFile('bin/report-browser.cjs'), '--include-machine-report']);
         const db = new DatabaseSync('coverage/report.sqlite', {readOnly: true});
@@ -343,15 +371,15 @@ for (const runner of ['cypress', 'playwright']) {
         assert.equal(db.prepare("SELECT covered FROM metric_totals WHERE source_type = 'js' AND metric = 'statements'").get().covered, 0);
     });
 
-    test(`${runner}: absent, stale or unexecuted tests cannot produce collected JavaScript`, t => {
+    test(`${runner}: archived reports with absent, stale or unexecuted tests cannot produce collected JavaScript`, t => {
         const {base, write} = fixture(t);
-        const run = JSON.parse(fs.readFileSync('coverage/run.json'));
+        const run = readJson('coverage/run.json');
         run.runner = runner;
         run.incomplete = {xml: 'Configuration drift'};
         write('coverage/run.json', JSON.stringify(run));
         phpReport(run, base, write);
         for (const failure of ['startup', 'stale results', 'stale status', 'pending', 'exit mismatch']) {
-            browserResults(run, failure === 'pending' ? ['pending'] : ['passed'], ['startup', 'exit mismatch'].includes(failure) ? 1 : 0);
+            browserResults(run, failure === 'pending' ? ['pending'] : ['passed'], ['startup', 'exit mismatch'].includes(failure) ? 1 : 0, {historical: true});
             if (failure === 'stale results') write(`coverage/${runner}-results.json`, JSON.stringify(browserReport('previous', runner)));
             if (failure === 'startup') fs.unlinkSync(`coverage/${runner}-results.json`);
             if (failure === 'stale status') write('coverage/suite-status.json', JSON.stringify({run: 'previous', [runner]: 0}));
@@ -374,15 +402,15 @@ test('reused instrumentation preserves required JavaScript and the full template
     const asset = base + '/view/frontend/web/js/loaded.js';
     write('coverage.config.json', JSON.stringify({javascript: {requiredExecuted: [asset]}}));
     prepare({themeRoots: []});
-    const manifest = JSON.parse(fs.readFileSync('coverage/template-manifest.json'));
+    const manifest = readJson('coverage/template-manifest.json');
     assert.equal(manifest.templates.length, 1);
     write('.runtime/javascript-scope.json', JSON.stringify({requiredExecuted: []}));
     prepare({themeRoots: []});
-    assert.deepEqual(JSON.parse(fs.readFileSync('coverage/javascript-scope.json')).requiredExecuted, [asset]);
+    assert.deepEqual(readJson('coverage/javascript-scope.json').requiredExecuted, [asset]);
     write('.runtime/template-manifest.json', JSON.stringify({...manifest, templates: []}));
     prepare({themeRoots: []});
-    assert.deepEqual(JSON.parse(fs.readFileSync('coverage/template-manifest.json')), manifest);
-    const run = JSON.parse(fs.readFileSync('coverage/run.json'));
+    assert.deepEqual(readJson('coverage/template-manifest.json'), manifest);
+    const run = readJson('coverage/run.json');
     browserResults(run);
     const result = spawnSync(process.execPath, [projectFile('bin/report-browser.cjs')], {encoding: 'utf8'});
     assert.notEqual(result.status, 0);
@@ -391,7 +419,7 @@ test('reused instrumentation preserves required JavaScript and the full template
 
 test('shard checks identify browser collection failures without copying private record contents', t => {
     const {write} = fixture(t);
-    const run = JSON.parse(fs.readFileSync('coverage/run.json'));
+    const run = readJson('coverage/run.json');
     browserResults(run);
     write('coverage/raw/templates/invalid.mtc', 'private-store-value');
     const result = spawnSync(process.execPath, [projectFile('bin/report-browser.cjs')], {encoding: 'utf8'});
@@ -405,11 +433,11 @@ test('shard checks identify browser collection failures without copying private 
 for (const file of ['template-manifest', 'javascript-scope']) {
     test(`a changed ${file} invalidates only its collector`, t => {
         const {base, write} = fixture(t);
-        const run = JSON.parse(fs.readFileSync('coverage/run.json'));
+        const run = readJson('coverage/run.json');
         browserResults(run);
         phpReport(run, base, write);
         const target = 'coverage/' + file + '.json';
-        write(target, JSON.stringify({...JSON.parse(fs.readFileSync(target)), templates: [], requiredExecuted: []}));
+        write(target, JSON.stringify({...readJson(target), templates: [], requiredExecuted: []}));
         const result = spawnSync(process.execPath, [projectFile('bin/report-browser.cjs'), '--include-machine-report'], {encoding: 'utf8'});
         assert.notEqual(result.status, 0);
         assert.match(result.stderr, /Template manifest changed|JavaScript scope changed/);
@@ -425,7 +453,7 @@ for (const file of ['template-manifest', 'javascript-scope']) {
 for (const [runner, outcome] of [['playwright', 'skipped'], ['cypress', 'pending'], ['cypress', 'skipped']]) {
     test(`a ${runner} ${outcome} attempt cannot block a completed test or add browser hits`, t => {
         const {base, write} = fixture(t);
-        const run = {...JSON.parse(fs.readFileSync('coverage/run.json')), runner};
+        const run = {...readJson('coverage/run.json'), runner};
         write('coverage/run.json', JSON.stringify(run));
         browserResults(run, ['passed', outcome]);
         const id = newAttemptId();
@@ -437,7 +465,7 @@ for (const [runner, outcome] of [['playwright', 'skipped'], ['cypress', 'pending
         write(raw, JSON.stringify(context.window.__coverage__));
         recordJavascript({id, counters: sparseCounters(context.window.__coverage__)});
         finishAttempt({id, outcome});
-        const [entry] = JSON.parse(fs.readFileSync('coverage/template-manifest.json')).templates;
+        const [entry] = readJson('coverage/template-manifest.json').templates;
         write('coverage/raw/templates/skipped.mtc', JSON.stringify({...identity, schemaVersion: 2, recordId: 'skipped',
             attempt: id, ids: [entry.id], hits: {[entry.id]: {[entry.statements[0].id]: 1}}}));
         write('coverage/php/line-coverage.json', '{}');
@@ -445,12 +473,12 @@ for (const [runner, outcome] of [['playwright', 'skipped'], ['cypress', 'pending
         write('coverage/php/coverage-summary.json', JSON.stringify({requests: [], commands: []}));
         write('coverage/xml/coverage.json', JSON.stringify({files: [], requests: []}));
         execFileSync(process.execPath, [projectFile('bin/report-browser.cjs')], {stdio: 'pipe'});
-        assert.equal(JSON.parse(fs.readFileSync('coverage/javascript-summary.json')).groups.all.statements.covered, 0);
-        assert.equal(JSON.parse(fs.readFileSync('coverage/templates/coverage-summary.json')).status, 'inventory_only');
+        assert.equal(readJson('coverage/javascript-summary.json').groups.all.statements.covered, 0);
+        assert.equal(readJson('coverage/templates/coverage-summary.json').status, 'inventory_only');
         const {collectors} = writeAttribution();
         assert.equal(collectors.templates.records, 0);
         assert.equal(collectors.javascript.unattributedOnlyUnits, 0);
-        assert.deepEqual(JSON.parse(fs.readFileSync('coverage/attribution/javascript.json')).files, {});
+        assert.deepEqual(readJson('coverage/attribution/javascript.json').files, {});
         assert.equal(fs.readFileSync(raw, 'utf8'), JSON.stringify(context.window.__coverage__));
     });
 }
@@ -459,10 +487,10 @@ test('Cypress excludes pending page counters before checking required scripts an
     const {base, write} = fixture(t);
     const asset = base + '/view/frontend/web/js/loaded.js';
     const file = path.resolve('src', asset);
-    write(file, 'window.run = value => value ? 1 : 0;');
+    write(file, contract.branchSources.browser);
     write('coverage.config.json', JSON.stringify({javascript: {requiredExecuted: [asset]}}));
     prepare({themeRoots: []});
-    const run = {...JSON.parse(fs.readFileSync('coverage/run.json')), incomplete: {php: 'Deployment changed'}};
+    const run = {...readJson('coverage/run.json'), incomplete: {php: 'Deployment changed'}};
     write('coverage/run.json', JSON.stringify(run));
     browserResults(run, ['passed', 'pending']);
     const id = newAttemptId();
@@ -494,7 +522,7 @@ test('Cypress excludes pending page counters before checking required scripts an
     for (let pass = 0; pass < 2; pass++) {
         const result = report();
         assert.equal(result.status, 0, result.stderr);
-        const {s, f, b} = JSON.parse(fs.readFileSync('coverage/js/coverage-final.json'))[file];
+        const {s, f, b} = readJson('coverage/js/coverage-final.json')[file];
         assert.deepEqual(s, {0: 1, 1: 1});
         assert.deepEqual(f, {0: 1});
         assert.deepEqual(b, {0: [0, 1]});
@@ -517,10 +545,10 @@ test('a template observation from an earlier run cannot supply execution hits', 
     startAttempt({id: previous, runner: 'playwright', spec: 'shop.js', test: ['opens the cart']});
     finishAttempt({id: previous, outcome: 'passed'});
     prepare({themeRoots: []});
-    const run = {...JSON.parse(fs.readFileSync('coverage/run.json')), runner: 'playwright', incomplete: {xml: 'Configuration drift'}};
+    const run = {...readJson('coverage/run.json'), runner: 'playwright', incomplete: {xml: 'Configuration drift'}};
     write('coverage/run.json', JSON.stringify(run));
     phpReport(run, base, write);
-    const [template] = JSON.parse(fs.readFileSync('coverage/template-manifest.json')).templates;
+    const [template] = readJson('coverage/template-manifest.json').templates;
     write('coverage/raw/templates/stale.mtc', JSON.stringify({schemaVersion: 2, recordId: 'stale', attempt: previous,
         ids: [template.id], hits: {[template.id]: {[template.statements[0].id]: 1}}}));
     for (const startup of [true, false]) {
@@ -541,7 +569,7 @@ test('a template observation from an earlier run cannot supply execution hits', 
 for (const measured of [false, true]) {
     test(`changed sources and instrumentation invalidate previous reports and SQLite results (measured: ${measured})`, t => {
         const {base, write} = fixture(t);
-        const run = {...JSON.parse(fs.readFileSync('coverage/run.json')), incomplete: {php: 'Deployment changed'}};
+        const run = {...readJson('coverage/run.json'), incomplete: {php: 'Deployment changed'}};
         write('coverage/run.json', JSON.stringify(run));
         browserResults(run);
         const writer = measured && createMeasurer();
@@ -558,7 +586,7 @@ for (const measured of [false, true]) {
             assert.equal(result.status, valid ? 0 : 1, result.stderr);
             if (!valid) {
                 assert.match(result.stderr, failure);
-                assert.match(JSON.parse(fs.readFileSync('coverage/run.json')).incomplete.browser, failure);
+                assert.match(readJson('coverage/run.json').incomplete.browser, failure);
             }
             const db = new DatabaseSync('coverage/report.sqlite', {readOnly: true});
             try {
@@ -588,7 +616,7 @@ for (const measured of [false, true]) {
                 write(file, contents);
                 inspect();
             }
-            assert.deepEqual(JSON.parse(fs.readFileSync('coverage/run.json')).incomplete, run.incomplete);
+            assert.deepEqual(readJson('coverage/run.json').incomplete, run.incomplete);
             // Even a recheck without the original flags must invalidate an existing
             // database, including when module discovery would now fail.
             const previous = ['.site/js/index.html', 'index.html', 'summary.json', 'combined/index.html',
@@ -603,7 +631,7 @@ for (const measured of [false, true]) {
 
 test('a change confined to browser assets keeps verified PHP until a PHP source changes', t => {
     const {base, write} = fixture(t);
-    const run = {...JSON.parse(fs.readFileSync('coverage/run.json')), incomplete: {xml: 'Configuration drift'}};
+    const run = {...readJson('coverage/run.json'), incomplete: {xml: 'Configuration drift'}};
     write('coverage/run.json', JSON.stringify(run));
     browserResults(run);
     phpReport(run, base, write);
@@ -627,7 +655,7 @@ test('a change confined to browser assets keeps verified PHP until a PHP source 
 
 test('a rejected PHP import leaves valid browser data and no partial PHP rows', t => {
     const {base, write} = fixture(t);
-    const run = JSON.parse(fs.readFileSync('coverage/run.json'));
+    const run = readJson('coverage/run.json');
     write('coverage/run.json', JSON.stringify({...run, incomplete: {xml: 'Configuration drift'}}));
     browserResults(run);
     phpReport(run, base, write);
@@ -646,7 +674,7 @@ test('a rejected PHP import leaves valid browser data and no partial PHP rows', 
 for (const failure of ['template', 'js']) {
     test(`a failed ${failure} report preserves every independently verified collector in SQLite`, t => {
         const {base, write} = fixture(t);
-        const run = JSON.parse(fs.readFileSync('coverage/run.json'));
+        const run = readJson('coverage/run.json');
         const id = newAttemptId();
         startAttempt({id, runner: run.runner, spec: 'shop.cy.js', test: ['opens the cart']});
         finishAttempt({id, outcome: 'failed'});
@@ -702,7 +730,7 @@ test('real JavaScript reports omit stale Test, Setup, and Cypress records and re
     const context = {window: {}};
     vm.runInNewContext(fs.readFileSync(`.runtime/${base}/view/frontend/web/js/loaded.js`, 'utf8'), context);
     const raw = context.window.__coverage__;
-    const baseline = JSON.parse(fs.readFileSync('.runtime/js-baseline.json'));
+    const baseline = readJson('.runtime/js-baseline.json');
     const tests = [
         `src/${base}/Test/Cypress/support.js`,
         `src/${base}/Test/Cypress/helpers/navigation.js`,
@@ -720,12 +748,12 @@ test('real JavaScript reports omit stale Test, Setup, and Cypress records and re
     }
     fs.writeFileSync('.runtime/js-baseline.json', JSON.stringify(baseline));
     // Simulate excluded entries already present at preparation time.
-    const run = JSON.parse(fs.readFileSync('coverage/run.json'));
-    run.javascriptBaselineHash = createHash('sha256').update(JSON.stringify(baseline)).digest('hex');
+    const run = readJson('coverage/run.json');
+    run.javascriptBaselineHash = digest(JSON.stringify(baseline));
     fs.writeFileSync('coverage/run.json', JSON.stringify(run));
     fs.writeFileSync('.nyc_output/out.json', JSON.stringify(raw));
     execFileSync(process.execPath, [`${projectRoot}/bin/report-browser.cjs`], {encoding: 'utf8'});
-    const summary = JSON.parse(fs.readFileSync('coverage/js/coverage-summary.json'));
+    const summary = readJson('coverage/js/coverage-summary.json');
     const loaded = path.resolve(`src/${base}/view/frontend/web/js/loaded.js`);
     const unvisited = path.resolve(`src/${base}/view/frontend/web/js/unvisited.js`);
     assert.deepEqual(Object.keys(summary).sort(), [loaded, unvisited, 'total'].sort());
@@ -733,14 +761,14 @@ test('real JavaScript reports omit stale Test, Setup, and Cypress records and re
     assert.equal(summary.total.statements.covered, 1);
     assert.equal(summary.total.statements.pct, 50);
     assert.equal(summary[unvisited].statements.covered, 0);
-    assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync('.nyc_output/out.json'))).sort(), [loaded, unvisited].sort());
-    assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync('coverage/js/coverage-final.json'))).sort(), [loaded, unvisited].sort());
+    assert.deepEqual(Object.keys(readJson('.nyc_output/out.json')).sort(), [loaded, unvisited].sort());
+    assert.deepEqual(Object.keys(readJson('coverage/js/coverage-final.json')).sort(), [loaded, unvisited].sort());
 
     // Verify nyc's own exclusions also protect reports made directly from raw counters.
     for (const file of tests) raw[path.resolve(file)] = coverage(file);
     fs.writeFileSync('.nyc_output/out.json', JSON.stringify({...baseline, ...raw}));
     execFileSync('node_modules/.bin/nyc', ['report', '--reporter=json-summary', '--report-dir=direct'], {encoding: 'utf8'});
-    const direct = JSON.parse(fs.readFileSync('direct/coverage-summary.json'));
+    const direct = readJson('direct/coverage-summary.json');
     assert.deepEqual(Object.keys(direct).sort(), [loaded, unvisited, 'total'].sort());
     assert.equal(direct.total.statements.pct, 50);
 });
@@ -804,7 +832,7 @@ test('native reports distinguish inventory from an eligible template with zero h
 for (const hits of [0, 2]) test(`browser and per-test reports agree on nested template records with ${hits} hits`, t => {
     const {write} = fixture(t);
     const json = (file, value) => write('coverage/' + file, JSON.stringify(value));
-    const read = file => JSON.parse(fs.readFileSync('coverage/' + file));
+    const read = jsonReader('coverage');
     const id = newAttemptId();
     const identity = {spec: 'cypress/e2e/cart.cy.js', test: ['Cart', 'opens'], retry: 0};
     startAttempt({id, runner: 'cypress', ...identity});
@@ -848,9 +876,9 @@ test('template scripts appear only in template coverage and unvisited JS files r
     assert.equal(context.window.__coverage__, undefined);
     write('coverage/raw/templates/script.mtc', JSON.stringify({schemaVersion: 2, recordId: 'script', ids: [], hits}));
     execFileSync(process.execPath, [`${projectRoot}/bin/report-browser.cjs`], {encoding: 'utf8'});
-    const summary = JSON.parse(fs.readFileSync('coverage/js/coverage-summary.json'));
+    const summary = readJson('coverage/js/coverage-summary.json');
     assert.ok(Object.keys(summary).every(key => key === 'total' || key.endsWith('.js')));
-    const templates = JSON.parse(fs.readFileSync('coverage/templates/coverage-summary.json'));
+    const templates = readJson('coverage/templates/coverage-summary.json');
     assert.equal(templates.status, 'collected');
     assert.equal(templates.summary.percent, 0, 'Executing an inline statement does not imply DOM presence');
     const template = templates.templates.find(entry => entry.path === file);
@@ -858,7 +886,7 @@ test('template scripts appear only in template coverage and unvisited JS files r
     assert.equal(template.statementSummary.covered, 1);
     assert.equal(template.functionSummary.total, 1);
     assert.equal(template.functionSummary.covered, 0);
-    const report = JSON.parse(fs.readFileSync('coverage/javascript-summary.json'));
+    const report = readJson('coverage/javascript-summary.json');
     assert.equal(report.groups.application.statements.total, 1);
     assert.equal(report.groups.libraries.statements.total, 1);
     assert.equal(report.groups.all.statements.covered, 0);
@@ -879,50 +907,44 @@ test('required runtime assets must execute and stale counter maps are rejected',
 
 test('rebuilding a Playwright report does not count its generated aggregate twice', t => {
     const {base} = fixture(t);
-    const run = JSON.parse(fs.readFileSync('coverage/run.json'));
+    const run = readJson('coverage/run.json');
     run.runner = 'playwright';
     fs.writeFileSync('coverage/run.json', JSON.stringify(run));
     const context = {window: {}};
     vm.runInNewContext(fs.readFileSync(`.runtime/${base}/view/frontend/web/js/loaded.js`, 'utf8'), context);
     fs.writeFileSync('.nyc_output/playwright-example.json', JSON.stringify(context.window.__coverage__));
     const report = () => execFileSync(process.execPath, [`${projectRoot}/bin/report-browser.cjs`], {stdio: 'pipe'});
-    report();
-    const first = fs.readFileSync('coverage/js/coverage-final.json', 'utf8');
-    report();
-    assert.equal(fs.readFileSync('coverage/js/coverage-final.json', 'utf8'), first);
+    contract.checkRebuild(report);
 });
 
 for (const runner of ['cypress', 'playwright']) test(`${runner} preserves JavaScript group inventories and totals`, t => {
     const {base, write} = fixture(t);
     const dir = base + '/view/frontend/web/js/';
     const loaded = dir + 'loaded.js', unvisited = dir + 'unvisited.js', library = dir + 'lib.js';
-    write('src/' + loaded, 'globalThis.probe = function(input) { if (input) return 1; return 0; }; probe(true);');
+    write('src/' + loaded, contract.loadedSource);
     write('src/' + unvisited, 'function lazy(x) { return x + 1; }');
-    write('src/' + library, 'globalThis.lib = x => x ? 1 : 0; lib(false);');
-    write('coverage.config.json', JSON.stringify({javascript: {libraries: [library], requiredExecuted: [loaded]}}));
+    contract.writeGroupFixture(write, loaded, library);
     prepare({themeRoots: []});
-    const read = file => JSON.parse(fs.readFileSync(file));
+    const read = readJson;
     write('coverage/run.json', JSON.stringify({...read('coverage/run.json'), runner}));
     const context = {window: {}};
     for (const file of [loaded, library]) vm.runInNewContext(fs.readFileSync('.runtime/' + file, 'utf8'), context);
-    write(runner === 'cypress' ? '.nyc_output/out.json' : '.nyc_output/playwright-example.json', JSON.stringify(context.window.__coverage__));
+    write(contract.browserInput(runner), JSON.stringify(context.window.__coverage__));
     execFileSync(process.execPath, [projectFile('bin/report-browser.cjs')]);
 
-    const {groups} = read('coverage/javascript-summary.json');
-    for (const [group, inventory, expected] of [
-        ['all', [loaded, unvisited, library], [[7, 9], [2, 3], [2, 4]]],
-        ['application', [loaded, unvisited], [[4, 6], [1, 2], [1, 2]]],
-        ['libraries', [library], [[3, 3], [1, 1], [1, 2]]]
-    ]) {
-        const dir = group === 'all' ? 'coverage/js' : 'coverage/js-' + group;
-        const counters = read(dir + '/coverage-final.json');
-        const {total, ...files} = read(dir + '/coverage-summary.json');
-        const paths = inventory.map(file => path.resolve('src', file)).sort();
-        assert.deepEqual(Object.keys(counters).sort(), paths);
-        assert.deepEqual(Object.keys(files).sort(), paths);
-        for (const [index, unit] of ['statements', 'functions', 'branches'].entries()) {
-            assert.deepEqual([total[unit].covered, total[unit].total], expected[index], group + ' ' + unit);
-            assert.deepEqual(groups[group][unit], total[unit]);
-        }
-    }
+    contract.checkGroups({loaded, unvisited, library});
+});
+
+test('CLI transport failure blocks even a partial database before importing other collectors', t => {
+    const {base, write} = fixture(t);
+    const run = readJson('coverage/run.json');
+    browserResults(run);
+    phpReport(run, base, write);
+    write('coverage/run.json', JSON.stringify({...run, incomplete: {xml: 'Configuration drift'}}));
+    write('coverage/cli-results.json', JSON.stringify({...browserReport(run.id, 'cli', []), infrastructureError: 'transport'}));
+    const result = spawnSync(process.execPath, [projectFile('bin/report-browser.cjs'), '--include-machine-report'], {encoding: 'utf8'});
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /CLI suite ended.*infrastructure/);
+    for (const file of ['report.sqlite', 'summary.json', 'index.html', 'js', 'badges'])
+        assert.equal(fs.existsSync('coverage/' + file), false);
 });

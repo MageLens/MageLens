@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
-const {disablePageTransitions} = require('@magelens/core/browser-suite/v1/browser');
+const {disablePageTransitions, isCoverageId} = require('@magelens/core/browser-suite/v1/browser');
 
 const braintreeScript = /\/PayPal_Braintree\/js\/system\.js(?:\?.*)?$/;
 
@@ -74,9 +74,8 @@ async function installPlaywrightAdminDependencies(context) {
     };
 }
 
-// Runs in the application window in both runners. Keep this function
-// self-contained so Playwright can install it before the document scripts.
-function observeAdminMenuNavigation(win, currentScope, publish) {
+// Playwright passes the Core predicate explicitly in the serialized document script.
+function observeAdminMenuNavigation(win, currentScope, publish, validId = isCoverageId) {
     if (!win.navigation || !/^https?:$/.test(win.location.protocol)) return;
     const key = 'magelens.admin-menu-navigation';
     let storage, pending;
@@ -90,7 +89,7 @@ function observeAdminMenuNavigation(win, currentScope, publish) {
         const timing = win.performance.getEntriesByType('navigation')[0];
         if (timing?.responseStatus !== 200 || timing.transferSize === 0 || (direct && timing.redirectCount !== 0)) return;
         const id = timing.serverTiming.find(entry => entry.name === 'magelens-response')?.description;
-        if (/^[a-f0-9]{32}$/.test(id)) return id;
+        if (validId(id)) return id;
     };
     const finish = () => {
         const {activation} = win.navigation;

@@ -5,14 +5,14 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const mustache = require('mustache');
-const {escapeHtml} = require('./report-index.cjs');
+const {escapeHtml, formatRatio} = require('@magelens/core/shared-coverage/v1');
 
 const templates = Object.fromEntries(['header', 'section', 'xml-effects', 'source', 'footer'].map(name => [
     name, fs.readFileSync(path.join(__dirname, 'share-report-templates', name + '.html'), 'utf8')
 ]));
 
 function coverageCells({covered, total}) {
-    return {covered, total, percentage: total ? (covered * 100 / total).toFixed(2) + '%' : 'N/A'};
+    return {covered, total, percentage: formatRatio({covered, total}, {allowEmpty: true})};
 }
 
 function sectionView(section, sourceLinks) {

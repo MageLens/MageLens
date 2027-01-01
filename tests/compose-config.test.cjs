@@ -6,19 +6,13 @@ const {projectFile} = require('./project-path.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
+const {disposable: workspace} = require('@magelens/core/compose-project/v1/contract');
 const path = require('node:path');
 const {execFileSync, spawnSync} = require('node:child_process');
 const root = projectFile();
-const yaml = fs.readFileSync(path.join(root, 'dependencies.yaml'), 'utf8');
-const configured = key => yaml.match(new RegExp(`^${key}: "([^"]+)"`, 'm'))[1];
+const {configured} = require('@magelens/core/coverage-command/v1/contract').dependencyFixture(root);
 const phpVersion = configured('PHP_IMAGE').match(/^php:([0-9]+\.[0-9]+\.[0-9]+)-/)[1];
 const phpBase = () => `magelens-php-base:${phpVersion}-markshust${configured('MARKSHUST_DOCKER_MAGENTO_VERSION')}`;
-function workspace(t) {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-compose-config-'));
-    t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
-    return directory;
-}
 
 test('Compose inherits upstream services and uses the rebuilt PHP base with the selected patch', t => {
     if (spawnSync('docker', ['compose', 'version'], {stdio: 'ignore'}).status !== 0) return t.skip('Docker Compose CLI unavailable');
@@ -40,6 +34,9 @@ test('Compose inherits upstream services and uses the rebuilt PHP base with the 
     assert.equal(config.services.redis.image, 'fixture/cache:9.0');
     assert.equal(config.services.opensearch.image, 'fixture/search:4.0');
     assert.equal(config.services.phpfpm.build.args.PHP_IMAGE, phpBase());
+    const core = require('../package-lock.json').packages['node_modules/@magelens/core'];
+    assert.equal(config.services.phpfpm.build.args.CORE_ARCHIVE_URL, core.resolved);
+    assert.equal(config.services.phpfpm.build.args.CORE_SHA512, configured('CORE_SHA512'));
     assert.equal(config.services.phpfpm.build.args.EXPECTED_PHP_VERSION, phpVersion);
     assert.equal(config.services.phpfpm.image, `magelens-php:${configured('MAGENTO_VERSION')}-php${phpVersion}-core${configured('CORE_VERSION')}-markshust${configured('MARKSHUST_DOCKER_MAGENTO_VERSION')}`);
     assert.equal(config.services.phpfpm.environment.MAGENTO_VERSION, configured('MAGENTO_VERSION'));

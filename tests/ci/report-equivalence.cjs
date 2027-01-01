@@ -2,18 +2,17 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {jsonReader} = require('@magelens/core/shared-coverage/v1/data');
 const {projectFile} = require('../project-path.cjs');
 const {readXmlJson} = require(projectFile('bin/xml-report/json.cjs'));
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
-const {createHash} = require('node:crypto');
+const {digest: hash} = require('@magelens/core/istanbul-coverage/v1/artifacts');
 const {familyOutcomes} = require(projectFile('bin/xml-family-report.cjs'));
 const {isDeepStrictEqual} = require('node:util');
 const {layoutEvents, countsAsLayoutCoverage} = require(projectFile('bin/xml-report/layout/index.cjs'));
-const digest = value => createHash('sha256').update(value.replace(/\r\n?/g, '\n')).digest('hex');
+const digest = value => hash(value.replace(/\r\n?/g, '\n'));
 const sort = values => values.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b), 'en'));
-const read = (directory, file) => JSON.parse(fs.readFileSync(path.join(directory, file), 'utf8'));
 const object = value => { assert.ok(value && typeof value === 'object' && !Array.isArray(value), 'Missing coverage map'); return value; };
 const array = value => { assert.ok(Array.isArray(value), 'Missing coverage inventory'); return value; };
 const count = value => { assert.ok(Number.isSafeInteger(value) && value >= 0, 'Invalid coverage count'); return value; };
@@ -102,12 +101,13 @@ function diAreas(areas) {
             outcome.resolved == null ? null : digest(outcome.resolved)]));
 }
 function snapshot(directory) {
-    const run = read(directory, 'run.json');
-    const php = read(directory, 'php/coverage-summary.json');
-    const js = read(directory, 'javascript-summary.json');
-    const scope = read(directory, 'javascript-scope.json');
-    const templates = read(directory, 'templates/coverage-summary.json');
-    const summary = read(directory, 'summary.json');
+    const read = jsonReader(directory);
+    const run = read('run.json');
+    const php = read('php/coverage-summary.json');
+    const js = read('javascript-summary.json');
+    const scope = read('javascript-scope.json');
+    const templates = read('templates/coverage-summary.json');
+    const summary = read('summary.json');
     const xml = readXmlJson(path.join(directory, 'xml/coverage.json'), {omit: ['requests']});
     assert.equal(xml.run, run.id, 'Stale XML coverage');
     assert.equal(xml.complete, true);
@@ -119,7 +119,7 @@ function snapshot(directory) {
         assert.ok(['application', 'libraries'].includes(entry.group), 'Missing JavaScript report group');
         return entry.group;
     });
-    const javascript = read(directory, 'js/coverage-final.json');
+    const javascript = read('js/coverage-final.json');
     assert.deepEqual(Object.keys(groups).sort(), Object.keys(files(Object.entries(javascript), () => true)).sort(), 'Incomplete JavaScript source inventory');
     assert.ok(xml.layout || !array(xml.files).some(file => file.declarations.some(item => item.family === 'layout')),
         'Missing layout coverage summary');
@@ -199,7 +199,7 @@ function snapshot(directory) {
                 })))
             }))},
         php: {totals: totals({total: php.total, covered: php.covered, percent: php.percent}),
-            files: files(Object.entries(read(directory, 'php/line-coverage.json')), lines =>
+            files: files(Object.entries(read('php/line-coverage.json')), lines =>
                 Object.fromEntries(Object.entries(object(lines)).map(([line, value]) => [line, hit(value)])))},
         js: {groups: Object.fromEntries(['all', 'application', 'libraries'].map(group => [group, istanbulTotals(js.groups[group])])),
             inventory: groups, requiredExecuted: sort(array(scope.requiredExecuted).map(fileKey)),
@@ -459,4 +459,4 @@ function details(left, right) {
     visit(left, right, '');
     return {totalDifferences: total, changes};
 }
-module.exports = {snapshot, templateSnapshot, validateSnapshot, compareThemes};
+module.exports = {hit, snapshot, templateSnapshot, validateSnapshot, compareThemes};

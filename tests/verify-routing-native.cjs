@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {isCoverageId} = require('@magelens/core/browser-suite/v1/browser');
 const {projectFile} = require('./project-path.cjs');
 const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
@@ -9,8 +10,8 @@ const {request} = require('node:https');
 const {test} = require('node:test');
 const {apiJourneys, routingJourneys} = require(projectFile('src/app/code/Application/Blog/Test/Configuration/journeys.cjs'));
 
-const run = process.env.MAGELENS_ROUTING_COLLECT === '1' ? readFileSync('coverage/.active-run', 'utf8').trim() : null;
-if (run) assert.match(run, /^[a-f0-9]{32}$/);
+const run = process.env.MAGELENS_ROUTING_COLLECT === '1' ? readFileSync('coverage/.active-run', 'utf8') : null;
+if (run !== null) assert.ok(isCoverageId(run), 'Invalid active coverage run');
 const mode = run ? 'with collection' : 'without collection';
 const base = new URL(process.env.MAGELENS_ROUTING_BASE_URL || process.env.CYPRESS_BASE_URL || process.env.PLAYWRIGHT_BASE_URL);
 assert.equal(base.protocol, 'https:');

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson, jsonReader} = require('@magelens/core/shared-coverage/v1/data');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -12,8 +13,8 @@ const [coverage, output, runner, theme, commit, coverageOutcome, receipt] = proc
 assert.ok(['success', 'failure'].includes(coverageOutcome), 'Expected the coverage step outcome');
 const resultFile = path.join(output, 'demo-result.json');
 fs.rmSync(resultFile, {force: true});
-const read = file => JSON.parse(fs.readFileSync(path.join(coverage, file), 'utf8'));
-const revisions = JSON.parse(fs.readFileSync(receipt, 'utf8'));
+const read = jsonReader(coverage);
+const revisions = readJson(receipt);
 validateRevisions(revisions, commit);
 const run = read('run.json');
 const report = read('.site/summary.json');

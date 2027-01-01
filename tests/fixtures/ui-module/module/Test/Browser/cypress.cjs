@@ -3,7 +3,7 @@
 // License: see LICENSE in the repository root.
 
 const {parent, menu, gridHead, columnLabels, rows, input, readOnly, button, initialValue, readOnlyValue,
-    proofDirectory, responseId, documentResponse, uiRequest, testValue,
+    proofDirectory, isCoverageId, documentResponse, uiRequest, testValue,
     initialDisabled, replacementButton, registerReplacement} = require('./journey.cjs');
 
 function interceptUiRequests() {
@@ -17,7 +17,7 @@ function responseFor(purpose, collect) {
     return cy.wait(`@uiProbe-${purpose}`, {log: false}).then(({response}) => {
         expect(response.statusCode).to.equal(200);
         const id = response.headers['x-magelens-response'];
-        if (collect) expect(id).to.match(responseId);
+        if (collect) expect(isCoverageId(id)).to.equal(true);
         else expect(id).to.equal(undefined);
         return id ?? null;
     });
@@ -26,7 +26,7 @@ function responseFor(purpose, collect) {
 function pageResponse(collect) {
     return cy.window({log: false}).then(win => {
         const id = documentResponse(win);
-        if (collect) expect(id).to.match(responseId);
+        if (collect) expect(isCoverageId(id)).to.equal(true);
         else expect(id).to.equal(undefined);
         return id ?? null;
     });

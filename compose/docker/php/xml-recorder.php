@@ -7,6 +7,7 @@
 declare(strict_types=1);
 namespace MageLens\XmlCoverage;
 
+use MageLens\Core\PhpCoverage\V1 as Php;
 use Magento\Config\App\Config\Type\System;
 
 final class Recorder
@@ -31,7 +32,8 @@ final class Recorder
 
     public static function start(string $run): void
     {
-        self::$manifest = json_decode(file_get_contents('/coverage/xml-collector.json'), true, flags: JSON_THROW_ON_ERROR);
+        require_once '/opt/php-coverage/index.php';
+        self::$manifest = Php\readJson('/coverage/xml-collector.json');
         if (self::$manifest['run'] !== $run) throw new \RuntimeException('Stale XML manifest');
     }
     public static function familyTargets(): array

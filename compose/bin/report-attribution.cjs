@@ -18,7 +18,7 @@ const {templateStatus} = require('./template-report.cjs');
 const {countsAsFamilyCoverage} = require('./xml-family-report.cjs');
 const {countsAsLayoutCoverage} = require('./xml-report/layout/index.cjs');
 
-const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+const {readJson: read} = require('@magelens/core/shared-coverage/v1/data');
 const files = (directory, extension) => fs.existsSync(directory)
     ? fs.readdirSync(directory).filter(file => file.endsWith(extension)).sort() : [];
 const unattributed = 'unattributed';

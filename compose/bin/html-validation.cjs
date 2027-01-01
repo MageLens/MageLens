@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const fs = require('node:fs');
 const path = require('node:path');
 const {adapters, render, writePage, writeStyles} = require('@magelens/core/shared-coverage/v1');
@@ -45,7 +46,7 @@ function validateSource(html) {
 // Tests only capture the response; it is validated when the reports are generated, so
 // findings and unsupported responses can never fail a test. `error` records a failed request.
 function captureHtml({runner, spec, test, url, status, contentType, html, redirected, error}) {
-    const run = JSON.parse(fs.readFileSync('coverage/run.json', 'utf8')).id;
+    const run = readJson('coverage/run.json').id;
     fs.mkdirSync(rawDirectory, {recursive: true});
     // File names keep the order of the calls, including several within one millisecond.
     const name = `${Date.now()}-${String(process.hrtime.bigint()).padStart(20, '0')}.json`;
@@ -79,7 +80,7 @@ function auditCapture({html, redirected, error, ...capture}, file) {
 // written, so an unaudited run cannot look like a clean one.
 function writeReport(run) {
     const files = fs.existsSync(rawDirectory) ? fs.readdirSync(rawDirectory).filter(file => file.endsWith('.json')).sort() : [];
-    const captures = files.map(file => JSON.parse(fs.readFileSync(path.join(rawDirectory, file), 'utf8')));
+    const captures = files.map(file => readJson(path.join(rawDirectory, file)));
     if (captures.some(capture => capture.run !== run.id)) throw new Error('HTML validation records belong to another run');
     const audits = captures.map((capture, index) => auditCapture(capture, files[index]));
     const sum = key => audits.reduce((total, audit) => total + audit[key], 0);

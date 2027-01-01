@@ -3,6 +3,7 @@
 // License: see LICENSE in the repository root.
 
 // Real Cypress checks for Node-side TLS, proxy decompression and concurrent artifacts.
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const https = require('node:https');
@@ -12,7 +13,10 @@ const {execFileSync, spawn} = require('node:child_process');
 const {gzipSync} = require('node:zlib');
 
 async function worker(project) {
-    const result = await require('cypress').run({project, browser: 'chrome-for-testing', headed: true, runnerUi: process.env.MAGELENS_CYPRESS_RUNNER_UI !== 'false'});
+    const {launchCypress} = require('@magelens/core/browser-runner/v1');
+    const result = await launchCypress(require('cypress'), {
+        project, runnerUi: process.env.MAGELENS_CYPRESS_RUNNER_UI !== 'false'
+    });
     fs.writeFileSync(path.join(project, 'result.json'), JSON.stringify(result, null, 2));
     assert.equal(result.totalTests, 3);
     assert.equal(result.totalPassed, 3);
@@ -102,7 +106,7 @@ describe('Cypress runtime', () => {
         })));
         for (const {project, code} of statuses) {
             assert.equal(code, 0, `Cypress runtime failed; inspect ${project}/run.log`);
-            const result = JSON.parse(fs.readFileSync(path.join(project, 'result.json')));
+            const result = readJson(path.join(project, 'result.json'));
             const screenshots = result.runs.flatMap(run => run.screenshots);
             assert.equal(screenshots.length, 1);
             const screenshot = screenshots[0].path;

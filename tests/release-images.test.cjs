@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {copyFixtureFiles} = require('@magelens/core/coverage-command/v1/contract');
 const {projectFile} = require('./project-path.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
@@ -9,7 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {execFileSync, spawnSync} = require('node:child_process');
-const {createHash} = require('node:crypto');
+const {digest: manifestChecksum} = require('@magelens/core/istanbul-coverage/v1');
 const {packages: kinds, kinds: variants, imageRegistry, packageFor, inputs, platforms, resolve, repository, repositoryUrl, manifestFilename, expirationProtocol} = require(projectFile('bin/image-inputs.cjs'));
 const {manifest} = require('./release/images.cjs');
 const {promote, publicationStatus} = require('./release/promotion.cjs');
@@ -68,15 +69,15 @@ else process.exit(2);
     const run = (published, cached, options = {}) => {
         fs.writeFileSync(trace, '');
         const result = spawnSync('bash', ['-euc',
-            'fail() { printf "%s\\n" "$*" >&2; exit 1; }; source "$1"; printf "%s\\n" "$runner_image"', 'bash',
-            projectFile('docker/warden/runner-image')], {encoding: 'utf8', env: {
+            'fail() { printf "%s\\n" "$*" >&2; exit 1; }; source "$2"; core_store_options usage /shop; export MAGELENS_STORE_RUNNER=${MAGELENS_STORE_RUNNER-"$CORE_RUNNER"}; source "$1"; printf "%s\\n" "$runner_image"', 'bash',
+            projectFile('docker/warden/runner-image'), require.resolve('@magelens/core/coverage-command/v1/command.sh')], {encoding: 'utf8', env: {
             ...process.env, PATH: bin + path.delimiter + process.env.PATH, TRACE: trace, ROOT: workspace,
             LOCAL_UID: '1000', LOCAL_GID: '1000', PLAYWRIGHT_RUNNER_IMAGE: 'tooling', MAGELENS_RUNNER: 'cypress',
             PUBLISHED: published, CACHED: cached, LOOKUP_FAILED: '', IMAGE_LABEL: 'fingerprint', ...options
         }});
         return {...result, calls: fs.readFileSync(trace, 'utf8').trim().split('\n')};
     };
-    // bin/common sets MAGELENS_RUNNER=cypress without an install profile, so only MAGELENS_STORE_RUNNER selects.
+    // Use Core’s store default when the launcher has no override. The unrelated application runner must not select the image.
     for (const [selected, runner] of [[undefined, 'playwright'], ['playwright', 'playwright'], ['cypress', 'cypress']]) {
         const publishedImage = `${imageRegistry}/runner-${runner}@${digest('a')}`;
         const selection = selected ? {MAGELENS_STORE_RUNNER: selected} : {};
@@ -111,6 +112,21 @@ test('retention keeps the published digest even when a newer failed candidate ex
     assert.deepEqual(obsoleteVersions([oldImage(1, digest('0')), oldImage(2, digest('a')), oldImage(3, digest('b'))], digest('a'), digest('a'), {now}), [1, 3]);
     assert.throws(() => obsoleteVersions([{id: 1, name: digest('b')}], digest('a')), /Published image missing/);
     assert.throws(() => obsoleteVersions([{id: '../wrong', name: digest('a')}], digest('a')), /Invalid/);
+});
+
+test('all PHP image builders forward the Core pins consumed by the archive downloader', () => {
+    const read = file => fs.readFileSync(projectFile(file), 'utf8');
+    const pins = new Set(read('docker/php/fetch-php-coverage.sh').match(/CORE_[A-Z0-9_]+/g));
+    assert.ok(pins.has('CORE_SHA512') && pins.size > 1);
+    const release = fs.readFileSync(path.join(__dirname, 'release/build-images.sh'), 'utf8');
+    for (const pin of pins) {
+        for (const file of ['docker/php/Dockerfile', 'docker/warden/Dockerfile'])
+            assert.match(read(file), new RegExp('^ARG ' + pin + '$', 'm'), file);
+        for (const source of [release, read('bin/warden-coverage')])
+            assert.match(source, new RegExp('--build-arg ' + pin + '\\b'));
+        assert.ok(read('compose.yaml').includes(pin + ': ${' + pin + ':?'));
+        assert.match(read('bin/ddev-coverage'), new RegExp('for key in [^\\n]*\\b' + pin + '\\b'));
+    }
 });
 
 test('image builder keeps publication restricted to the configured repository and manual workflow', t => {
@@ -419,7 +435,7 @@ test('real expiration retires an ordinary active manifest, selects source builds
     const api = mockApi(fixture);
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-expiration-'));
     t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
-    for (const file of ['dependencies.yaml', '.dockerignore', 'bin', 'docker']) fs.cpSync(path.join(root, file), path.join(directory, file), {recursive: true});
+    copyFixtureFiles(root, directory, ['dependencies.yaml', '.dockerignore', 'bin', 'docker']);
     fs.writeFileSync(path.join(directory, 'package.json'), JSON.stringify({version: '2.0.1'}));
     const request = async url => {
         assert.equal(url, `${repositoryUrl}/releases/download/v2.0.1/${manifestFilename}`);
@@ -728,8 +744,6 @@ for (const [failure, invalidate, diagnostic] of [
         }
     });
 }
-
-const manifestChecksum = bytes => createHash('sha256').update(bytes).digest('hex');
 
 function prereleaseFixture() {
     const sha = 'a'.repeat(40);

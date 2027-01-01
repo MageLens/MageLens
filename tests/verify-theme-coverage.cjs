@@ -1,11 +1,11 @@
-// SPDX-FileCopyrightText: Private Entrepreneur Vitalii Boiko
+// Copyright (c)  MageLens
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
 // Acceptance check after the full demo suite, also usable with the alternate test theme.
+const {readJson: read} = require('@magelens/core/shared-coverage/v1/data');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
-const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const theme = process.argv[2] || 'Application/coverage';
 const results = read('coverage/cypress-results.json');
 const fixtures = read('coverage/project-fixtures.json').Application_Blog;

@@ -323,8 +323,18 @@ namespace Magento\Config\Model\Config\Structure\Element {
 }
 namespace {
     require (require __DIR__ . '/project-root.php') . '/docker/php/xml-hooks.php';
-    use MageLens\XmlCoverage\{ConfigCache, Recorder, Xml};
-    function verifyHook(bool $condition, string $message): void { if (!$condition) throw new \RuntimeException($message); }
+    require_once (require __DIR__ . '/project-root.php') . '/docker/php/xml-ui-origin.php';
+    use MageLens\XmlCoverage\{ConfigCache, Recorder, UiOrigin, Xml};
+    use function MageLens\Core\PhpCoverage\V1\assertContract as verifyHook;
+    require_once '/opt/php-coverage/assert-contract.php';
+    new UiOrigin([], null);
+    new UiOrigin([], str_repeat('f', 32));
+    try {
+        new UiOrigin([], str_repeat('f', 32) . "\n");
+        throw new LogicException('Invalid UI coverage run accepted');
+    } catch (RuntimeException $error) {
+        verifyHook($error->getMessage() === 'Invalid UI coverage run', 'Unexpected UI run diagnostic');
+    }
     @mkdir('/coverage');
     $manifest = ['run' => 'test', 'id' => 'manifest', 'paths' => ['journal/title' => true, 'journal/disabled' => true],
         'configProviders' => ConfigCache::providerDigest(['/fixture/config.xml' => hash('sha256', '<config/>')]),

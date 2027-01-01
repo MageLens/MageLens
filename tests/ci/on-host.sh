@@ -31,7 +31,7 @@ wsl.exe --distribution Ubuntu-24.04 --user magelens --exec env \
     MAGELENS_E2E_RESOURCE_FILE=/tmp/magelens-ci/magelens-resource \
     bash -c 'mkdir -p "$MAGELENS_TEST_TMPDIR"; cd /home/magelens/project; exec "$@"' bash "$@" || result=$?
 # Copy only allowlisted evidence into the host checkout for upload-artifact.
-if [[ "$1" == node && "$2" == tests/ci/evidence.cjs ]]; then
+if [[ "$1" == bash && "$2" == tests/host-node && "${3:-}" == tests/ci/evidence.cjs ]]; then
     wsl.exe --distribution Ubuntu-24.04 --user magelens --exec \
         cp -R /home/magelens/project/ci-reports "$host_workspace/"
 fi

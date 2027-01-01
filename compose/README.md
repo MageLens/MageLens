@@ -66,7 +66,7 @@ bash -c "$(wget -qO- https://raw.githubusercontent.com/MageLens/MageLens/main/bo
 
 To select a specific release or prerelease, prefix the command with `MAGELENS_VERSION=TAG`, replacing `TAG` with its published tag.
 
-When upgrading an existing installation, repeat its platform, theme, runner and mode flags to install the PHP extension required for XML coverage.
+When upgrading an existing installation, repeat its platform, theme, runner and mode flags to update the browser runner and PHP extension and save the checkout’s coverage profile. Use a fresh project for a new demo.
 
 New installations use PHP 8.5 by default. Add `--php 8.4` to select PHP 8.4. Reinstalling keeps the saved PHP series. For older profiles, MageLens checks the installed container and saved build inputs, with PHP 8.4 as the fallback. Use `--php 8.5` to switch an existing installation. PHP 8.6 is planned.
 
@@ -92,6 +92,8 @@ On Windows, run the commands from Ubuntu 24.04 under WSL2 and keep the project i
 On macOS with Apple Silicon (Intel Macs are not supported), run the commands with Docker (Docker Desktop or Colima with vz virtualization, e.g. `colima start --vm-type vz --cpu 4 --memory 8`). Compatible installations use the published native `linux/arm64` images, subject to the image selection and source-build conditions above. Keep the project within your user home directory so the Docker engine can mount workspace files.
 
 Each installation includes its selected runner and browser, with the same live viewer for Cypress and Playwright. Both run entirely in Docker. The installer saves the platform, theme, runner and mode. `./bin/run-coverage` uses those selections and stops if Magento’s mode differs. Repeat the theme, runner and mode flags when reinstalling; without a platform flag, the installer keeps the saved platform. The defaults for new installations are Mage-OS, Luma, Cypress and Fast mode.
+
+To switch runners or repair a runner mismatch, rerun `./install.sh` with `--runner=cypress` or `--runner=playwright` and the original installation options, including `--demo` for a demo. If the saved platform, installation kind or checkout is unclear, restore this checkout's verified profile backup first. Keep the existing Docker project and database.
 
 Automated browser scenarios disable page-change animations for consistent navigation on both platforms.
 

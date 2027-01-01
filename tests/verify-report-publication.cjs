@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const {readJson} = require('@magelens/core/shared-coverage/v1/data');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
@@ -84,7 +85,7 @@ async function main() {
         if (bundledBlog) assert.equal(fs.existsSync(path.join('coverage', file)), false, `${file} without --include-machine-report`);
         else await verify(file);
     }
-    const run = JSON.parse(fs.readFileSync('coverage/run.json', 'utf8')).id;
+    const run = readJson('coverage/run.json').id;
     const raw = path.posix.join('raw/php', run);
     const record = fs.readdirSync(path.join('coverage', raw)).find(file => file.endsWith('.json'));
     assert.ok(record, 'Expected a raw HTTP request record');

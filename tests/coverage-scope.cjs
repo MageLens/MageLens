@@ -12,13 +12,16 @@ const vm = require('node:vm');
 const {execFileSync} = require('node:child_process');
 
 if (process.argv[2] === 'browser') {
+    // This proof is mounted in /tests, outside the runner's /workspace dependency tree.
+    const project = require('node:module').createRequire(path.resolve('package.json'));
+    const {readJson} = project('@magelens/core/shared-coverage/v1/data');
     execFileSync('node', ['bin/prepare.cjs', '--theme-roots', 'themes.json'], {stdio: 'inherit'});
     const context = {window: {}};
     vm.runInNewContext(fs.readFileSync('.runtime/app/code/Magento/Local/view/frontend/requirejs-config.js', 'utf8'), context);
     fs.mkdirSync('.nyc_output', {recursive: true});
     fs.writeFileSync('.nyc_output/out.json', JSON.stringify(context.window.__coverage__));
     execFileSync('node', ['bin/report-browser.cjs'], {stdio: 'inherit'});
-    const js = JSON.parse(fs.readFileSync('coverage/js/coverage-summary.json'));
+    const js = readJson('coverage/js/coverage-summary.json');
     for (const file of ['app/code/root.js',
         'app/code/Magento/Local/view/frontend/requirejs-config.js', 'app/design/frontend/Magento/local/web/js/theme.js']) {
         const metric = js[`/workspace/src/${file}`];
@@ -28,7 +31,7 @@ if (process.argv[2] === 'browser') {
     assert.ok(!Object.keys(js).some(file => file.includes('/vendor/')));
     assert.ok(!Object.keys(js).some(file => file.includes('/inactive/')));
     assert.ok(!Object.keys(js).some(file => file.endsWith('.cy.js') || /\/(Test|Setup)\//.test(file)));
-    const templates = JSON.parse(fs.readFileSync('coverage/templates/coverage-summary.json')).templates;
+    const templates = readJson('coverage/templates/coverage-summary.json').templates;
     assert.ok(templates.some(file => file.path === 'app/code/Magento/Local/view/frontend/web/template/example.html'));
     assert.ok(templates.some(file => file.path === 'app/design/frontend/Magento/local/web/template/example.html'));
     assert.ok(!templates.some(file => file.path.includes('vendor/')));
