@@ -23,7 +23,7 @@ const browserVersions = {
     TEMPLATE_COVERAGE_VERSION: '1.5.2',
     ISTANBUL_LIB_COVERAGE_VERSION: '3.2.3',
     ISTANBUL_LIB_INSTRUMENT_VERSION: '6.0.4', NYC_VERSION: '18.0.1', HTML_VALIDATE_VERSION: '11.21.0',
-    MUSTACHE_VERSION: '4.2.0', CORE_REVISION: configured('CORE_REVISION'), CORE_VERSION: configured('CORE_VERSION'), CORE_SHA512: configured('CORE_SHA512')
+    MUSTACHE_VERSION: '4.2.0', CORE_VERSION: configured('CORE_VERSION'), CORE_SHA512: configured('CORE_SHA512')
 };
 const browserPackages = {
     ISTANBUL_LIB_REPORT_VERSION: 'istanbul-lib-report',
@@ -36,14 +36,13 @@ const browserPackages = {
 };
 const manifestPin = (key, version) => {
     if (runnerVersions[browserPackages[key]]) return '*';
-    if (key === 'CORE_VERSION') return 'https://codeload.github.com/MageLens/Core/tar.gz/' +
-        (version === configured('CORE_VERSION') ? configured('CORE_REVISION') : 'refs/tags/v' + version);
+    if (key === 'CORE_VERSION') return 'https://codeload.github.com/MageLens/Core/tar.gz/refs/tags/v' + version;
     return version;
 };
 const lockedPin = (pin, name) => {
     if (pin === '*') return {version: runnerVersions[name]};
     if (pin.startsWith('https://codeload.github.com/')) {
-        return {peerDependencies: runnerVersions, resolved: pin, version: pin.endsWith(configured('CORE_REVISION')) ? configured('CORE_VERSION') : pin.split('/').at(-1).slice(1), integrity: 'sha512-' + Buffer.from(configured('CORE_SHA512'), 'hex').toString('base64')};
+        return {peerDependencies: runnerVersions, resolved: pin, version: pin.split('/').at(-1).slice(1), integrity: 'sha512-' + Buffer.from(configured('CORE_SHA512'), 'hex').toString('base64')};
     }
     if (pin.startsWith('npm:')) {
         const separator = pin.lastIndexOf('@');
@@ -205,7 +204,7 @@ for (const runner of ['cypress', 'playwright']) {
         };
         const contributor = createContext('contributor');
         const runtime = createContext('runtime');
-        syncDependencies(runtime, {...pins, CORE_REVISION: configured('CORE_REVISION'), CORE_SHA512: configured('CORE_SHA512'), MAGELENS_RUNNER: runner}, (_command, _args, {cwd}) => {
+        syncDependencies(runtime, {...pins, CORE_SHA512: configured('CORE_SHA512'), MAGELENS_RUNNER: runner}, (_command, _args, {cwd}) => {
             writeLock(cwd, JSON.parse(fs.readFileSync(path.join(cwd, 'package.json'))));
         });
         checkContributorDependencies(contributor, runtime, runner);
@@ -567,7 +566,7 @@ exit "$REPORT_EXIT"
 
 test('Core bootstrap rejects an unverified archive before extracting any runner files', t => {
     const directory = workspace(t);
-    const pins = {CORE_REVISION: configured('CORE_REVISION'), CORE_VERSION: configured('CORE_VERSION'), CORE_SHA512: configured('CORE_SHA512')};
+    const pins = {CORE_VERSION: configured('CORE_VERSION'), CORE_SHA512: configured('CORE_SHA512')};
     assert.throws(() => stageCore(directory, pins, Buffer.from('stale')), /checksum mismatch/);
     assert.ok(!fs.existsSync(path.join(directory, '.runtime/core')));
 });

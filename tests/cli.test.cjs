@@ -15,7 +15,7 @@ test('native cron proof uses the verified Core archive outside the runner volume
     const {dependencyFixture, seedHostTools} = require('@magelens/core/coverage-command/v1/contract');
     const {projectFile} = require('./project-path.cjs');
     const {configured, select, yaml} = dependencyFixture(projectFile());
-    const {digest} = seedHostTools(root, configured('CORE_REVISION'));
+    const {digest} = seedHostTools(root, configured('CORE_VERSION'));
     write('dependencies.yaml', select(yaml, {CORE_SHA512: digest}));
     write('bin/dependencies', fs.readFileSync(projectFile('bin/dependencies')));
     write('bin/wget', '#!/bin/sh\nexit 1\n');

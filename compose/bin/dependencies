@@ -14,7 +14,7 @@ adapter_dependency() {
 
 configure_dependencies() {
     core_configure_dependencies wget "$1" "${2:-}" \
-        revision:CORE_REVISION version:MAGENTO_VERSION version:MAGEOS_VERSION version:MARKSHUST_DOCKER_MAGENTO_VERSION \
+        version:MAGENTO_VERSION version:MAGEOS_VERSION version:MARKSHUST_DOCKER_MAGENTO_VERSION \
         custom:PHP_IMAGE custom:PHP_IMAGE_84 version:COMPOSER_VERSION \
         version:OPENTELEMETRY_VERSION sha256:OPENTELEMETRY_SHA256 version:MAGERUN_VERSION \
         sha256:MAGERUN_SHA256 browser:CHROME_VERSION sha256:CHROME_LINUX_X64_SHA256 \
@@ -49,7 +49,7 @@ load_dependencies() {
     # can run before installation. Source only the exact text that was verified.
     loader_sha512=609b5ba35854170ef0af29fa71b4d973c5265d96997e4fc65180eaf612b36cc42a358d049586581967b66526359d25ce0c6d7fe794b3da2f3986c3674efcfe08
     loader_file="${XDG_CACHE_HOME:-$HOME/.cache}/magelens/bootstrap/$loader_sha512"
-    loader=$(cat "$loader_file" 2>/dev/null || wget -q --timeout=30 --tries=3 -O - "https://raw.githubusercontent.com/MageLens/Core/31c36652aeb86bf2b7a8ebbc7c5f96e190602206/dependency-config/v1/index.sh") &&
+    loader=$(cat "$loader_file" 2>/dev/null || wget -q --timeout=30 --tries=3 -O - "https://raw.githubusercontent.com/MageLens/Core/v0.14.0/dependency-config/v1/index.sh") &&
         checksum=$(openssl dgst -sha512 <<< "$loader") &&
         [[ ${checksum##* } == "$loader_sha512" ]] &&
         source /dev/stdin <<< "$loader" &&
