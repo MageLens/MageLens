@@ -49,7 +49,7 @@ load_dependencies() {
     # can run before installation. Source only the exact text that was verified.
     loader_sha512=609b5ba35854170ef0af29fa71b4d973c5265d96997e4fc65180eaf612b36cc42a358d049586581967b66526359d25ce0c6d7fe794b3da2f3986c3674efcfe08
     loader_file="${XDG_CACHE_HOME:-$HOME/.cache}/magelens/bootstrap/$loader_sha512"
-    loader=$(cat "$loader_file" 2>/dev/null || wget -q --timeout=30 --tries=3 -O - "https://raw.githubusercontent.com/MageLens/Core/v0.14.1/dependency-config/v1/index.sh") &&
+    loader=$(cat "$loader_file" 2>/dev/null || wget -q --timeout=30 --tries=3 -O - "https://raw.githubusercontent.com/MageLens/Core/v0.14.2/dependency-config/v1/index.sh") &&
         checksum=$(openssl dgst -sha512 <<< "$loader") &&
         [[ ${checksum##* } == "$loader_sha512" ]] &&
         source /dev/stdin <<< "$loader" &&

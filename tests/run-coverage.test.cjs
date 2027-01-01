@@ -212,13 +212,17 @@ test('Playwright discovers project and installed module specs without their main
     assert.deepEqual(selection.specs, specs);
 });
 
-for (const suite of ['empty', 'linked only', 'linked and regular']) {
+for (const suite of ['empty', 'linked only', 'linked and regular', 're-included link']) {
     test('Playwright stops before startup, cleanup and publication for a suite with ' + suite + ' specs', t => {
         const result = workflow(t, ['--start', '--refresh-cache'], '', true, 'playwright', currentRuntime, directory => {
             const module = demoInstallation(directory, 'playwright', suite === 'linked and regular');
             fs.writeFileSync(path.join(directory, 'coverage/index.html'), 'previous report');
             if (suite === 'empty') return;
             const specs = path.join(module, 'Test/Playwright');
+            if (suite === 're-included link') {
+                fs.appendFileSync(path.join(directory, 'playwright.config.cjs'), '\nmodule.exports.respectGitIgnore = true;\n');
+                fs.writeFileSync(path.join(module, 'Test/.gitignore'), 'Playwright/\n!Playwright/linked.spec.ts\n');
+            }
             fs.writeFileSync(path.join(specs, 'failure.js'), 'throw Error("failing spec")');
             fs.symlinkSync('failure.js', path.join(specs, 'linked.spec.ts'));
         });
