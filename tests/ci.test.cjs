@@ -270,6 +270,19 @@ test('complete qualification uses the Windows report for the eighth mode and sti
     const comparison = readJson(path.join(root, 'ci-gate/matrix-comparison.json'));
     assert.ok(comparison.runs.some(entry => entry.directory.includes('windows-latest-mageos-luma-cypress')));
     assert.equal(comparison.runs.length, 8, 'Debug must stay outside the Fast comparison');
+    // The standalone matrix runs before npm ci. Only tests/host-node supplies Core.
+    for (const file of ['host-node', 'compare-matrix.cjs', 'verify-scenarios.cjs', 'project-path.cjs',
+        'ci/report-equivalence.cjs', 'ci/report-artifact.cjs']) {
+        fs.cpSync(path.join(__dirname, file), path.join(root, 'tests', file));
+    }
+    for (const file of ['bin/dependencies', 'bin/xml-report', 'bin/xml-family-report.cjs']) {
+        fs.cpSync(projectFile(file), path.join(root, file), {recursive: true});
+    }
+    const standalone = spawnSync('bash', ['tests/host-node', 'tests/compare-matrix.cjs',
+        ...comparison.runs.map(run => run.directory)], {cwd: root, encoding: 'utf8',
+        env: {...process.env, NODE_PATH: '', MAGELENS_MATRIX_REPORT: 'standalone/comparison.json'}});
+    assert.equal(standalone.status, 0, standalone.stdout + standalone.stderr);
+    assert.deepEqual(readJson(path.join(root, 'standalone/comparison.json')), comparison);
     const debugArtifact = artifacts.get(debugId);
     fs.renameSync(debugArtifact, debugArtifact + '-old');
     assert.equal(run().status, 1, 'A successful Debug job must supply its own current report');

@@ -293,6 +293,22 @@ test('coverage will not infer missing platform and mode settings from the runner
     assert.equal(fs.readFileSync(path.join(result.directory, 'coverage/index.html'), 'utf8'), 'previous report');
 });
 
+test('a missing coverage profile distinguishes a current installation from a fresh checkout', t => {
+    for (const installed of [true, false]) {
+        const result = workflow(t, ['--start'], '', false, 'cypress', currentRuntime, directory => {
+            fs.unlinkSync(path.join(directory, '.runtime/coverage-profile'));
+            if (!installed) {
+                fs.unlinkSync(path.join(directory, '.runtime/installed'));
+                fs.unlinkSync(path.join(directory, '.runtime/install-profile'));
+            }
+        });
+        assert.equal(result.status, 1, result.stderr);
+        assert.equal(result.stderr.includes('Run ./install.sh first.'), !installed, result.stderr);
+        if (installed) assert.match(result.stderr, /coverage-profile/);
+        assert.equal(result.calls, '');
+    }
+});
+
 test('coverage refuses inconsistent profiles before accessing the runner', t => {
     for (const profile of ['1 application playwright managed', '1 application cypress external', '2 application cypress managed']) {
         const result = workflow(t, ['--start'], '', false, 'cypress', currentRuntime, directory => {
@@ -862,11 +878,12 @@ test(`${runner}: warm-up timeout cleans hooks before collection and does not run
     assert.equal(fs.existsSync(path.join(result.directory, '.runtime/hooks-active')), false);
 });
 
-for (const version of ['7', '8']) test(`${runner}: runtime ${version} keeps the previous report and gives mode-specific reinstall guidance`, t => {
+for (const version of ['7', '8', '9']) test(`${runner}: runtime ${version} keeps the previous report and gives mode-specific reinstall guidance`, t => {
     t.after(() => { delete workflow.env; });
     for (const mode of ['debug', 'fast']) {
         workflow.env = {TEST_MODE: mode};
         const result = workflow(t, ['--start'], '', false, runner, version, directory => {
+            fs.unlinkSync(path.join(directory, '.runtime/coverage-profile'));
             fs.mkdirSync(path.join(directory, 'src/pub/media'), {recursive: true});
             fs.mkdirSync(path.join(directory, 'coverage/.site'));
             fs.writeFileSync(path.join(directory, 'coverage/.site/index.html'), 'previous report');
@@ -874,6 +891,7 @@ for (const version of ['7', '8']) test(`${runner}: runtime ${version} keeps the 
         });
         assert.equal(result.status, 1, result.stderr);
         assert.match(result.stderr, /Rerun \.\/install\.sh.*saved platform, theme and runner flags.*PHP image/);
+        assert.doesNotMatch(result.stderr, /Run \.\/install\.sh first/);
         assert.equal(result.stderr.includes('--debug'), mode === 'debug', result.stderr);
         assert.equal(result.calls, '');
         const link = path.join(result.directory, 'src/pub/media/coverage');

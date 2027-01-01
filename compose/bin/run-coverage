@@ -31,11 +31,15 @@ source "$ROOT/bin/coverage-cleanup"
 reinstall='./install.sh'
 if [[ ${MAGELENS_MODE:-} == debug ]]; then reinstall+=' --debug'; fi
 
-adapter_missing_profile() { fail 'Run ./install.sh first.'; }
-check_installation() {
-    [[ -f .runtime/installed ]] || adapter_missing_profile
+check_runtime() {
+    [[ -f .runtime/installed ]] || fail 'Run ./install.sh first.'
     [[ $(cat .runtime/installed) == "$MAGELENS_RUNTIME_VERSION" ]] ||
         fail "Rerun $reinstall with your saved platform, theme and runner flags to install the current browser runner and PHP image with MageLens Core."
+}
+# Core checks the profile before calling check_installation. Older runtimes have no profile.
+adapter_missing_profile() { check_runtime; }
+check_installation() {
+    check_runtime
     [[ -f .runtime/install-profile ]] ||
         fail 'Missing .runtime/install-profile. Restore the saved platform and mode settings for this checkout or rerun ./install.sh with the original options and a verified src/composer.json.'
     validate_record_storage || return 1
