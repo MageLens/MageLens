@@ -11,7 +11,14 @@ const path = require('node:path');
 const {spawnSync} = require('node:child_process');
 const root = projectFile();
 
-for (const [platform, version] of [['magento', '2.4.9'], ['magento', '2.4.8-p5'], ['mageos', '4.2.0'], ['mageos', '2.3.0']]) {
+const downloads = [
+    ['magento', '2.4.9', ['PKSA-b567-hr8h-6y87', 'PKSA-hqv4-17sz-1xjt', 'PKSA-9dc3-9gw5-3ypy', 'PKSA-b9nx-czcm-7mvn']],
+    ['magento', '2.4.9-p1', []],
+    ['magento', '2.4.8-p5', []],
+    ['mageos', '4.2.0', []],
+    ['mageos', '2.3.0', []],
+];
+for (const [platform, version, expected] of downloads) {
     for (const statuses of [[100, 100, 0], [2], [100, 100, 100]]) {
         test(`${platform} ${version} download handles Composer exit codes ${statuses.join(', ')}`, t => {
             if (spawnSync('php', ['--version'], {stdio: 'ignore'}).status !== 0) return t.skip('PHP CLI unavailable');
@@ -66,12 +73,11 @@ require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(['sleep
             assert.equal(configs.length, 1);
             assert.deepEqual(configs[0].slice(0, -1), ['config', 'policy.advisories.ignore-id', '--json']);
             const exceptions = JSON.parse(configs[0].at(-1));
-            const expected = ['PKSA-b567-hr8h-6y87', 'PKSA-f9j7-4qg7-xnh7', 'PKSA-xn7j-m1zk-v6f1'];
-            if (platform === 'magento' && version === '2.4.9') {
-                expected.push('PKSA-hqv4-17sz-1xjt', 'PKSA-9dc3-9gw5-3ypy');
+            assert.deepEqual(Object.keys(exceptions).sort(), expected.toSorted());
+            for (const id of expected) {
+                assert.equal(exceptions[id]['on-audit'], false, id);
+                assert.match(exceptions[id].reason, /Magento 2\.4\.9 requires predis\/predis \^2\.0/);
             }
-            assert.deepEqual(Object.keys(exceptions).sort(), expected.sort());
-            for (const id of expected) assert.equal(exceptions[id]['on-audit'], false, id);
             assert.ok(commands.indexOf(configs[0]) < commands.findIndex(args => args[0] === 'install'));
             const install = ['install', '--prefer-dist', '--no-interaction', '--no-progress'];
             assert.deepEqual(calls().filter(args => ['install', 'sleep'].includes(args[0])), statuses.flatMap((_, index) =>
