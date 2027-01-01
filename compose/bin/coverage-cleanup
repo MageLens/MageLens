@@ -7,6 +7,17 @@ cleanup_hooks() {
     core_cleanup_fixtures php_exec php /application/docker/php/project-hooks.php
 }
 
+# A restored store may still run an image from before the Core fixture API.
+# Use the verified checkout pin through the existing PCOV state mount.
+store_fixture_cleanup() (
+    local archive tools
+    archive=$(verified_core_archive) || return 1
+    tools=$(mktemp -d .runtime/pcov/hooks.XXXXXXXX) || return 1
+    trap "$(printf 'rm -rf -- %q' "$tools")" EXIT
+    tar -xzf "$archive" -C "$tools" --strip-components=3 "$CORE_ARCHIVE_ROOT/php-coverage/v1" &&
+        php_exec php /application/docker/php/project-hooks.php "$1" "/pcov-state/${tools##*/}"
+)
+
 stop_coverage_suite() {
     if [[ -f .runtime/runner-suite || ${1:-} == --stop-suite ]]; then
         runner_exec bash bin/runner-suite stop

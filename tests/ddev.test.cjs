@@ -159,7 +159,12 @@ case "\${1:-}" in
     '') cat >/dev/null; echo 'https://shop.ddev.site/' ;;
     /opt/php-coverage/verify.php) test "$2" = /opt/report/vendor/autoload.php ;;
     /opt/application/collection.php) test "$2" = stop && rm "$WORKSPACE/coverage/.active-run" ;;
-    */project-hooks.php) ;;
+    */project-hooks.php)
+        [[ $2 == cleanup && $3 == /pcov-state/* ]] || exit 2
+        for file in index.php fixture-hooks.php data.php; do
+            test -r "$WORKSPACE/.runtime/pcov/\${3##*/}/$file" || exit 2
+        done
+        [[ \${FAIL_CLEANUP:-} != 1 ]] ;;
     *) exit 2 ;;
 esac
 `);
@@ -530,9 +535,27 @@ test('DDEV restores the instrumented services for pending collection and fixture
     fs.writeFileSync(path.join(session, 'application'), '');
     fs.writeFileSync(path.join(workspace, 'coverage/.active-run'), 'interrupted\n');
     fs.writeFileSync(path.join(runtime, 'hooks-active'), '');
+    const state = path.join(runtime, 'pcov');
+    fs.mkdirSync(state, {recursive: true});
     const result = run(['--restore']);
+    assert.deepEqual(fs.readdirSync(state), []);
     assert.equal(result.status, 0, result.stderr);
     assert.match(calls(), /start instrumented web[\s\S]*runner-suite[\s\S]*collection\.php[\s\S]*project-hooks\.php[\s\S]*start stock web/);
     assert.equal(fs.existsSync(path.join(workspace, 'coverage/.active-run')), false);
+    assert.equal(fs.existsSync(path.join(runtime, 'hooks-active')), false);
+});
+
+test('DDEV retains pending fixture cleanup and removes staged Core on failure', t => {
+    const {workspace, runtime, session, run} = launcherFixture(t);
+    assert.equal(run([], {KILL_BUILD: '1'}).signal, 'SIGKILL');
+    fs.writeFileSync(path.join(session, 'application'), '');
+    fs.writeFileSync(path.join(runtime, 'hooks-active'), '');
+    const state = path.join(runtime, 'pcov');
+    fs.mkdirSync(state, {recursive: true});
+    assert.equal(run(['--restore'], {FAIL_CLEANUP: '1'}).status, 1);
+    assert.equal(fs.existsSync(path.join(runtime, 'hooks-active')), true);
+    assert.deepEqual(fs.readdirSync(state), []);
+    const restored = run(['--restore']);
+    assert.equal(restored.status, 0, restored.stderr);
     assert.equal(fs.existsSync(path.join(runtime, 'hooks-active')), false);
 });

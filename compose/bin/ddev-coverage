@@ -158,7 +158,7 @@ restore_project() {
     if [[ -e "$session/application" && ! -e "$session/coverage-cleaned" ]] && core_cleanup_pending; then
         # Only pending collection or fixture cleanup needs the instrumented web image.
         if [[ ${1:-} == --stop-suite ]]; then ddev_project start -y >&2 || return 1; fi
-        stop_coverage_suite "$@" && stop_coverage_collection && cleanup_hooks || return 1
+        stop_coverage_suite "$@" && stop_coverage_collection && core_cleanup_fixtures store_fixture_cleanup || return 1
         touch "$session/coverage-cleaned" || return 1
     fi
     local status=0

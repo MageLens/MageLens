@@ -128,7 +128,7 @@ restore() {
                 apply_services php && stop_coverage_collection || return 1
             fi
             if core_fixtures_active; then
-                wait_for_cleanup_database && cleanup_hooks || return 1
+                wait_for_cleanup_database && core_cleanup_fixtures store_fixture_cleanup || return 1
             fi
             touch "$session/coverage-cleaned" || return 1
         fi

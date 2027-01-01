@@ -13,7 +13,14 @@ const {projectFile} = require('./project-path.cjs');
 test('shard checks report every original failure before opening absent exports and leave good shards intact', t => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-shards-'));
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
-    const check = (...args) => spawnSync(process.execPath, [projectFile('bin/check-coverage-inputs.cjs'), ...args],
+    // Run the documented host command in a standalone copy without node_modules.
+    const project = path.join(root, 'reporting project');
+    fs.mkdirSync(path.join(project, 'bin'), {recursive: true});
+    for (const file of ['dependencies.yaml', 'bin/dependencies', 'bin/check-coverage-inputs',
+        'bin/check-coverage-inputs.cjs', 'bin/test-attempts.cjs', 'bin/javascript-attempts.cjs']) {
+        fs.copyFileSync(projectFile(file), path.join(project, file));
+    }
+    const check = (...args) => spawnSync(path.join(project, 'bin/check-coverage-inputs'), args,
         {cwd: root, encoding: 'utf8'});
     const write = (file, value) => fs.writeFileSync(path.join(root, file), JSON.stringify(value));
     const sources = {'src/app/code/Acme/Blog/etc/config.xml': 'a'.repeat(64)};

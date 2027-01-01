@@ -87,6 +87,7 @@ function recoveryFixture(t) {
     fs.mkdirSync(session, {recursive: true});
     fs.mkdirSync(lease, {recursive: true});
     fs.mkdirSync(path.join(workspace, 'coverage'));
+    fs.mkdirSync(path.join(runtime, 'pcov'));
     fs.writeFileSync(path.join(project, '.env'), 'WARDEN_ENV_NAME=shop\nWARDEN_ENV_TYPE=magento2\n');
     for (const file of ['dependencies.yaml', 'bin/common', 'bin/dependencies', 'bin/coverage-cleanup', 'bin/host-process', 'bin/adapter-arguments',
         'bin/warden-coverage', 'bin/run-coverage',
@@ -171,6 +172,9 @@ if (command === 'compose') {
             fs.unlinkSync(__dirname + '/workspace/coverage/.active-run');
         } else if (options.includes('/application/docker/php/project-hooks.php')) {
             if (databaseProbes() <= unavailable) process.exit(1);
+            if (options.at(-2) !== 'cleanup' || !options.at(-1).startsWith('/pcov-state/')) process.exit(2);
+            const tools = options.at(-1).replace('/pcov-state/', __dirname + '/workspace/.runtime/pcov/');
+            for (const file of ['index.php', 'fixture-hooks.php', 'data.php']) fs.accessSync(tools + '/' + file);
         } else process.exit(2);
     } else if (!['up', 'start'].includes(action)) process.exit(2);
 } else if (command === 'inspect') {
@@ -446,6 +450,7 @@ test('Warden recovery waits for the restarted database before cleaning fixtures'
     const recovered = run(['200'], 2);
     assert.equal(recovered.status, 0, recovered.stderr);
     assert.match(recovered.stdout, /Waiting for the Magento database before fixture cleanup/);
+    assert.deepEqual(fs.readdirSync(path.join(runtime, 'pcov')), []);
     const commands = calls();
     const probes = commands.flatMap((call, index) => call.includes('timeout') ? [index] : []);
     assert.equal(probes.length, 3);
