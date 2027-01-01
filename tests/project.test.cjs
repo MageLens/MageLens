@@ -50,6 +50,20 @@ test('explicit vendor roots support selected Composer themes and modules without
     assert.throws(() => discover(), /Invalid/);
 });
 
+test('dotted Composer vendors select only installed physical roots', t => {
+    workspace(t);
+    const root = 'vendor/shop.example/cart';
+    fs.mkdirSync('src/' + root, {recursive: true});
+    const configure = vendorRoots => fs.writeFileSync('coverage.config.json', JSON.stringify({vendorRoots}));
+    configure([root, 'vendor/shop.example/missing']);
+    assert.deepEqual(discover().roots, [root]);
+    configure([root, root + '/src']);
+    assert.throws(() => discover(), /overlapping/);
+    fs.symlinkSync('cart', 'src/vendor/shop.example/linked');
+    configure(['vendor/shop.example/linked']);
+    assert.throws(() => discover(), /Symlinked/);
+});
+
 test('copied namespaces and both theme areas are discovered without the demonstration module', t => {
     const root = workspace(t);
     fs.cpSync(path.join(__dirname, 'fixtures/todo/module'), `${root}/src/app/code/Vitalii/TodoList`, {recursive: true});
