@@ -29,6 +29,14 @@ Follow the [engineering-discipline skill](.agents/skills/engineering-discipline/
 
 Load shared tools from the pinned Core package. When adopting a tool, delete the local implementation and any tracked copies or fallbacks. Keep only verified loading, project configuration and calls to the public API. Test the integration against the pinned release.
 
+## Third-party Composer advisories
+
+Keep local development working when an upstream advisory blocks every compatible version of a downloaded platform dependency. Reproduce the failure with the pinned Composer, check the upstream advisory and current releases, and prefer a compatible fix. Fix MageLens defects directly.
+
+- If no compatible fix exists, allow only the blocking advisory IDs for the exact affected platform and version in [the download policy](compose/docker/php/configure-composer-advisories.sh). Record the package constraint and removal condition. Use the same installer locally and in CI. Keep `on-audit` false so `composer audit` still reports the risk. Leave global settings, user-supplied projects and unrelated Composer failures alone.
+- Review **every** exception whenever an advisory blocks installation, when changing Composer, platform or dependency versions, and before each release. In fresh disposable downloads, run `composer update --no-install --no-plugins --no-scripts` without exceptions, then omit each remaining ID in turn. In the same PR, remove any ID that no longer blocks resolution, even if the platform pin has not changed. Never carry exceptions forward to a new platform version without reproducing the block.
+- Update [download tests](tests/download.test.cjs) and user guidance together. Verify clean installs, audit visibility and rejection of unrelated advisories. Record the review date, tested versions and reasons for keeping or removing IDs in the PR. Users decide how to address findings in their own applications.
+
 ## Copyright notices
 
 For first-party files owned by Vitalii Boiko, use `Copyright (c)  MageLens` (two spaces before `MageLens`, no years). Keep the existing license identifier and license reference. Apply this format to newly created files and files whose contents are already being changed for the task; leave untouched legacy notices valid. Never modify a file solely to replace its notice or introduce unrelated edits to make it eligible. Preserve third-party copyright notices, contributor credits, author metadata and license text. This attribution wording does not change ownership or licensing terms.

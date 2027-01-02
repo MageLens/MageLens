@@ -212,6 +212,30 @@ test('Playwright discovers project and installed module specs without their main
     assert.deepEqual(selection.specs, specs);
 });
 
+for (const suite of ['empty', 'linked only', 'linked and regular', 're-included link']) {
+    test('Playwright stops before startup, cleanup and publication for a suite with ' + suite + ' specs', t => {
+        const result = workflow(t, ['--start', '--refresh-cache'], '', true, 'playwright', currentRuntime, directory => {
+            const module = demoInstallation(directory, 'playwright', suite === 'linked and regular');
+            fs.writeFileSync(path.join(directory, 'coverage/index.html'), 'previous report');
+            if (suite === 'empty') return;
+            const specs = path.join(module, 'Test/Playwright');
+            if (suite === 're-included link') {
+                fs.appendFileSync(path.join(directory, 'playwright.config.cjs'), '\nmodule.exports.respectGitIgnore = true;\n');
+                fs.writeFileSync(path.join(module, 'Test/.gitignore'), 'Playwright/\n!Playwright/linked.spec.ts\n');
+            }
+            fs.writeFileSync(path.join(specs, 'failure.js'), 'throw Error("failing spec")');
+            fs.symlinkSync('failure.js', path.join(specs, 'linked.spec.ts'));
+        });
+        assert.equal(result.status, suite === 'empty' ? 3 : 1, result.stderr);
+        if (suite === 'empty') assert.match(result.stdout, /No Playwright tests available/);
+        else assert.match(result.stderr, /Symlinked.*linked\.spec\.ts/);
+        assert.equal(result.calls.trim().split('\n').length, 1, result.calls);
+        assert.ok(fs.existsSync(path.join(result.directory, '.runtime/hooks-active')));
+        assert.ok(!fs.existsSync(path.join(result.directory, '.runtime/browser-spec-selection.json')));
+        assert.equal(fs.readFileSync(path.join(result.directory, 'coverage/index.html'), 'utf8'), 'previous report');
+    });
+}
+
 function excludeCypressSample(directory) {
     demoInstallation(directory, 'cypress');
     fs.appendFileSync(path.join(directory, 'cypress.config.cjs'),
